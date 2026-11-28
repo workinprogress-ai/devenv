@@ -54,6 +54,10 @@ dotnet-install.*
 .prompts/
 .local-artifacts/
 .local-artifacts/*
+# Local agent memory (workspace DNA: .local-memory/skills/<skill-name>/ —
+# skill-local, never pushed; the two-home memory split's local home)
+.local-memory/
+.local-memory/*
 # Ignore garbage files that MacOS and other systems might produce
 .DS_Store
 Thumbs.db

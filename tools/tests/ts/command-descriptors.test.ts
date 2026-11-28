@@ -393,6 +393,13 @@ commands:
         "    tier: mutating",
       ].join("\n"),
     );
+    // The manifest layer only resolves executables that exist in the
+    // declaring repo — create dummies for both declared names so the
+    // manifest validates (the collision test is about tier precedence,
+    // not existence).
+    mkdirSync(join(root, "tool.dupe", ".devenv", "bin"), { recursive: true });
+    writeFileSync(join(root, "tool.dupe", ".devenv", "bin", "repo-commit"), "#!/bin/sh\n");
+    writeFileSync(join(root, "tool.dupe", ".devenv", "bin", "dupe-only"), "#!/bin/sh\n");
     // Lookups: the builtin layer answers for repo-commit (the license
     // survives), the manifest answers for the non-colliding name.
     expect(resolveTier("repo-commit", [], root)?.source).toBe("builtin");

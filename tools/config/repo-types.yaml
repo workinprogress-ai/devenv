@@ -224,6 +224,28 @@ types:
         type: team
         permission: push
 
+  # Agent-owned repositories
+  # Format: agent.<name> (per org typically one; more when domains warrant)
+  # Examples: agent.ops
+  # Agent-authored, human-reviewed: the write lane differs from docs.*
+  # (which is human-authored with AI assist) — that is the class boundary.
+  agent:
+    description: Agent-owned repositories (knowledge, memory, events — agent-authored, human-reviewed)
+    template: template.agent
+    naming_pattern: '^agent\.[a-z0-9-]+$'
+    naming_example: "agent.ops"
+    mainBranch: master
+    allowedMergeTypes:
+      - rebase
+    deletePRBranchOnMerge: true
+    hasWiki: false
+    hasIssues: true
+    hasDiscussions: false
+    hasProjects: false
+    allowAutoMerge: false
+    allowUpdateBranch: true
+    allowForking: false
+
   # Template repositories
   # Format: template.<descriptor>
   # Examples: template.service, template.web-app, template.cs-library

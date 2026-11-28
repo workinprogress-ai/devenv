@@ -178,7 +178,7 @@ repo-create --interactive                  # prompts for type and name
 
 **Key options:**
 
-- `--type <type>`: Required (planning|documentation|devops|gitops|tool|template|service|gateway|app-web|cs-library|ts-package|none)
+- `--type <type>`: Required (planning|documentation|devops|gitops|tool|agent|template|service|gateway|app-web|cs-library|ts-package|none)
 - `--interactive` / `-i`: fzf-driven type picker + name prompt
 - `--public` | `--private`: Visibility (default: private)
 - `--description <text>`: Repository description
@@ -254,9 +254,38 @@ repo-create service.platform.auth --type service --description "Authentication s
 # Create a web app with custom description
 repo-create app.web.dashboard --type app-web --description "User dashboard application"
 
+# Create an agent-owned memory repo (knowledge, memory, events)
+repo-create agent.ops --type agent --description "Operate agent memory"
+
 # Interactive mode
 repo-create --interactive
 ```
+
+**The `agent` type (agent-owned repositories):** the home of an agent's
+knowledge, memory, and events — **agent-authored, human-reviewed**
+(the write-lane boundary vs `docs.*`, which is human-authored with AI
+assist). Template: `template.agent` — the `agent/` memory root (INDEX,
+general sequential worklog, per-month events), docs-shaped lint infra,
+the same `.repo/` update machinery as tool repos, and the repo-local
+closeout tool `tools/local-repo-persist-changes.mjs` (self-executable
+— shebang + exec bit; self-contained:
+node and git and gh, zero devenv dependencies — pipeline-safe). The tool
+is **path-invoked only, never on PATH**: it lives in the repo's
+`tools/` — a directory the devenv rc never probes (not `.devenv/bin`,
+the shared pickup surface where same-named tools across agent repos
+would be N-way ambiguous; not `scripts/`, which the rc probes for the
+legacy layout). It works
+only on the repo it lives in (self-locating; `--repo` refused),
+carries its caution descriptor in a header comment (human-local copy;
+the `.devenv/manifest.yaml` is the machine channel), and
+implements the PR-lane closeout — the session's final "save the
+session data?" interview runs it and returns the PR link. Semver by
+commit type (minor = new subjects/structure, patch = appends/updates,
+major = breaking structure, chore = non-versioned housekeeping). One
+repo per agent (`agent.<name>`); the structure is general
+infrastructure — any future skill keeping memory uses the same shape.
+Org configuration points skills at their memory home (e.g. `[ops]
+memory_repo` for the operate skill).
 
 **Interactive mode:**
 

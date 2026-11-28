@@ -142,6 +142,29 @@ export function readRepoManifest(repoDir: string, reposRootDir?: string): RepoMa
       warnInvalid(path, `executable '${e.name}' carries route on a non-prohibited tier — route belongs on prohibited`);
       return null;
     }
+    // SCOPE: a manifest entry only answers for an executable that
+    // exists IN THIS REPO — a declaration for a command the repo does
+    // not ship is cross-repo mixing (one repo's manifest must never
+    // answer for a same-named command that lives elsewhere). The
+    // executable's home shapes: `.devenv/bin/<name>` (tool repos,
+    // PATH-picked-up) or `tools/<name>` with the script extensions
+    // (agent repos, path-invoked). Phantom declarations warn and are
+    // treated as absent.
+    const repoRoot = join(root, repoDir);
+    const existsInRepo = [
+      join(repoRoot, ".devenv", "bin", e.name),
+      join(repoRoot, "tools", e.name),
+      join(repoRoot, "tools", `${e.name}.mjs`),
+      join(repoRoot, "tools", `${e.name}.sh`),
+      join(repoRoot, "tools", `${e.name}.ts`),
+    ].some((p) => existsSync(p));
+    if (!existsInRepo) {
+      warnInvalid(
+        path,
+        `executable '${e.name}' is declared but not present in this repo (checked .devenv/bin/ and tools/) — a manifest only describes its own repo's commands; cross-repo declarations are mixing, not resolution`,
+      );
+      return null;
+    }
     if (e.subcommands !== undefined) {
       for (const sc of e.subcommands) {
         if (
@@ -231,14 +254,32 @@ export function manifestTierResolution(
   args: readonly string[] = [],
   reposRootDir?: string,
 ): TierResolution | null {
+  // Ambiguity detection: when MORE THAN ONE repo validly declares the
+  // same executable name, resolution cannot pick silently — the caller
+  // must disambiguate (the answer would be cross-repo mixing; we have
+  // no way to know which repo's command is meant). Collect all valid
+  // matches first; one matches alone → answer; two or more → warn +
+  // unknown (exit 1 — the judgment lane).
+  const matches: { manifest: RepoManifest; exe: ManifestExecutable }[] = [];
   for (const manifest of allRepoManifests(reposRootDir)) {
     const exe = manifest.executables.find((e) => e.name === executable);
-    if (exe === undefined) continue;
-    // Subcommand resolution: the first arg that is neither a flag nor a
-    // declared value-flag's value, when the executable declares
-    // subcommands. A matching subcommand wins; a non-matching first
-    // positional falls back to the executable's declared ceiling.
-    if (exe.subcommands !== undefined && exe.subcommands.length > 0 && args.length > 0) {
+    if (exe !== undefined) matches.push({ manifest, exe });
+  }
+  if (matches.length > 1) {
+    const repos = matches.map((m) => m.manifest.name).sort().join(", ");
+    process.stderr.write(
+      `repo-manifests: '${executable}' is declared by multiple repos (${repos}) — the name alone cannot disambiguate; ` +
+        `resolution refuses rather than picks (treated as unknown). Disambiguate by repo (call by path or rename) or drop the duplicate declaration.\n`,
+    );
+    return null;
+  }
+  if (matches.length === 0) return null;
+  const { manifest, exe } = matches[0]!;
+  // Subcommand resolution: the first arg that is neither a flag nor a
+  // declared value-flag's value, when the executable declares
+  // subcommands. A matching subcommand wins; a non-matching first
+  // positional falls back to the executable's declared ceiling.
+  if (exe.subcommands !== undefined && exe.subcommands.length > 0 && args.length > 0) {
       const valueFlags = exe.valueFlags ?? [];
       let sub: string | undefined;
       for (let i = 0; i < args.length; i += 1) {
@@ -268,15 +309,13 @@ export function manifestTierResolution(
         }
       }
     }
-    const license = exe.tier === "restricted" ? exe["restricted-to"] : undefined;
-    const route = exe.tier === "prohibited" ? exe.route : undefined;
-    return {
-      tier: exe.tier,
-      source: manifest.name,
-      matched: exe.name,
-      ...(license !== undefined ? { license } : {}),
-      ...(route !== undefined ? { route } : {}),
-    };
-  }
-  return null;
+  const license = exe.tier === "restricted" ? exe["restricted-to"] : undefined;
+  const route = exe.tier === "prohibited" ? exe.route : undefined;
+  return {
+    tier: exe.tier,
+    source: manifest.name,
+    matched: exe.name,
+    ...(license !== undefined ? { license } : {}),
+    ...(route !== undefined ? { route } : {}),
+  };
 }

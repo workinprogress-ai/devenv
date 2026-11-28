@@ -334,6 +334,20 @@ each provider describes what it ships: devenv's own commands in
 `.devenv/manifest.yaml` (see
 [Tooling-Standards — Command descriptors](./Tooling-Standards.md#command-descriptors-caution-tiers)).
 
+### Local agent memory (`.local-memory/`)
+
+Skills that keep local-class memory (never pushed, never team-visible)
+store it under the skill-namespaced structure
+`.local-memory/skills/<skill-name>/` at the devenv root. This is an
+approved workspace structure — future skills slot in by creating their
+own namespace directory, no coordination needed. The directory is
+gitignored by the devenv repo; its lifetime is the workspace, not any
+repo. The ops skill's local home is
+`.local-memory/skills/devenv-operate/envs/local/` (the two-home memory
+split: local-class work memory stays local; deployed-class work history
+lands in the `[ops]` memory repo). A fork inherits the structure as-is —
+the namespace rule is what keeps it collision-free.
+
 ## Examples from Forks
 
 ### Minimal Bootstrap (Development Workstation)

@@ -3,7 +3,7 @@
 // (devenv descriptors win over repo manifests), and the unknown contract.
 // No real repos are read — all manifest fixtures are written to a temp
 // directory and passed as the explicit repos root.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,7 +22,43 @@ function writeManifest(reposRootDir: string, repo: string, yaml: string): string
   mkdirSync(dir, { recursive: true });
   const path = join(dir, "manifest.yaml");
   writeFileSync(path, yaml);
+  for (const exe of listDeclaredExecutables(yaml)) {
+    createExecutable(reposRootDir, repo, exe);
+  }
   return path;
+}
+
+/** Parses `name:` entries under executables (list or map form) so fixtures can create matching files (the reader validates existence). */
+function listDeclaredExecutables(yaml: string): string[] {
+  const names: string[] = [];
+  let inExecutables = false;
+  for (const line of yaml.split("\n")) {
+    if (/^executables:/.test(line)) {
+      inExecutables = true;
+      continue;
+    }
+    if (inExecutables && /^\S/.test(line)) {
+      inExecutables = false;
+    }
+    const listMatch = inExecutables ? /^ {2,}- name: ([a-z0-9-]+)$/.exec(line) : null;
+    const mapMatch = inExecutables ? /^ {2}([a-z0-9-]+):\s*$/.exec(line) : null;
+    if (listMatch) names.push(listMatch[1]!);
+    else if (mapMatch) names.push(mapMatch[1]!);
+  }
+  return names;
+}
+
+function writeManifestRaw(reposRootDir: string, repo: string, yaml: string): string {
+  const dir = join(reposRootDir, repo, ".devenv");
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, "manifest.yaml");
+  writeFileSync(path, yaml);
+  return path;
+}
+
+function createExecutable(reposRootDir: string, repo: string, name: string): void {
+  mkdirSync(join(reposRootDir, repo, ".devenv", "bin"), { recursive: true });
+  writeFileSync(join(reposRootDir, repo, ".devenv", "bin", name), "#!/bin/sh\n");
 }
 
 const SRS_LIKE = `
@@ -200,7 +236,7 @@ describe("manifest layer resolution", () => {
     expect(r?.tier).toBe("mutating");
   });
 
-  it("duplicate executables across two repos resolve to the first in stable directory order", () => {
+  it("duplicate executables across two repos refuse resolution rather than pick a winner", () => {
     writeManifest(
       scratch,
       "tool.zzz-late",
@@ -211,15 +247,36 @@ describe("manifest layer resolution", () => {
       "tool.aaa-early",
       "name: tool.aaa-early\nexecutables:\n  - name: shared-name\n    tier: mutating\n",
     );
-    // Directory order (sorted): tool.aaa-early < tool.zzz-late — the early
-    // declaration wins. Documented stable behavior, not an accident.
-    const r = manifestTierResolution("shared-name", [], scratch);
-    expect(r?.source).toBe("tool.aaa-early");
-    expect(r?.tier).toBe("mutating");
+    // Two repos declaring the same executable name is cross-repo mixing.
+    // Resolution refuses (returns null and warns) rather than silently
+    // picking a winner in directory order.
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      const r = manifestTierResolution("shared-name", [], scratch);
+      expect(r).toBeNull();
+      expect(stderrSpy).toHaveBeenCalled();
+    } finally {
+      stderrSpy.mockRestore();
+    }
   });
 
   it("returns null for executables no manifest declares", () => {
     expect(manifestTierResolution("kubectl", [], scratch)).toBeNull();
+  });
+
+  it("a phantom declaration — the executable does not exist in the declaring repo — is invalid", () => {
+    // Declaring an executable that lives in another repo (or nowhere) is
+    // cross-repo mixing, not resolution: the manifest is treated as
+    // absent and resolution returns null.
+    writeManifestRaw(scratch, "tool.phantom", "name: tool.phantom\nexecutables:\n  - name: ghost\n    tier: read-only\n");
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      expect(readRepoManifest("tool.phantom", scratch)).toBeNull();
+      expect(stderrSpy).toHaveBeenCalled();
+      expect(manifestTierResolution("ghost", [], scratch)).toBeNull();
+    } finally {
+      stderrSpy.mockRestore();
+    }
   });
 });
 

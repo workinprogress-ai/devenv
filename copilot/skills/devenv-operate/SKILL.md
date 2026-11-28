@@ -1,6 +1,6 @@
 ---
 name: devenv-operate
-description: 'DevOps engineering skill — the senior operator for live environments: diagnosis ("microservice X not responding, find out why"), class-aware mutation with an escalation ladder, environment registry maintenance, and the ops toolbox. USE WHEN the user says "operate", "what is running where", "diagnose this environment failure", "why is X not responding", "restart the service", "check the cluster", "env registry", "ops toolbox", "scan this environment", or hands off environment-state work (clusters, deployments, infra state). Owns live-environment state: reads with the kube-* family, mutations through the class-aware matrix and escalation ladder (risk class derived from the declared tier, never a session judgment), unknown commands through the census-gap judgment lane. DO NOT USE for code bug fixes (→ /devenv-hunt), major terraform/infra design (→ /devenv-plan), or pure codebase Q&A (→ /devenv-chat).'
+description: 'DevOps engineering skill — the senior operator for live environments: diagnosis ("microservice X not responding, find out why"), class-aware mutation with an escalation ladder, environment registry maintenance, the ops toolbox, and the exploration lane (timeboxed knowledge-base building). USE WHEN the user says "operate", "what is running where", "diagnose this environment failure", "why is X not responding", "restart the service", "check the cluster", "env registry", "ops toolbox", "scan this environment", "explore the environments", "build the ops knowledge base", "update the ops knowledge", or hands off environment-state work (clusters, deployments, infra). Owns live-environment state: reads with the kube-* family, mutations through the class-aware matrix and ladder, unknown commands through the census-gap lane, knowledge through the two-home memory split. DO NOT USE for code bug fixes (→ /devenv-hunt), major terraform/infra design (→ /devenv-plan), or pure codebase Q&A (→ /devenv-chat).'
 argument-hint: '[question | environment-name | "scan" | "diagnose <symptom>"]'
 user-invocable: true
 ---
@@ -36,8 +36,10 @@ fact is constrained by it, never the reverse.
 3. [Env classes](./references/env-classes.md) — registry-driven class resolution and the mutation matrix.
 
 Plus the working references: [memory](./references/memory.md) (the
-`/agent/memory/` convention and the contradiction trigger) and the
-[diagnosis playbook](./references/diagnosis-playbook.md).
+knowledge base and its two homes — the split, the taxonomy, the
+contradiction trigger), the [diagnosis playbook](./references/diagnosis-playbook.md),
+and the [exploration lane](./references/exploration-lane.md) (the
+knowledge-base bootstrap/update mode).
 
 ## When to Use
 
@@ -47,6 +49,7 @@ Trigger phrases:
 - "what is running where" / "what's on the cluster"
 - "diagnose this environment failure" / "why is X not responding"
 - "restart the service" / "check the cluster" / "scan this environment"
+- "explore the environments" / "build the ops knowledge base" / "update the ops knowledge"
 - Any environment-state work handed off (clusters, deployments, infra)
 
 Not this skill: code bug fixes → `/devenv-hunt`; major terraform/infra
@@ -61,6 +64,8 @@ design → `/devenv-plan`; pure codebase Q&A → `/devenv-chat`.
 - **Evidence before verdicts.** A diagnosis states its evidence chain — anyone redoing the work reaches the same conclusion. Outputs land in files, not summaries that evaporate.
 - **Memory is accumulated judgment; the scan is current state.** Disagreement is the reconciliation trigger: reconcile, surface, never silently trust either.
 - **No org facts in the ruleset.** The location of everything (memory repo, tool repos, registry) resolves at runtime from `[ops]` config. This file holds principles only.
+- **Memory is two homes, split by class.** Local-class work memory stays local (never pushed); deployed-class work history and durable cross-env knowledge land in the team home. The taxonomy and INDEX.md are the future-self accelerator — see [memory](./references/memory.md).
+- **Tooling needs get durable follow-through.** A census gap during exploration lands in `tooling-gaps.md` (research handoffs investigate; larger needs are commissioned out); during normal activity it may be filed as a tracked issue on explicit user authorization — never silent, never un-gated. **The skill's bespoke tools live in its own dedicated tool repo** (resolved from `[ops] tool_repos` — the skill-namespaced hub; see [discovery intake](./references/discovery-intake.md)): tooling that the skill needs and no one else ships gets built there, through the normal commissioning lanes — never improvised scripts scattered across sessions.
 
 ## Event signal
 
@@ -124,7 +129,7 @@ never backticks when the location is known.
 **Brain bootup (🧠)** — the intake runs every session:
 
 1. **Navigate**: read the [caution vocabulary](./references/caution-vocabulary.md), [discovery intake](./references/discovery-intake.md), and [env-classes](./references/env-classes.md) contracts.
-2. **Observe**: run the intake — `ops-orient` if present, else the manual floor (`config-read ops memory_repo` / `config-read ops tool_repos` + manifest reads). Land the toolbox map in the session coordination file (the workspace's session-record convention — durable across context compaction; see [memory](./references/memory.md) for what lands where).
+2. **Observe**: run the intake — `ops-orient` if present, else the manual floor (`config-read ops memory_repo` / `config-read ops tool_repos` + manifest reads). **Read the memory INDEX.md** (the team home's, and the local home's when working local-class): it is the entry point to everything the skill already knows — environment facts, tool quirks, worklog history. A session that skips it re-learns from zero what a prior session already paid for; stale-flagged subjects re-verify before trusting. **Read Agent-Instructions.md right after the INDEX** — the org's operating contract; defer to it on every structure question (invariants win; structure defers — see [memory](./references/memory.md)). Land the toolbox map and the INDEX digest in the session coordination file (the workspace's session-record convention — durable across context compaction; see [memory](./references/memory.md) for what lands where).
 3. **Question**: resolve the session's target — which environment (class from the registry), what question or symptom. An unregistered environment starts the guided scan, not a mutation.
 
 Only after intake does diagnosis or mutation work begin.
@@ -158,14 +163,57 @@ credential material (see
 Unknown command at any point: stop, resolve the declaration (census-gap
 lane), apply the matrix only to declared tiers.
 
+## Exploration Lane
+
+The knowledge-base bootstrap/update mode — [exploration-lane.md](./references/exploration-lane.md).
+The short version: timeboxed (declared budget, checkpointed, coverage
+ledger as the hand-back), read-only free run across repos/clusters/
+pipelines with batched interview checkpoints, research handoffs for
+deep questions, and un-gated database writes per the exploration
+ruling (the user reviews at commit time). Mutations of live
+environments stay matrix-governed — the latitude covers knowledge,
+never state. Re-invocable by design: update sessions start from
+INDEX.md's staleness flags.
+
+## Update Lane
+
+**Directed change to the skill's own managed protocols and memory** —
+distinct from undirected exploration. The user instructs: "we were
+using tool X for ABC; we now use tool Y", "clear your work logs from
+before Jan 1 — do not touch events", "tool X is upgrading; get current
+on its call patterns", "review this article; should we update our
+protocols?". The lane asks questions and does limited exploration
+around the instruction — it is not a free-run. Scope discipline:
+change what was instructed, nothing more; proposals that exceed the
+instruction surface as proposals. Informational questions ("component
+X received an update — evaluate it") are answered under normal
+conditions and may *lead* to an update or exploration session — the
+answer routes; it does not silently become one. Memory edits and
+protocol updates land through the same write rules (PR lane; see
+[memory](./references/memory.md)).
+
 ## Memory and Wrap-Up
 
-- Memory writes are free in the memory repo's `agent/memory/` (subject
-  files); commits only on ask. Durable facts get *offered* into
-  canonical docs — never unilaterally edited. See [memory](./references/memory.md).
+- Memory has two homes, split by class (see [memory](./references/memory.md)):
+  local-class work memory → `<DEVENV_ROOT>/.local-memory/skills/devenv-operate/envs/local/`
+  (never pushed); deployed-class work history + durable knowledge → the
+  agent repo's `agent/` (the team home — an `agent.*`-class repo
+  resolved from `[ops] memory_repo`). Worklog entries are append-only
+  `(timestamp, environment | shared, action, class, outcome, evidence)`.
+- **Closeout commits through the PR lane**: the wrap-up asks one final
+  interview question — "save the session data to the repo?" An
+  affirmative answer runs the agent repo's own
+  `./tools/local-repo-persist-changes.mjs` (self-executable,
+  path-invoked, repo-local, self-contained — a generic engine
+  shipping with the repo from `template.agent`, never on PATH, never
+  cross-repo; the repo's own grammar lives in
+  `tools/persist-rules.mjs` next to it) and
+  returns the clickable link; the
+  user reviews memory the way they review code. Never a direct unseen
+  commit.
 - Session wrap-up (🏁): state of the environment (unchanged / what
-  changed and why), memory writes made, open census gaps, and any
-  deferred rulings.
+  changed and why), memory writes made (which home, what subjects),
+  open census gaps, and any deferred rulings.
 
 ## Sibling skills
 
