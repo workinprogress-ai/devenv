@@ -46,6 +46,8 @@ Per-tool entries below reference this section instead of restating the semantics
 - `git-graph [git-log-args…]` — decorated one-line graphical commit history (`git log --decorate --oneline --graph` + pass-through args).
 - `git-graph-all [git-log-args…]` — same view across **all** branches and remotes.
 - `git-prune-branches [--force]` — delete local branches whose upstream is gone (run after `git fetch -p`); `--force` skips confirmation.
+- `git-merge-into <target> [<source>]` — fast-forward `<target>` to `<source>` without checking out `<target>` (source defaults to the current branch); FF-only — a diverged target is refused, and a missing target needs `--create`.
+- `git-merge-into <target> [<source>]` — fast-forward `<target>` to `<source>` without checking out `<target>` (source defaults to the current branch); FF-only — a diverged target is refused, and a missing target needs `--create`.
 - `git-repo` (`repo-get` shape) — `--select` lists the org's uncloned repos, `--all` clones everything missing, a name/URL clones that repo into `repos/`.
 
 ### Kubernetes pod utilities (user-facing family)

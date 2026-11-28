@@ -29,6 +29,7 @@ const EXPLICIT_STRICT = [
   "git-unwip",
   "git-update",
   "git-prune-branches",
+  "git-merge-into",
   "repo-batch-draft",
   "repo-update-all",
 ] as const;

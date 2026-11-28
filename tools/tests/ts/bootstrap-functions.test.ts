@@ -1684,6 +1684,65 @@ describe("bootstrap: docs, helpers, robustness", () => {
     expect(r2.status).toBe(0);
   });
 
+  it("the generated devenvrc upgrades force pushes to leases and unqualified merges to --ff-only", () => {
+    const toolbox = tmpPath("tb-lease");
+    const homeDir = tmpPath("hm-lease");
+    const stubDir = tmpPath("gitstub-lease");
+    mkdirSync(join(toolbox, "tools"), { recursive: true });
+    mkdirSync(homeDir, { recursive: true });
+    mkdirSync(stubDir, { recursive: true });
+    // Stub git: echoes each argument as STUB:<arg>, so assertions see exactly
+    // what the wrapper re-emitted.
+    writeFileSync(join(stubDir, "git"), `#!/bin/bash\nprintf 'STUB:%s\\n' "$@"\n`);
+    chmodSync(join(stubDir, "git"), 0o755);
+    const r = spawnSync("node", [join(PROVISION, "devenvrc.ts")], {
+      encoding: "utf8",
+      env: runEnv({ DEVENV_TOOLBOX_ROOT: toolbox, toolbox_root: toolbox, HOME: homeDir }),
+    });
+    expect(r.status).toBe(0);
+    const rcFile = join(homeDir, ".devenvrc");
+    const probe = (script: string) =>
+      runSnippet(`export PATH='${stubDir}':$PATH\n. '${rcFile}' 2>/dev/null\n${script}\n`, { HOME: homeDir });
+    // Bare force is upgraded; the notice goes to stderr.
+    expect(probe("git push origin main --force 2>/dev/null").stdout).toBe(
+      "STUB:push\nSTUB:origin\nSTUB:main\nSTUB:--force-with-lease\n",
+    );
+    expect(probe("git push --force 2>&1 1>/dev/null").out).toContain("upgraded to --force-with-lease");
+    // A lease the user already chose passes through untouched.
+    expect(probe("git push --force-with-lease 2>/dev/null").stdout).toBe("STUB:push\nSTUB:--force-with-lease\n");
+    // The explicit escape hatch keeps the bare behavior.
+    expect(probe("command git push --force 2>/dev/null").stdout).toBe("STUB:push\nSTUB:--force\n");
+    // Global flags before the subcommand are upgraded too.
+    expect(probe("git -C /tmp push -f 2>/dev/null").stdout).toBe(
+      "STUB:-C\nSTUB:/tmp\nSTUB:push\nSTUB:--force-with-lease\n",
+    );
+    // Unqualified merge gains --ff-only; the notice goes to stderr.
+    expect(probe("git merge feature 2>/dev/null").stdout).toBe(
+      "STUB:merge\nSTUB:feature\nSTUB:--ff-only\n",
+    );
+    expect(probe("git merge 2>&1 1>/dev/null").out).toContain("upgraded to --ff-only");
+    // Explicit ff choices, strategies, messages, and merge steering pass through.
+    expect(probe("git merge feature --ff-only 2>/dev/null").stdout).toBe(
+      "STUB:merge\nSTUB:feature\nSTUB:--ff-only\n",
+    );
+    expect(probe("git merge --no-ff feature 2>/dev/null").stdout).toBe(
+      "STUB:merge\nSTUB:--no-ff\nSTUB:feature\n",
+    );
+    expect(probe("git merge --squash feature 2>/dev/null").stdout).toBe(
+      "STUB:merge\nSTUB:--squash\nSTUB:feature\n",
+    );
+    expect(probe("git merge -m msg feature 2>/dev/null").stdout).toBe(
+      "STUB:merge\nSTUB:-m\nSTUB:msg\nSTUB:feature\n",
+    );
+    expect(probe("git merge -s ours feature 2>/dev/null").stdout).toBe(
+      "STUB:merge\nSTUB:-s\nSTUB:ours\nSTUB:feature\n",
+    );
+    expect(probe("git merge --abort 2>/dev/null").stdout).toBe("STUB:merge\nSTUB:--abort\n");
+    expect(probe("command git merge feature 2>/dev/null").stdout).toBe(
+      "STUB:merge\nSTUB:feature\n",
+    );
+  }, 60_000);
+
   it("git-completion is vendored in the repo and sourced from devenvrc, not downloaded", () => {
     expect(sh(`[ -s '${join(ROOT, ".devcontainer", "git-completion.bash")}' ] && echo ok`).stdout.trim()).toBe("ok");
     const rc = src(join(PROVISION, "devenvrc.ts"));

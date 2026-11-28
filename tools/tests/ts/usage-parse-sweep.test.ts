@@ -54,6 +54,7 @@ const TOOLS = [
   "repo-update-config",
   "repo-version-list",
   "git-prune-branches",
+  "git-merge-into",
   "git-unwip",
   "git-update",
   "repo-commit",

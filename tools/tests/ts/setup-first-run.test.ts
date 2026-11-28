@@ -204,6 +204,7 @@ describe("setup seam (fixture toolbox)", () => {
       execFileSync("git", ["config", "--file", gitconfig, "--get", key], { encoding: "utf8" }).trim();
     expect(execGit("user.name")).toBe("Fixture Name");
     expect(execGit("user.email")).toBe("fixture@example.com");
+    expect(execGit("push.useForceIfIncludes")).toBe("true");
   }, 60_000);
 
   it("credentials + env-vars: the generated file carries the seed identity and token, not empty values", () => {

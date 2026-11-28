@@ -22,6 +22,9 @@ git(["config", "--global", "core.eol", "lf"]);
 git(["config", "--global", "core.editor", "code --wait"]);
 git(["config", "--global", "pull.ff", "only"]);
 git(["config", "--global", "--bool", "push.autoSetupRemote", "true"]);
+// Hardens any lease push against stale remote-tracking refs. Does nothing on
+// a plain --force; the devenvrc git() wrapper is what upgrades those.
+git(["config", "--global", "--bool", "push.useForceIfIncludes", "true"]);
 
 // Note: no global core.hooksPath installation here. Repos carry their own
 // husky hooks (each self-installing the devenv wip-gate block), so a global

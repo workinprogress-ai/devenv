@@ -137,6 +137,9 @@ commands:
   - name: git-prune-branches
     tier: destructive
     note: delete local branches whose upstream is gone
+  - name: git-merge-into
+    tier: destructive
+    note: fast-forward a target branch to another without checking it out (--create opts in to creating a missing target)
   - name: git-unwip
     tier: destructive
     note: soft-reset the branch to its last non-WIP commit and drop WIP state

@@ -362,6 +362,16 @@ The same as the `repo-get` command, but can be used as a Git subcommand.
 git repo <repository-name>
 ```
 
+### `git merge-into`
+
+Fast-forwards a target branch to a source branch without checking out the target — for merging a feature branch into `master` while staying on the feature branch.
+
+```bash
+git merge-into <target> [<source>]
+```
+
+`<source>` defaults to the current branch. Fast-forward-only by construction: a target that has commits the source lacks is refused with guidance, never force-moved, and the checked-out branch can never be the target. A target branch that does not exist yet is refused rather than silently created — pass `--create` to create it at the source's commit (a typo cannot invent a branch).
+
 ### `repo-commit`
 
 The single sanctioned commit wrapper (source: `tools/ts/repo-commit.ts`; invoke via the `tools/repo-commit` entry on `PATH`). The suggested message arrives on argv or via `--file <path>` (preferred for anything longer than a one-line subject — immune to shell mangling). On terminal and native VS Code paths, the configured editor opens with the message and only a non-empty human save commits. The tool refuses options (`-m`, `--yes`), non-interactive editors, and an empty index.
