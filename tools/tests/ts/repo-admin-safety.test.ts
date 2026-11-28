@@ -178,6 +178,59 @@ describe("configureRepositoryFeaturesForType retry argv", () => {
     const fValues = args.filter((a) => /^(has_|allow_)/.test(a)).length;
     expect(fFlags).toBe(fValues);
   });
+
+  it("omits the squash commit defaults when the type's merge strategy excludes squash (no_squash_merge_strategy)", () => {
+    // GitHub rejects squash_merge_commit_title/message while the squash
+    // strategy is disabled; a rebase-only type must not send them at all.
+    // The stub answers the squash query with false — the live-strategy
+    // probe path (defense in depth behind the domain-layer omission).
+    stubCli(
+      BIN,
+      "gh",
+      `#!/bin/sh\necho "gh $*" >> "${join(BIN, CALLS_LOG_NAME)}"\ncase "$*" in\n  *"allowSquashMerge"*) echo "false" ;;\nesac\nexit 0\n`,
+    );
+    const r = runTs(`
+      const m = await import("__FILE__");
+      const cfg = m.RepoTypesConfigSchema.parse({
+        types: {
+          service: { naming_pattern: ".*", naming_example: "x", allowedMergeTypes: ["rebase"],
+                     squashMergeCommitTitle: "PR_TITLE", squashMergeCommitMessage: "COMMIT_MESSAGES" },
+        },
+      });
+      console.log("OK=" + await m.configureRepositoryFeaturesForType("org/repo", "service", cfg));
+    `);
+    expect(r.stdout).toContain("OK=true");
+    const patches = calls().filter((c) => c.includes("-X PATCH"));
+    expect(patches.length).toBe(1);
+    expect(patches[0]).not.toContain("squash_merge_commit");
+    // The seven real features still apply — the omission must not empty the PATCH.
+    for (const key of ["has_wiki", "has_issues", "has_discussions", "has_projects", "allow_auto_merge", "allow_update_branch", "allow_forking"]) {
+      expect(patches[0]).toContain(key);
+    }
+  });
+
+  it("sends the squash commit defaults when the type's merge strategy includes squash", () => {
+    stubCli(
+      BIN,
+      "gh",
+      `#!/bin/sh\necho "gh $*" >> "${join(BIN, CALLS_LOG_NAME)}"\ncase "$*" in\n  *"allowSquashMerge"*) echo "true" ;;\nesac\nexit 0\n`,
+    );
+    const r = runTs(`
+      const m = await import("__FILE__");
+      const cfg = m.RepoTypesConfigSchema.parse({
+        types: {
+          none: { naming_pattern: ".*", naming_example: "x", allowedMergeTypes: ["merge", "squash", "rebase"],
+                  squashMergeCommitTitle: "COMMIT_OR_PR_TITLE", squashMergeCommitMessage: "COMMIT_MESSAGES" },
+        },
+      });
+      console.log("OK=" + await m.configureRepositoryFeaturesForType("org/repo", "none", cfg));
+    `);
+    expect(r.stdout).toContain("OK=true");
+    const patches = calls().filter((c) => c.includes("-X PATCH"));
+    expect(patches.length).toBe(1);
+    expect(patches[0]).toContain("squash_merge_commit_title=COMMIT_OR_PR_TITLE");
+    expect(patches[0]).toContain("squash_merge_commit_message=COMMIT_MESSAGES");
+  });
 });
 
 // ---------------------------------------------------------------------------

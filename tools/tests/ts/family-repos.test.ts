@@ -181,6 +181,37 @@ describe("repos.ts facade", () => {
     expect(res.error).toContain("Allow forks setting can only be changed");
   });
 
+  it("reposPatchWithError extracts the per-field message from a 422 JSON body (stdout)", () => {
+    // A 422's field-level detail rides STDOUT (gh writes only its one-line
+    // summary to stderr) — without the body extraction the failure surfaces
+    // as a bare "Validation Failed" with no field, exactly the
+    // no_squash_merge_strategy case.
+    writeFileSync(
+      join(stubDir, "gh"),
+      [
+        "#!/usr/bin/env bash",
+        'printf \'%s\\n\' "gh $*" >> "' + join(stubDir, "calls.log") + '"',
+        "cat <<'JSON'",
+        '{"message":"Validation Failed","errors":[{"message":"Sorry, you need to allow the squash merge strategy in order to set the default squash commit message title or message. (no_squash_merge_strategy)","resource":"Repository","field":"merge_commit_allowed","code":"invalid"}],"status":"422"}',
+        "JSON",
+        'echo "gh: Validation Failed (HTTP 422)" >&2',
+        "exit 1",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    const r = runTs(REPOS_TS, `
+      const m = await import("__FILE__");
+      const res = m.reposPatchWithError("org/repo", ["-f", "squash_merge_commit_title=PR_TITLE"]);
+      console.log(JSON.stringify(res));
+    `);
+    expect(r.status).toBe(0);
+    const res = JSON.parse(r.stdout.trim()) as { ok: boolean; error: string };
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain("no_squash_merge_strategy");
+    expect(res.error).toContain("squash merge strategy");
+  });
+
   it("configureRepositoryFeaturesForType retries without allow_forking when it rejects, and reports the skip", () => {
     // Fail only when the PATCH carries allow_forking (the public-repo case);
     // the retry without it must succeed and the warn must name the skip.

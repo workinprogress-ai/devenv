@@ -254,13 +254,32 @@ export function reposPatch(repo: string, flags: string[]): boolean {
 /** reposPatch with the API error body surfaced: on failure `error` carries
  * GitHub's own message (redacted by the transport) so callers can quote the
  * real cause instead of guessing (for example the allow_forking-on-public case,
- * otherwise reported as "may require admin access"). */
+ * case, otherwise reported as "may require admin access"). The JSON error
+ * body rides STDOUT (gh writes only its one-liner to stderr), so the
+ * field-level detail (e.g. no_squash_merge_strategy) is extracted from
+ * there — without this, a 422 surfaces as a bare "Validation Failed". */
 export function reposPatchWithError(repo: string, flags: string[]): { ok: boolean; error: string } {
   const r = ghApiSync(["api", "-X", "PATCH", `repos/${repo}`, ...flags], { tolerateFailure: true });
   if (r.status === 0) return { ok: true, error: "" };
   const first = r.stderr.trim().split("\n").find((l) => l.trim() !== "") ?? "";
   const msg = first.replace(/^gh:/, "").replace(/\(HTTP \d+\)\s*$/, "").trim();
+  const detail = apiErrorDetail(r.stdout);
+  if (detail !== "" && !msg.includes(detail)) return { ok: false, error: detail };
   return { ok: false, error: msg };
+}
+
+/** Extract the first per-field message from a GitHub API error body (the
+ * `errors[].message` array of a 422); empty when the body is absent or not
+ * that shape. */
+function apiErrorDetail(stdout: string): string {
+  if (stdout.trim() === "") return "";
+  try {
+    const parsed = JSON.parse(stdout) as { errors?: Array<{ message?: unknown }> };
+    const first = parsed.errors?.find((e) => typeof e?.message === "string" && e.message !== "");
+    return first !== undefined ? (first.message as string) : "";
+  } catch {
+    return "";
+  }
 }
 
 /** Grant a team access to a repo (idempotent REST PUT). */

@@ -30,5 +30,7 @@ _custom_escape_completion() {
     done
 }
 
-# Register the custom completion function for path completion
-complete -F _custom_escape_completion cd ls
+# Register the custom completion function for path completion.
+# cd is deliberately NOT overridden: stock bash directory completion appends
+# the trailing slash (/), which the custom function loses.
+complete -F _custom_escape_completion ls

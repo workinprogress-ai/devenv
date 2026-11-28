@@ -137,6 +137,25 @@ export async function reposApplySettings(repo: string, input: RepoSettingsInput)
     else result.failed.push({ setting, message: `${setting} was rejected by the provider` });
   };
 
+  /** The repo's live squash-strategy state, through the sanctioned verb —
+   * never a hand-rolled view probe. GitHub only accepts the squash commit
+   * title/message defaults while the strategy is enabled (a features PATCH
+   * carrying them against a squash-disabled repo 422s with
+   * no_squash_merge_strategy). Consulted only when a caller actually sends
+   * those defaults. The verb answers false both when the strategy is off
+   * and when the repo cannot be read — either way withholding the defaults
+   * is the conservative, correct move (a run against an unreadable repo
+   * has bigger problems); a thrown provider refusal (Azure) attempts the
+   * PATCH, though on Azure the capabilities table has already skipped
+   * every repository feature before this guard can run. */
+  const repoHasSquashEnabled = async (): Promise<boolean> => {
+    try {
+      return await reposSquashMergeAllowed(repo);
+    } catch {
+      return true;
+    }
+  };
+
   if (input.templateFlag === true) {
     await apply("templateFlag", capabilities.templateFlag, () => reposEdit(repo, ["--template"]));
   }
@@ -184,6 +203,33 @@ export async function reposApplySettings(repo: string, input: RepoSettingsInput)
       value: `${key}=${value}`,
     });
   }
+
+  // GitHub's one-way dependency: the squash commit title/message defaults
+  // are only settable while the squash merge strategy is enabled. When this
+  // same settings run disables squash (the mergeTypes input, applied above),
+  // sending the squash defaults alongside makes GitHub reject the whole
+  // PATCH (no_squash_merge_strategy). The defaults are inert while squash
+  // is off anyway — skip them instead of failing. A run that does not set
+  // mergeTypes probes the repo's live strategy state.
+  if (
+    supported.some(({ setting }) => setting === "squashMergeCommitTitle" || setting === "squashMergeCommitMessage") &&
+    input.mergeTypes?.squash !== true
+  ) {
+    const squashEnabledOnRepo = await repoHasSquashEnabled();
+    if (!squashEnabledOnRepo) {
+      for (let i = supported.length - 1; i >= 0; i -= 1) {
+        const { setting } = supported[i]!;
+        if (setting === "squashMergeCommitTitle" || setting === "squashMergeCommitMessage") {
+          supported.splice(i, 1);
+          result.skipped.push({
+            setting,
+            reason: "squash merge strategy is disabled — its commit title/message defaults are unsettable (GitHub: no_squash_merge_strategy)",
+          });
+        }
+      }
+    }
+  }
+
   if (supported.length === 0) return result;
 
   const flags = supported.flatMap(({ flag, value }) => [flag, value]);

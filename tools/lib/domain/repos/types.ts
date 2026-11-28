@@ -675,6 +675,13 @@ export async function configureRepositoryFeaturesForType(
     return false;
   }
   logInfo("Configuring repository features...");
+  const merges = getTypeAllowedMergeTypes(type);
+  // GitHub's invariant: the squash commit title/message defaults are only
+  // settable while the squash merge strategy is enabled. For types whose
+  // merge strategy set excludes squash, the values are inert (the squash
+  // button is off) and GitHub rejects the PATCH outright
+  // (no_squash_merge_strategy) — omit them instead of failing.
+  const squashSettable = merges.includes("squash");
   const repositoryFeatures = {
     wiki: getTypeHasWiki(type),
     issues: getTypeHasIssues(type),
@@ -683,16 +690,22 @@ export async function configureRepositoryFeaturesForType(
     autoMerge: getTypeAllowAutoMerge(type),
     updateBranch: getTypeAllowUpdateBranch(type),
     forking: getTypeAllowForking(type),
-    squashMergeCommitTitle: getTypeSquashMergeCommitTitle(type),
-    squashMergeCommitMessage: getTypeSquashMergeCommitMessage(type),
+    ...(squashSettable
+      ? {
+          squashMergeCommitTitle: getTypeSquashMergeCommitTitle(type),
+          squashMergeCommitMessage: getTypeSquashMergeCommitMessage(type),
+        }
+      : {}),
   };
   if (opts.dryRun === true) {
     logInfo(
       `[dry-run] would set features on ${fullName}: wiki=${getTypeHasWiki(type)}, issues=${getTypeHasIssues(type)}, ` +
         `discussions=${getTypeHasDiscussions(type)}, projects=${getTypeHasProjects(type)}, ` +
         `auto-merge=${getTypeAllowAutoMerge(type)}, update-branch=${getTypeAllowUpdateBranch(type)}, ` +
-        `forking=${getTypeAllowForking(type)}, squash title=${getTypeSquashMergeCommitTitle(type)}, ` +
-        `squash message=${getTypeSquashMergeCommitMessage(type)}`,
+        `forking=${getTypeAllowForking(type)}, ` +
+        (squashSettable
+          ? `squash title=${getTypeSquashMergeCommitTitle(type)}, squash message=${getTypeSquashMergeCommitMessage(type)}`
+          : `squash title/message: omitted (squash merge strategy disabled — unsettable, no_squash_merge_strategy)`),
     );
     return true;
   }
@@ -702,7 +715,11 @@ export async function configureRepositoryFeaturesForType(
     logInfo("✓ Repository features configured:");
     logInfo(`  - Wiki: ${getTypeHasWiki(type)}, Issues: ${getTypeHasIssues(type)}, Discussions: ${getTypeHasDiscussions(type)}, Projects: ${getTypeHasProjects(type)}`);
     logInfo(`  - Auto-merge: ${getTypeAllowAutoMerge(type)}, Update branch: ${getTypeAllowUpdateBranch(type)}, Forking: ${getTypeAllowForking(type)}`);
-    logInfo(`  - Squash merge: title=${getTypeSquashMergeCommitTitle(type)}, message=${getTypeSquashMergeCommitMessage(type)}`);
+    if (squashSettable) {
+      logInfo(`  - Squash merge: title=${getTypeSquashMergeCommitTitle(type)}, message=${getTypeSquashMergeCommitMessage(type)}`);
+    } else {
+      logInfo("  - Squash merge defaults: not set (squash merge strategy disabled — unsettable per GitHub)");
+    }
     return true;
   }
   for (const failed of result.failed) {
