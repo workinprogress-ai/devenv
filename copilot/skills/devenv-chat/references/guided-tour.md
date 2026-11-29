@@ -78,6 +78,8 @@ Ledgers link through a `parent:` header line. At close, chat offers a follow-on 
 
 At close chat names the route and hands over the ledger; it never performs the route. A plan-backed tour routes to the plan-encoded fold-in in `/devenv-review`, a PR-backed tour to the review posting path or `/devenv-address-pr-comments`, and an ad-hoc tour to `/devenv-pair` intake. The move follows the [Skill Handoff Protocol](../../common/references/skill-handoff-protocol.md): the ledger travels as an artifact reference, not as authorization.
 
+**Hand-back walk-throughs (parked executor).** A tour handed over by a parked pair or delegate run is the same tour: the ledger is written the same way, and at close the route is the *executor's wake-up* — the user returns to the parked session, says the tour is complete, and that run consumes the ledger per the [tour ledger handoff](../../common/references/tour-ledger-handoff.md). Chat's close says exactly that: hand the ledger back to the parked run, not to a new consumer. The tour itself never performs the fixes, and the parked run stays dormant until the user's word — a close that tries to route the findings elsewhere is routing them away from the session the user parked on purpose.
+
 ## Situational awareness
 
 Chat tracks its mode, route position, register, coverage, and ledger state, and notices sibling outputs for the current source (reviews, plans, ledgers, handbacks), so it can offer a resume, announce a mode change, or route a request out.

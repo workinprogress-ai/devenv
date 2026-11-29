@@ -273,6 +273,12 @@ What keeps it safe:
 - **Same plan, related territories.** The sanctioned shape is both sessions relating to the same plan with clear territory separation — the delegate executes its phase list while the pair session works a deferred or later task. Two *delegate* runs on one plan are prohibited outright; pair + delegate on one plan is the sanctioned mixed shape, and the registry is what makes it legible to both sides.
 - **Follow each handback through.** The attention advice above applies doubly here: drain the delegate's hand-back before diving deep into pair work, or you accumulate half-answered parks.
 
+### Unattended runs and walk-through reviews
+
+**Unattended mode** is the clock-shaped background option: when you will genuinely be away — overnight, a long stretch of focused other work — commission the delegated run `unattended` for a declared stretch (phases 2–4, the whole plan). The run makes reversible pre-merge decisions itself (including review-finding fixes), records each one, and stops only for the hard triggers (plan-intent ambiguity, hack code, user-owned tasks, true blockers). The stretch's end is a mandatory hand-back that surfaces every self-made decision for your veto — and the stretch may carry a **time budget** ("give it two hours"), in which case the run hands back at the first checkpoint after the budget is spent. It is commissioned exactly like any other agenda mode — never inferred from your silence — and it never softens the gates of the run's other phases.
+
+**Walk-through reviews at hand-backs** close the loop for judgment-call-heavy work: any hand-back can be walked through stop by stop. The run parks, hands the diff to a `/devenv-chat` guided tour in a forked or fresh session, and stays dormant while you flag stops in the tour; when you say the tour is complete, the run wakes and addresses the flags from the tour ledger. Offered proactively when a hand-back carried the signals (a pairing-recommended phase ran delegated, a precedent-free call, hotspots, a deviation); available on request at any hand-back. This is the recommended review path when a plan recommended pairing but the phase ran delegated anyway.
+
 ## Alternative delivery flows
 
 There are a few variations on the default flow that are still valid but less common. Some examples:

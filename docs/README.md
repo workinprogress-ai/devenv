@@ -75,6 +75,7 @@ Complete workflow for managing issues, projects, and sprints (as-built on GitHub
   - The bash that remains (container bootstrap only)
   - Exit-code contract, CLI contract (`--help`/`--version`, misuse exits 2)
   - Testing requirements and common pitfalls
+  - Command descriptors — the caution-tier vocabulary and the four-layer resolution cascade that `command-tier`/`ops-orient` read
 - **[Commit Conventions](./Commit-Conventions.md)**
   - The canonical contract for commit messages: types, rebase-merge policy, `WIP:` rules
 

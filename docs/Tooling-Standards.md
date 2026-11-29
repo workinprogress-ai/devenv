@@ -353,6 +353,21 @@ name at lookup time is an explicit "unknown", never a silent default tier.
 
 Consumers: `command-tier NAME` (the universal tier oracle — resolves a command's tier wherever it is declared: devenv's own commands first, then the cloned repos' `.devenv/manifest.yaml` layer, subcommand-aware for multi-verb executables such as `srs`; `command-tier NAME -- ARGS` resolves the effective tier for a concrete invocation; `--list` prints both layers) and `lib/domain/command-descriptors.ts` (`resolveTier`, `commandTier`, `effectiveTier`, `allCommandDescriptors`) with `lib/domain/repo-manifests.ts` (the manifest reader). Precedence mirrors the devenvrc PATH rule: a repo tool never shadows a devenv tool of the same name. A tier answer changes with what is cloned — correct by construction, since only cloned tools can run. An unmanifested extension command is an explicit unknown (the pattern-judgment lane) and a census-gap signal. The operate skill consumes the oracle through `ops-orient`, which reads both layers and the `[ops]` config to emit the toolbox map.
 
+**How the layers fit together, end to end:** the four declaration layers
+feed the two command surfaces — `command-tier` (any session: "what tier is
+this command?") and `ops-orient` (the operate skill's accelerator: "what is
+my full toolbox and where is it declared?"). `ops-orient` reads the same
+`[org]/builtin/curated` files plus the cloned repos' `.devenv/manifest.yaml`
+entries and the `[ops]` config keys in `devenv.config` (the memory repo
+location, future keys as they land), and emits one map: every command the
+session can reach, its tier, its source layer, and the operate-specific
+pointers (registry, memory homes). The `[ops]` config and the descriptor
+layers are deliberately separate — config holds *where* (repos, paths),
+descriptors hold *what* (tier, route, license) — so a fork can move the
+memory repo without re-ruling a single command. The skill's intake runs
+`ops-orient` first; the tier oracle is consulted per command thereafter
+(unknown is a stop, never a default).
+
 ## Library catalog
 
 The TypeScript module catalog above is the library catalog: import what you

@@ -504,7 +504,7 @@ This is the heart of the skill. The model is **driver / navigator**: the driver 
 
 Concrete example phrasings for every handoff state (AI implementing, AI reviewing, pushback, "I don't know", wrap-up) are in [`references/pair-turn-phrasings.md`](./references/pair-turn-phrasings.md).
 
-**Walkthroughs.** When the user asks to be walked through something the AI wrote or changed ("walk me through 2.3"), run a limited single-stop walkthrough per the [guided walkthrough protocol](../common/references/guided-walkthrough-protocol.md): link, short excerpt, an illustration where it helps, then the user's call. A walkthrough that needs a ledger is a chat tour, so offer to move it instead of growing it in place.
+**Walkthroughs.** When the user asks to be walked through something the AI wrote or changed ("walk me through 2.3"), run a limited single-stop walkthrough per the [guided walkthrough protocol](../common/references/guided-walkthrough-protocol.md): link, short excerpt, an illustration where it helps, then the user's call. When the ask is the whole of a hand-back's changes with feedback along the way, park for a `/devenv-chat` tour instead of growing the walkthrough — the [handback walk-through lane](../common/references/guided-walkthrough-protocol.md#handback-walk-through-lane-pair-delegate): the session parks (registry `next:` + `tour:` lines), emits the copyable chat handoff block, stays dormant while the tour runs, and on the user's word wakes and consumes the tour ledger per the [tour ledger handoff](../common/references/tour-ledger-handoff.md). A walkthrough that needs a ledger is a chat tour, so offer that move instead of growing it in place.
 
 ### Assignment intake (required before code)
 
@@ -944,7 +944,7 @@ Only offer once per session unless the user brings it up again. Never frame it a
 
 **Phase-tail offer.** The natural decision point for this off-ramp is the phase close, not only decay detection: when a phase completes and its remaining tasks (or the next phase's) are uniformly mechanical — `[S]` sizes, rename sweeps, boilerplate, docs — offer the same menu once: *"The rest of this phase is mechanical — want to commission a `/devenv-delegate` run for the tail, or keep pairing?"* At most one tail offer per phase. The trust boundary is unchanged: delegation still requires its own invocation; this offer only names the door at the moment the user is already deciding what comes next.
 
-**Phase-close mention.** When a phase completes, add one passive line — a `/devenv-chat` guided tour of the phase's changes is available on request. It is a mention, never an offer, and it appears at most once per phase.
+**Phase-close mention.** When a phase completes, add one passive line — a `/devenv-chat` guided tour of the phase's changes is available on request. It is a mention, never an offer, and it appears at most once per phase. A user who takes it up gets the [handback walk-through lane](../common/references/guided-walkthrough-protocol.md#handback-walk-through-lane-pair-delegate): this session parks, hands the phase's diff to the tour, and consumes the tour ledger on wake.
 
 **Chunk lists can ride along.** If this session produced a conversational chunk list the user wants to hand to delegation, that list may travel to the new session as input — but delegation will audit it for viability and materialize it into a plan file before executing (see its ad-hoc task list intake). A pair chunk list is not yet a delegation ledger; do not represent it as one.
 

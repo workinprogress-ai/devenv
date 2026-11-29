@@ -151,6 +151,7 @@ Chat's second mode: the code walks the user through a diff, plan, PR, commits, f
 
 - A tour starts on explicit tour words, or on "walk me through" plus something with a route. A plain "walk me through the architecture" stays in answer mode and ends with a one-line tour offer.
 - Read-only still holds: a tour's one write is the tour ledger (`tour-ledger-<topic>.md` in the target repo's `.local-artifacts/`, plain English, no persona).
+- A parked pair or delegate run may hand its changes here for a **hand-back walk-through**: the tour runs as normal in this skill (typically `plan × diff`), the executor session stays dormant until the user says the tour is complete, and the ledger it leaves behind is the feedback the executor addresses on wake (consumed per the [tour ledger handoff](../common/references/tour-ledger-handoff.md)). Chat never performs the fixes; the ledger is the whole of what crosses back.
 - At close, chat names the route for any flagged findings and hands over the ledger; it never performs the route itself.
 
 ## Transition detection
