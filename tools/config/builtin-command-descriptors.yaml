@@ -433,12 +433,15 @@ commands:
     tier: mutating
     note: restore/build/pack csproj and push to the local feed
   # --- container / dev environment ---
-  - name: dependencies-up
+  - name: debug-dependencies-up
     tier: mutating
     note: start development dependency containers (docker compose pass-through)
-  - name: dependencies-down
+  - name: debug-dependencies-down
     tier: destructive
     note: stop AND remove development dependency containers
+  - name: debug-use-config
+    tier: mutating
+    note: switch the active app's services config (rewrites the CONFIG_FOLDER line in the shared default.env; lists synced apps with no argument)
   - name: server-run-smb
     tier: mutating
     note: run or start the local Samba container

@@ -40,7 +40,7 @@ function sourceHas(args: string[]): boolean {
 }
 
 describe("scripts/services-config", () => {
-  it("get-services-config.sh has valid bash syntax", () => {
+  it("debug-sync-services-config has valid bash syntax", () => {
     expect(spawnSync("node", ["--check", SCRIPT]).status).toBe(0);
   });
 
@@ -56,13 +56,13 @@ describe("scripts/services-config", () => {
     expect(r.out).toContain("Invalid app name");
   });
 
-  it("get-services-config.sh has --help flag", () => {
+  it("debug-sync-services-config has --help flag", () => {
     const r = runTool(["--help"]);
     expect(r.status).toBe(0);
     expect(r.out).toContain("Usage:");
   });
 
-  it("get-services-config.sh --help leaves an existing config folder untouched", () => {
+  it("debug-sync-services-config --help leaves an existing config folder untouched", () => {
     // Without --help handling the flag was taken as a repo URL and the
     // existing target folder was deleted before the clone failed.
     const cfg = join(TMP, "cfg");
@@ -80,12 +80,12 @@ describe("scripts/services-config", () => {
     }
   });
 
-  it("get-services-config.sh -h is the same as --help", () => {
+  it("debug-sync-services-config -h is the same as --help", () => {
     const r = runTool(["-h"]);
     expect(r.status).toBe(0);
     expect(r.out).toContain("Usage:");
   });
-  it("get-services-config.sh uses error handling library", () => {
+  it("debug-sync-services-config uses error handling library", () => {
     expect(sourceHas(["lib/core/logging", TS_SOURCE])).toBe(true);
   });
 
@@ -98,23 +98,23 @@ describe("scripts/services-config", () => {
     expect(sourceHas(["-q", '"repo-url"', TS_SOURCE])).toBe(true);
   });
 
-  it("get-services-config.sh has cleanup function", () => {
+  it("debug-sync-services-config has cleanup function", () => {
     expect(sourceHas(["-q", "rmSync(staging", TS_SOURCE])).toBe(true);
   });
 
-  it("get-services-config.sh clones git repository", () => {
+  it("debug-sync-services-config clones git repository", () => {
     expect(sourceHas(["git clone", TS_SOURCE])).toBe(true);
   });
 
-  it("get-services-config.sh supports branch checkout", () => {
+  it("debug-sync-services-config supports branch checkout", () => {
     expect(sourceHas(["git checkout", TS_SOURCE])).toBe(true);
   });
 
-  it("get-services-config.sh removes git artifacts", () => {
+  it("debug-sync-services-config removes git artifacts", () => {
     expect(sourceHas(['"\\.git"', TS_SOURCE])).toBe(true);
   });
 
-  it("get-services-config.sh creates info.txt metadata", () => {
+  it("debug-sync-services-config creates info.txt metadata", () => {
     expect(sourceHas(["info.txt", TS_SOURCE])).toBe(true);
   });
 

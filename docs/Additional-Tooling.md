@@ -1947,20 +1947,20 @@ policy-export <RULESET_ID> [--output FILE]
 
 Tools for managing Docker containers and services.
 
-### `dependencies-up`
+### `debug-dependencies-up`
 
 Starts up dependency services (databases, message queues, etc.) using Docker Compose.
 
 ```bash
-dependencies-up
+debug-dependencies-up
 ```
 
-### `dependencies-down`
+### `debug-dependencies-down`
 
 Stops dependency services and cleans up resources.
 
 ```bash
-dependencies-down
+debug-dependencies-down
 ```
 
 ### `docker-restart`
@@ -2942,7 +2942,21 @@ Syncs the app's service configuration repository (`config.<app>.services`) into 
 
 The target folder is validated before anything is created, moved or deleted, because the folder is replaced wholesale. It must be an absolute path and must not be a symbolic link (point it at the real directory), `/`, the home directory, `DEVENV_ROOT`, the current working directory (run the tool from another directory), or an ancestor of any of them. If it exists it must be an empty directory, the output of an earlier run (a directory whose `info.txt` was written by this tool, which strips `.git` from what it extracts so that a refresh keeps working), or a git working tree (a `.git` directory or file) with nothing local-only: `git status --porcelain --ignored --untracked-files=all` prints nothing (no uncommitted changes, untracked files or ignored files), no commit exists only locally (`git rev-list --branches --not --remotes` prints nothing, so a repository with no remote and any commit is refused), and `git stash list` prints nothing. A matching `origin` remote does not excuse any of this. A working tree that fails a check, or whose state git cannot report, is refused with exit 2, naming the folder and the kind of local content found; anything else that is not empty or a previous extraction is refused the same way. A folder that does not exist yet is created. `CONFIG_FOLDER` overrides the target folder for one sync (same rules); services normally resolve their folder through the shared `default.env` instead.
 
-**Switching apps.** One shared file, `.debug/services-config/default.env`, holds the app-independent variables (servers, ports) plus a `CONFIG_FOLDER=…` line naming the app services should read. The tool creates it once (on the first sync) and never rewrites it — syncing an app never switches the active one. To debug a different app, edit the `CONFIG_FOLDER` line to point at that app's folder.
+**Switching apps.** One shared file, `.debug/services-config/default.env`, holds the app-independent variables (servers, ports) plus a `CONFIG_FOLDER=…` line naming the app services should read. The tool creates it once (on the first sync) and never rewrites it — syncing an app never switches the active one. Switch with [`debug-use-config`](#debug-use-config) (or edit the `CONFIG_FOLDER` line by hand).
+
+### `debug-use-config`
+
+Switches which synced app's service configuration services resolve, or lists the synced apps.
+
+```bash
+debug-use-config                    # list synced apps, mark the active one
+debug-use-config billing            # activate billing's config
+debug-use-config billing feature-x  # re-sync from a branch, then activate
+```
+
+With an app argument, rewrites **only** the `CONFIG_FOLDER=` line in the shared `.debug/services-config/default.env` — every other byte of the file is preserved, so user-added variables survive the switch. The target must be a previously extracted config (its `info.txt` was written by [`debug-sync-services-config`](#debug-sync-services-config)); an app that was never synced cannot be activated. With no shared `default.env` yet (nothing synced ever), it refuses with a hint to sync first.
+
+With a branch argument, the app is first re-synced from that branch via `debug-sync-services-config` (switch = sync + activate); if the re-sync fails, the `CONFIG_FOLDER` line is untouched and the previously active app stays active. With no argument, lists the synced app folders under `.debug/services-config/` (folders carrying the sync tool's `info.txt` marker) and marks the one the current `CONFIG_FOLDER` line points at with `*`.
 
 ## Kubernetes Tools
 
@@ -3315,7 +3329,7 @@ The following convenience aliases are available in the dev container:
 
 **Containers & Services:**
 
-- `dependencies-up` / `dependencies-down` - Start/stop dependencies
+- `debug-dependencies-up` / `debug-dependencies-down` - Start/stop dependencies
 - `server-run-sql` / `server-run-smb` - Start development servers
 - `ci-build-local` - Build a repo's container image into local Docker cache
 

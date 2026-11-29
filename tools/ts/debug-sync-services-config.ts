@@ -30,8 +30,8 @@ SERVICES_CONFIG_REPO to clone from somewhere else.
 One shared .debug/services-config/default.env holds the app-independent
 variables (servers, ports) plus a CONFIG_FOLDER line naming the app
 services should read. The file is created once and never rewritten by
-this tool — edit its CONFIG_FOLDER line to switch which app's config
-services see.
+this tool — sync never switches. Switch the active app with
+debug-use-config <app> (or edit the CONFIG_FOLDER line by hand).
 
 CONFIG_FOLDER overrides the target folder for one sync (a whole-folder
 path with the same rules below). It must be an absolute path, not a
@@ -251,9 +251,9 @@ if (!existsSync(sharedDefaultEnv)) {
   mkdirSync(servicesRoot, { recursive: true });
   writeFileSync(sharedDefaultEnv, [
     "# Shared local environment for services configuration (app-independent).",
-    "# Services resolve CONFIG_FOLDER from this file; edit that line to switch",
-    "# which app's config they see. Created once by debug-sync-services-config;",
-    "# never rewritten by it.",
+    "# Services resolve CONFIG_FOLDER from this file; switch the active app",
+    "# with debug-use-config <app> (or edit that line by hand). Created once",
+    "# by debug-sync-services-config; never rewritten by it.",
     "DICTIONARY_SERVER=localhost:6379",
     "DOCUMENT_SERVER=mongodb://localhost",
     "MESSAGE_BROKER_SERVER=nats://localhost:4222",

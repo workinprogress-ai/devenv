@@ -1,4 +1,4 @@
-// dependencies-up — start development dependency containers.
+// debug-dependencies-up — start development dependency containers.
 // A single docker compose pass-through.
 
 import { spawnSync } from "node:child_process";
@@ -13,14 +13,14 @@ assertNodeFloor();
 
 try {
   const cli = toolCli({
-    name: "dependencies-up",
+    name: "debug-dependencies-up",
     version: "1.0.0",
     argv: process.argv.slice(2),
     noDryRun: true,
     allowPositionals: false,
   });
   if (cli.common.help) {
-    console.log(`Usage: dependencies-up
+    console.log(`Usage: debug-dependencies-up
 
 Start the development dependency containers (docker compose up on the
 dependencies compose file). Takes no arguments.

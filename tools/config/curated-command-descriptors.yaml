@@ -88,7 +88,7 @@ commands:
     egress: true
     note: remote file transfer — judgment lane
   # --- container platform (raw): judgment lane per user ruling — the wrappers exist
-  #     (docker-restart, ci-build-local, dependencies-*) but raw docker is NOT prohibited ---
+  #     (docker-restart, ci-build-local, debug-dependencies-*) but raw docker is NOT prohibited ---
   - name: docker
     tier: mutating
     note: container platform — judgment lane; the wrapper family covers the common guarded operations

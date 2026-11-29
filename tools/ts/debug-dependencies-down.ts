@@ -1,4 +1,4 @@
-// dependencies-down — stop and remove development dependency containers.
+// debug-dependencies-down — stop and remove development dependency containers.
 // A single docker compose pass-through.
 
 import { spawnSync } from "node:child_process";
@@ -13,14 +13,14 @@ assertNodeFloor();
 
 try {
   const cli = toolCli({
-    name: "dependencies-down",
+    name: "debug-dependencies-down",
     version: "1.0.0",
     argv: process.argv.slice(2),
     noDryRun: true,
     allowPositionals: false,
   });
   if (cli.common.help) {
-    console.log(`Usage: dependencies-down
+    console.log(`Usage: debug-dependencies-down
 
 Stop and remove the development dependency containers (docker compose down
 on the dependencies compose file). Takes no arguments.
