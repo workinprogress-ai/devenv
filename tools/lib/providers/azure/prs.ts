@@ -940,19 +940,22 @@ interface ReviewerPolicy {
   type?: { id?: string };
   settings?: {
     creatorVoteCounts?: boolean;
-    scope?: Array<{ repositoryId?: string | null; refName?: string; matchKind?: string }>;
+    scope?: Array<{ repositoryId?: string | null; refName?: string | null; matchKind?: string }>;
   };
 }
 
 /** Whether a policy scope entry covers this repository's branch: an entry
- * without a repository is project-wide, one without a ref covers every branch. */
+ * without a repository is project-wide, one without a ref covers every branch,
+ * and a DefaultBranch entry covers the repository's default branch only. */
 export function policyScopeCovers(
-  entry: { repositoryId?: string | null; refName?: string; matchKind?: string },
+  entry: { repositoryId?: string | null; refName?: string | null; matchKind?: string },
   repositoryId: string,
   ref: string,
+  defaultRef?: string,
 ): boolean {
   if (entry.repositoryId !== undefined && entry.repositoryId !== null && entry.repositoryId !== repositoryId) return false;
-  if (entry.refName === undefined || entry.refName === "") return true;
+  if ((entry.matchKind ?? "").toLowerCase() === "defaultbranch") return defaultRef !== undefined && ref === defaultRef;
+  if (entry.refName === undefined || entry.refName === null || entry.refName === "") return true;
   return (entry.matchKind ?? "Exact").toLowerCase() === "prefix" ? ref.startsWith(entry.refName) : ref === entry.refName;
 }
 
@@ -976,13 +979,16 @@ export async function prsApproveAsCreator(repo: string, number: number): Promise
   const policies = await azureHttpPaginate<ReviewerPolicy>(
     `https://dev.azure.com/${azureUri(org)}/${azureUri(project)}/_apis/policy/configurations?repositoryId=${azureUri(repositoryId)}&refName=${azureUri(ref)}&policyType=${MINIMUM_REVIEWERS_POLICY}`,
   );
+  // A DefaultBranch scope (the project-wide policy) covers the branch only when it is the repository's default.
+  const needsDefaultRef = policies.some((c) => (c.settings?.scope ?? []).some((e) => (e.matchKind ?? "").toLowerCase() === "defaultbranch"));
+  const defaultRef = needsDefaultRef ? (await azureHttp<{ defaultBranch?: string }>("GET", prBase(repo))).defaultBranch : undefined;
   const applicable = policies.filter(
     (c) =>
       c.type?.id === MINIMUM_REVIEWERS_POLICY &&
       c.isEnabled === true &&
       c.isBlocking === true &&
       c.isDeleted !== true &&
-      (c.settings?.scope ?? []).some((e) => policyScopeCovers(e, repositoryId, ref)),
+      (c.settings?.scope ?? []).some((e) => policyScopeCovers(e, repositoryId, ref, defaultRef)),
   );
   if (applicable.length === 0) return "no-policy";
   const refusing = applicable.filter((c) => c.settings?.creatorVoteCounts !== true);

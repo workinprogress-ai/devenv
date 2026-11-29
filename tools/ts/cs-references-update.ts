@@ -379,9 +379,17 @@ if (preRestoreScript !== "") {
 // The repository's own restore, build and commit hook audit the updated tree.
 const updateEnv = { ...process.env, NuGetAudit: "false" };
 
+// A root holding both a solution and a project file (a template repository's
+// packaging project, for example) makes a bare `dotnet restore` ambiguous: restore the solution.
+function restoreArgs(dir: string): string[] {
+  const roots = readdirSync(dir).filter((f) => /\.(sln|slnx|csproj|fsproj|vbproj)$/i.test(f));
+  const solutions = roots.filter((f) => /\.(sln|slnx)$/i.test(f));
+  return roots.length > 1 && solutions.length === 1 ? ["restore", solutions[0]!] : ["restore"];
+}
+
 if (rewroteAnything || preRestoreScript !== "") {
   console.log("Running 'dotnet restore' gate after rewrite...");
-  const r = spawnSync("dotnet", ["restore"], { stdio: "inherit", cwd: targetDir, env: updateEnv });
+  const r = spawnSync("dotnet", restoreArgs(targetDir), { stdio: "inherit", cwd: targetDir, env: updateEnv });
   if (r.status !== 0) {
     console.error(
       "ERROR: 'dotnet restore' failed after the TFM/LangVersion rewrite and pre-restore script — the new target is invalid, some packages have no assets for it, or the restore reports errors (such as pruned package references). No package updates were attempted.",

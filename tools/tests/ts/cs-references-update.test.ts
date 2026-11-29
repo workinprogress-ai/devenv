@@ -308,6 +308,14 @@ describe("scripts/cs-references-update", () => {
     expect(env).toContain("outdated NuGetAudit=false");
   });
 
+  it("restores the solution when the root also holds a project file, so the gate is not ambiguous", () => {
+    writeFileSync(join(REPO_DIR, "pack.csproj"), CSPROJ + "\n");
+    writeFileSync(join(REPO_DIR, "all.sln"), "\n");
+    const r = runUpdate([REPO_DIR, "--framework", "net11.0"]);
+    expect(r.status).toBe(0);
+    expect(mockLogHas("^restore all\\.sln$")).toBe(true);
+  });
+
   it("--lang-default removes existing tags and never adds them", () => {
     const r = runUpdate([REPO_DIR, "--lang-default"]);
     expect(r.status).toBe(0);

@@ -238,6 +238,19 @@ describe("prsApproveAsCreator", () => {
     expect(stub.requests.some((r) => r.method === "PUT")).toBe(false);
   });
 
+  it("counts a project-wide DefaultBranch policy when the target is the repository's default branch", async () => {
+    const wide = (settings: Record<string, unknown>): unknown => policy({ ...settings, scope: [{ refName: null, matchKind: "DefaultBranch", repositoryId: null }] });
+    const withRepoRoute = (policies: unknown[]): Parameters<typeof stubAzureFetch>[0] => [
+      ...routes(policies),
+      { method: "GET", url: `${REPO}?api-version=7.1`, respond: azureJson({ defaultBranch: "refs/heads/master" }) },
+    ];
+    const stub = stubAzureFetch(withRepoRoute([wide({ creatorVoteCounts: true })]));
+    expect(await prsApproveAsCreator("widgets", 13056)).toBe("approved");
+    expect(stub.requests.some((r) => r.method === "PUT")).toBe(true);
+    stubAzureFetch(withRepoRoute([wide({ creatorVoteCounts: false })]), { allowUnmatched: true });
+    await expect(prsApproveAsCreator("widgets", 13056)).rejects.toThrow(/creator's vote/);
+  });
+
   it("does nothing when no enabled blocking policy covers the target branch", async () => {
     const stub = stubAzureFetch(routes([
       policy({ creatorVoteCounts: false }, { isEnabled: false }),
@@ -255,5 +268,8 @@ describe("policyScopeCovers", () => {
     expect(policyScopeCovers({ repositoryId: "r1" }, "r1", "refs/heads/master")).toBe(true);
     expect(policyScopeCovers({ repositoryId: "r2", refName: "refs/heads/master" }, "r1", "refs/heads/master")).toBe(false);
     expect(policyScopeCovers({ repositoryId: "r1", refName: "refs/heads/main", matchKind: "Exact" }, "r1", "refs/heads/master")).toBe(false);
+    expect(policyScopeCovers({ refName: null, matchKind: "DefaultBranch" }, "r1", "refs/heads/master", "refs/heads/master")).toBe(true);
+    expect(policyScopeCovers({ refName: null, matchKind: "DefaultBranch" }, "r1", "refs/heads/release", "refs/heads/master")).toBe(false);
+    expect(policyScopeCovers({ refName: null, matchKind: "DefaultBranch" }, "r1", "refs/heads/master")).toBe(false);
   });
 });
