@@ -95,8 +95,9 @@ conflict is surfaced to the user — structure defers, safety never.
       pipelines.md / tooling-gaps.md
   envs/                               the class registry (config.json
                                       per env — the agent's classification
-                                      judgment; srs's record.json lives in
-                                      the gitops repo, deployed state)
+                                      judgment; the deployed-state record
+                                      owner is separate — resolved from the
+                                      org's own tooling, never named here)
 
 <local home>/.local-memory/skills/devenv-operate/
   envs/local/                         the local env's worklog + learnings
@@ -123,7 +124,13 @@ conflict is surfaced to the user — structure defers, safety never.
 
 ## The write rules
 
-- Writes are free in both homes (working-tree file writes).
+- Working-tree file writes are free in both homes, but the latitude is
+  mode-bounded: daily activity holds a degree of freedom (append what the
+  session learned, update staleness flags); **exploration mode** is the
+  wider lane (the user-gated free sweep per the exploration ruling); the
+  persist gate (the pr-changes closeout) is what carries either home's
+  writes into review. Writes are never a license to rewrite history: the
+  taxonomy and INDEX are append-and-flag, not silently restructured.
 - **Commits land through the PR lane** via the agent repo's own tool,
   `local-repo-persist-changes` — the closeout asks one final interview
   question ("save the session data to the repo?"); an affirmative

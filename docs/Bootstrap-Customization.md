@@ -319,12 +319,12 @@ provider keys. `[ops]` is read at runtime via `config-read ops <key>`:
 
 ```ini
 [ops]
-# Repository holding the operate skill's /agent/memory/ scratch and the
-# environment registry (owner/repo) — the org's gitops repo.
-memory_repo=gitops.reqord
+# The agent repo (agent.* class): the database (agent/ root — INDEX,
+# worklogs, events, tools) + the envs/ registry (owner/repo).
+memory_repo=agent.<name>
 # Tool repositories in the operate toolbox (owner/repo, comma-separated);
 # tool.ops is the hub that knows the rest (hub-and-spoke).
-tool_repos=tool.ops,tool.srs
+tool_repos=tool.ops,tool.<other>
 ```
 
 A fork points these at its own repos; the fork-shared skill never hardcodes

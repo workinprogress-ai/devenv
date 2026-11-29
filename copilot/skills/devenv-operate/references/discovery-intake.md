@@ -11,7 +11,7 @@ fork-customization surface):
 
 ```ini
 [ops]
-memory_repo=<owner/repo>    # home of /agent/memory/ and the env registry
+memory_repo=<owner/repo>    # the agent repo: the database (agent/ root) + the env registry
 tool_repos=<owner/repo>[,<owner/repo>...]
 ```
 

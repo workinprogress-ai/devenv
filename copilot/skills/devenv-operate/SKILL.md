@@ -1,6 +1,6 @@
 ---
 name: devenv-operate
-description: 'DevOps engineering skill — the senior operator for live environments: diagnosis ("microservice X not responding, find out why"), class-aware mutation with an escalation ladder, environment registry maintenance, the ops toolbox, and the exploration lane (timeboxed knowledge-base building). USE WHEN the user says "operate", "what is running where", "diagnose this environment failure", "why is X not responding", "restart the service", "check the cluster", "env registry", "ops toolbox", "scan this environment", "explore the environments", "build the ops knowledge base", "update the ops knowledge", or hands off environment-state work (clusters, deployments, infra). Owns live-environment state: reads with the kube-* family, mutations through the class-aware matrix and ladder, unknown commands through the census-gap lane, knowledge through the two-home memory split. DO NOT USE for code bug fixes (→ /devenv-hunt), major terraform/infra design (→ /devenv-plan), or pure codebase Q&A (→ /devenv-chat).'
+description: 'DevOps engineering skill — the senior operator for live environments: diagnosis ("microservice X not responding, find out why"), class-aware mutation with an escalation ladder, environment registry maintenance, the ops toolbox, the exploration lane (timeboxed knowledge-base building), and the update lane (directed tool/memory changes). USE WHEN the user says "operate", "what is running where", "what''s on the cluster", "diagnose this environment failure", "why is X not responding", "restart the service", "check the cluster", "env registry", "ops toolbox", "scan this environment", "explore the environments", "build the ops knowledge base", "update the ops knowledge", "we now use tool", "clear your worklogs", "get up to date on tool", or hands off environment-state work (clusters, deployments, infra). DO NOT USE for code bug fixes (→ /devenv-hunt), major terraform/infra design (→ /devenv-plan), or pure codebase Q&A (→ /devenv-chat).'
 argument-hint: '[question | environment-name | "scan" | "diagnose <symptom>"]'
 user-invocable: true
 ---
@@ -112,12 +112,12 @@ The standard signals from `copilot-instructions.md`, used consistently:
 | Signal | Use when |
 |--------|----------|
 | `📁` | Opening a **Files in scope** block |
-| `🧠` | **Brain bootup** — Navigate / Observe / Question at intake |
+| `🧠` | **Bootup** — Navigate / Observe / Question at intake |
 | `→` | AI is **starting** a task |
 | `✅` | Task **done**, gate passed, or approved |
 | `⚠️` | **Concern or heads-up** — notable but not a stopper |
-| `�` | A **decision is required** before continuing (the hard decision gate) |
-| `�🛑` | **Blocker** — work stops (unknown command, no registry entry, license miss) |
+| `🔶` | A **decision is required** before continuing (the hard decision gate) |
+| `🛑` | **Blocker** — work stops (unknown command, no registry entry, license miss) |
 | `🏁` | **Session wrap-up** |
 
 **File and method references:** clickable workspace-root-relative links
@@ -172,7 +172,7 @@ pipelines with batched interview checkpoints, research handoffs for
 deep questions, and un-gated database writes per the exploration
 ruling (the user reviews at commit time). Mutations of live
 environments stay matrix-governed — the latitude covers knowledge,
-never state. Re-invocable by design: update sessions start from
+never state. Re-invocable by design: repeat runs start from
 INDEX.md's staleness flags.
 
 ## Update Lane

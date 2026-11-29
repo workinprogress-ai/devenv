@@ -25,9 +25,11 @@ guided scan would benefit from full context.
 - **Write latitude (the exploration ruling)**: database writes are
   un-gated during exploration — memory writes, INDEX updates,
   worklog appends, `env-scan --save`, registry saves. The user
-  reviews at commit time: they do the committing, so they see
-  everything. Extensive powers, deliberately: building the database
-  is the mode's job. **Mutations of live environments stay
+  reviews at the persist gate: the closeout asks the one final
+  question and the `local-repo-persist-changes` engine turns the
+  writes into a reviewable PR — the human reviews memory the same
+  way they review code. Extensive powers, deliberately: building the
+  database is the mode's job. **Mutations of live environments stay
   matrix-governed** — the latitude covers knowledge, never state.
 - **Interview cadence**: the user is the oracle for org facts no repo
   carries (why staging exists, who owns what, which quirks are load-
@@ -106,12 +108,12 @@ the mode:
 
 ## Re-invocation
 
-The mode is designed for update sessions: the existing INDEX.md is
+The mode is designed for re-runs: the existing INDEX.md is
 the starting state, the coverage ledger starts from staleness flags
 (low-confidence subjects first), and the run is shorter — drift
-detection, not bootstrap. The D-120 contradiction trigger (scan
-disagrees with memory) is the standing *signal* that suggests an
-update session; the user invokes it.
+detection, not bootstrap. The contradiction trigger (scan
+disagrees with memory) is the standing *signal* that suggests a
+re-run; the user invokes it.
 
 ## Distinction: exploration vs. the update lane
 
