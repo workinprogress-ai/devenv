@@ -190,15 +190,17 @@ types:
         permission: push
 
   # Configuration management repositories
-  # Format: config.<app>
-  # Examples: config.reqord, config.deathstar
+  # Format: config.<app>[.<descriptor>]
+  # Examples: config.reqord, config.reqord.services
   # Shell repos: semantic-release + conventional commits enforced (unlike
-  # gitops.*, which is tool-written records); one config repo per application.
+  # gitops.*, which is tool-written records); one config repo per application,
+  # with optional per-consumer split repos (debug-sync-services-config syncs
+  # config.<app>.services).
   config:
     description: Per-application configuration management (versioned config for an application)
     template: template.config
-    naming_pattern: '^config\.[a-z0-9-]+$'
-    naming_example: "config.reqord or config.deathstar"
+    naming_pattern: '^config\.[a-z0-9-]+(\.[a-z0-9-]+)?$'
+    naming_example: "config.reqord or config.reqord.services"
     mainBranch: master
     allowedMergeTypes:
       - rebase

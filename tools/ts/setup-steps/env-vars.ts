@@ -144,7 +144,6 @@ export DOTNET_USE_POLLING_FILE_WATCHER=true
 export DEVENV_ROOT="${root}"
 export devenv="${root}"
 export DEVENV_TOOLS="${root}/tools"
-export CONFIG_FOLDER="${root}/.debug/config"
 export DATA_FOLDER="${root}/.debug/data"
 
 # Environment

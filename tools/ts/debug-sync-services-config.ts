@@ -1,5 +1,6 @@
-// get-services-config — clone a config repository and extract it into the
-// local config folder.
+// debug-sync-services-config — clone an app's service configuration
+// repository (config.<app>.services) and extract it into the app's local
+// services-config folder.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
@@ -10,61 +11,98 @@ import { errorMessage } from "../lib/core/logging.ts";
 import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logError, logInfo, logSuccess } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { gitTransportUrl } from "../lib/providers/facade/urls.ts";
+import { providerOrgGet } from "../lib/providers/provider-core.ts";
 import { selfRoot } from "../lib/core/self-root.ts";
 
 assertNodeFloor();
 
 function usage(): never {
-  console.log(`Usage: get-services-config [repo-url] [branch]
+  console.log(`Usage: debug-sync-services-config <app> [branch]
 
-Clone a configuration repository and extract it into the local config
-folder (CONFIG_FOLDER, default $DEVENV_ROOT/.debug/config). An existing
-config folder is replaced. CONFIG_FOLDER must be an absolute path, not a
+Sync an app's service configuration repository (config.<app>.services)
+into that app's local services-config folder
+(.debug/services-config/<app>). Per-app folders coexist, so several
+apps can be synced side by side; an existing folder is replaced. The
+clone URL is derived from the organization; pass --repo-url or set
+SERVICES_CONFIG_REPO to clone from somewhere else.
+
+One shared .debug/services-config/default.env holds the app-independent
+variables (servers, ports) plus a CONFIG_FOLDER line naming the app
+services should read. The file is created once and never rewritten by
+this tool — edit its CONFIG_FOLDER line to switch which app's config
+services see.
+
+CONFIG_FOLDER overrides the target folder for one sync (a whole-folder
+path with the same rules below). It must be an absolute path, not a
 symbolic link, and not /, the home directory, DEVENV_ROOT, the current
-directory or an ancestor of any of them. An existing folder must be empty,
-a previously extracted config, or a git working tree with nothing
-local-only: clean, no ignored or untracked files, no unpushed commits and
-no stashes.
+directory or an ancestor of any of them. An existing folder must be
+empty, a previously extracted config, or a git working tree with
+nothing local-only: clean, no ignored or untracked files, no unpushed
+commits and no stashes.
 
 Options:
 ${usageCommonFlags({ noDryRun: true, noDevenv: true })}
 
-  repo-url   Repository to clone (default: $SERVICES_CONFIG_REPO)
-  branch     Branch to check out (default: the repository default)`);
+  --repo-url <url>  Repository to clone (default: derived
+                    config.<app>.services; SERVICES_CONFIG_REPO env also
+                    overrides)
+  app               The application name
+  branch            Branch to check out (default: the repository default)`);
   process.exit(0);
 }
 
-let repoUrl = "";
+let app = "";
 let branch = "";
+let explicitUrl = "";
 try {
   const cli = toolCli({
-    name: "get-services-config",
+    name: "debug-sync-services-config",
     version: "1.0.0",
     argv: process.argv.slice(2),
     noDryRun: true,
+    options: { "repo-url": { type: "string" } },
   });
   if (cli.common.help) usage();
   if (cli.positionals.length > 2) {
-    logError("Too many arguments: at most repo-url and branch");
+    logError("Too many arguments: at most app and branch");
     console.error("Use --help for usage information");
     process.exit(EXIT_MISUSE);
   }
-  repoUrl = cli.positionals[0] ?? process.env.SERVICES_CONFIG_REPO ?? "";
+  app = cli.positionals[0] ?? "";
   branch = cli.positionals[1] ?? "";
+  explicitUrl = (cli.values["repo-url"] as string | undefined) ?? "";
 } catch (err) {
   logError(errorMessage(err));
   console.error("Use --help for usage information");
   process.exit(EXIT_MISUSE);
 }
 
-const configuredFolder = process.env.CONFIG_FOLDER
-  ?? join(process.env.DEVENV_ROOT ?? selfRoot(import.meta.url), ".debug", "config");
-
-if (repoUrl === "") {
-  logError("No repository URL provided. Set SERVICES_CONFIG_REPO or pass repo-url as argument.");
+if (app === "") {
+  logError("No app name provided. Pass the app to sync: debug-sync-services-config <app>");
   console.error("Use --help for usage information");
   process.exit(EXIT_MISUSE);
 }
+if (!/^[a-z0-9-]+$/.test(app)) {
+  logError(`Invalid app name '${app}'. Use lowercase letters, digits and dashes.`);
+  console.error("Use --help for usage information");
+  process.exit(EXIT_MISUSE);
+}
+
+const repoName = `config.${app}.services`;
+let repoUrl = explicitUrl !== "" ? explicitUrl : (process.env.SERVICES_CONFIG_REPO ?? "");
+if (repoUrl === "") {
+  const org = providerOrgGet();
+  if (org === "") {
+    logError(`No organization configured and no repository given for ${repoName}. Pass --repo-url, set SERVICES_CONFIG_REPO, or configure [organization] org.`);
+    console.error("Use --help for usage information");
+    process.exit(EXIT_MISUSE);
+  }
+  repoUrl = await gitTransportUrl(org, repoName);
+}
+
+const configuredFolder = process.env.CONFIG_FOLDER
+  ?? join(process.env.DEVENV_ROOT ?? selfRoot(import.meta.url), ".debug", "services-config", app);
 
 function refuseFolder(reason: string): never {
   logError(`Refusing to use config folder '${configuredFolder}': ${reason}`);
@@ -200,13 +238,26 @@ const lines = [`# Configuration extracted: ${now}`, `# Repository: ${repoUrl}`];
 if (branch !== "") lines.push(`# Branch: ${branch}`);
 writeFileSync(join(staging, "info.txt"), `${lines.join("\n")}\n`);
 
-// Create template for environment overrides if not present.
-if (!existsSync(join(staging, "default.env"))) {
-  writeFileSync(join(staging, "default.env"), [
-    "# Local environment overrides for services configuration",
+// Create the shared switch file once: app-independent vars plus the
+// CONFIG_FOLDER line services resolve. User-edited afterwards — never
+// rewritten here, so a re-sync of any app cannot flip the active app.
+const servicesRoot = join(
+  process.env.DEVENV_ROOT ?? selfRoot(import.meta.url),
+  ".debug",
+  "services-config",
+);
+const sharedDefaultEnv = join(servicesRoot, "default.env");
+if (!existsSync(sharedDefaultEnv)) {
+  mkdirSync(servicesRoot, { recursive: true });
+  writeFileSync(sharedDefaultEnv, [
+    "# Shared local environment for services configuration (app-independent).",
+    "# Services resolve CONFIG_FOLDER from this file; edit that line to switch",
+    "# which app's config they see. Created once by debug-sync-services-config;",
+    "# never rewritten by it.",
     "DICTIONARY_SERVER=localhost:6379",
     "DOCUMENT_SERVER=mongodb://localhost",
     "MESSAGE_BROKER_SERVER=nats://localhost:4222",
+    `CONFIG_FOLDER=${targetFolder}`,
     "",
   ].join("\n"));
 }
@@ -227,7 +278,7 @@ try {
 }
 if (hadPrevious) rmSync(previous, { recursive: true, force: true });
 
-const defaultEnv = join(targetFolder, "default.env");
-logSuccess(`Services config refreshed from: ${repoUrl}`);
+const defaultEnv = sharedDefaultEnv;
+logSuccess(`Services config for '${app}' refreshed from: ${repoUrl}`);
 logInfo(`Config location: ${targetFolder}`);
-logInfo(`Environment overrides template: ${defaultEnv}`);
+logInfo(`App switch file: ${defaultEnv} (CONFIG_FOLDER selects the active app)`);

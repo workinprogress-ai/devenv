@@ -300,7 +300,7 @@ If `cpuset-live-toggle.sh` reports that `cpuset` is not available to enable at s
 
 A few utility scripts have been provided to make life happy.
 
-* `get-services-config` This script pulls the service config from it's repository into the local dev environment.  It is placed in `.debug/config`; a different `CONFIG_FOLDER` must be an absolute, dedicated folder that is not a symbolic link, `/`, the home directory, `DEVENV_ROOT`, the current directory or an ancestor of those, and an existing git working tree there is only replaced when it holds nothing local-only (clean, no ignored or untracked files, no unpushed commits, no stashes; see `get-services-config` in Additional-Tooling)
+* `debug-sync-services-config` This script syncs an app's service configuration (repo `config.<app>.services`) into `.debug/services-config/<app>`; apps coexist per folder, and the shared `.debug/services-config/default.env` (created once, never rewritten by the tool) selects the active app via its `CONFIG_FOLDER` line. A `CONFIG_FOLDER` override must be an absolute, dedicated folder that is not a symbolic link, `/`, the home directory, `DEVENV_ROOT`, the current directory or an ancestor of those, and an existing git working tree there is only replaced when it holds nothing local-only (clean, no ignored or untracked files, no unpushed commits, no stashes; see `debug-sync-services-config` in Additional-Tooling)
 * `metrics-count-code-lines` A utility to count code lines in a file or folder
 * `container-enable-dotnet-debugger` A utility to inject and run the dotnet debugger into a locally running container.
 * `repo-get` A utility to clone or update a repo in the `repos/` folder. Use `--select` for an interactive selection menu.

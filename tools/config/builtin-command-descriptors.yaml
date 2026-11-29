@@ -460,9 +460,9 @@ commands:
   - name: get-public-ip
     tier: read-only
     note: retrieve the public IP with fallbacks
-  - name: get-services-config
+  - name: debug-sync-services-config
     tier: mutating
-    note: clone a config repository and extract it
+    note: sync an app's service config repo (config.<app>.services) into .debug/services-config/<app>
   # --- environment / desktop / fork customization ---
   - name: tooling-create-script
     tier: mutating

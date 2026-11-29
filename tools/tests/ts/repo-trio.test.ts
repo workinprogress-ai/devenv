@@ -401,7 +401,7 @@ const NAMING = {
   tsPackage: /^pkg\.ts\.[a-z0-9-]+$/,
   appWeb: /^app\.web\.[a-z0-9-]+$/,
   gateway: /^gateway\.[a-z0-9-]+\.[a-z0-9-]+$/,
-  config: /^config\.[a-z0-9-]+$/,
+  config: /^config\.[a-z0-9-]+(\.[a-z0-9-]+)?$/,
 };
 
 describe("repo-create", () => {
@@ -485,6 +485,7 @@ describe("repo-create", () => {
   it("config naming pattern validation", () => {
     expect("config.reqord").toMatch(NAMING.config);
     expect("config.deathstar").toMatch(NAMING.config);
+    expect("config.reqord.services").toMatch(NAMING.config);
     expect("config").not.toMatch(NAMING.config);
   });
 

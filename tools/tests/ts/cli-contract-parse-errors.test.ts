@@ -17,8 +17,8 @@ afterAll(() => rmrf(work));
 const BAD = "--no-such-flag-zzz";
 
 const CASES: Array<[string, string[]]> = [
-  ["get-services-config", [BAD]],
-  ["get-services-config", ["a", "b", "c"]],
+  ["debug-sync-services-config", [BAD]],
+  ["debug-sync-services-config", ["a", "b", "c"]],
   ["terraform-plan", [BAD]],
   ["terraform-plan", ["one", "two"]],
   ["devenv-desktop-menu-add-folder", [BAD]],

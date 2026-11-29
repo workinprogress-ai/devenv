@@ -2928,17 +2928,21 @@ echo "your_new_token_here" > .setup/digitalocean_token.txt
 
 The token is loaded into the `DIGITALOCEAN_API_TOKEN` environment variable in the dev container (generated into `env-vars.sh` from the seed file), making it available to infrastructure and deployment scripts like `terraform-plan` and `doctl` commands.
 
-### `get-services-config`
+### `debug-sync-services-config`
 
-Pulls service configuration from its repository into the local development environment.
+Syncs an app's service configuration into the local development environment, per app.
 
 ```bash
-get-services-config
+debug-sync-services-config <app> [branch]
+debug-sync-services-config billing              # derives the repo from the org
+debug-sync-services-config billing feature-x    # check out a branch
 ```
 
-Clones the configuration repository into a staging folder and swaps it in for the config folder (`CONFIG_FOLDER`, default `$DEVENV_ROOT/.debug/config`), keeping the existing folder if the clone or checkout fails. The repository URL is passed to `git clone` after `--`, so a value that begins with `-` is read as a URL and never as an option.
+Syncs the app's service configuration repository (`config.<app>.services`) into that app's services-config folder (`$DEVENV_ROOT/.debug/services-config/<app>`), keeping the existing folder if the clone or checkout fails. Per-app folders coexist, so several apps can be synced side by side. The clone URL is derived from the organization (`gitTransportUrl` over `config.<app>.services`); `--repo-url <url>` or `SERVICES_CONFIG_REPO` overrides it. The repository URL is passed to `git clone` after `--`, so a value that begins with `-` is read as a URL and never as an option.
 
-`CONFIG_FOLDER` is validated before anything is created, moved or deleted, because the folder is replaced wholesale. It must be an absolute path and must not be a symbolic link (point it at the real directory), `/`, the home directory, `DEVENV_ROOT`, the current working directory (run the tool from another directory), or an ancestor of any of them. If it exists it must be an empty directory, the output of an earlier run (a directory whose `info.txt` was written by this tool, which strips `.git` from what it extracts so that a refresh keeps working), or a git working tree (a `.git` directory or file) with nothing local-only: `git status --porcelain --ignored --untracked-files=all` prints nothing (no uncommitted changes, untracked files or ignored files), no commit exists only locally (`git rev-list --branches --not --remotes` prints nothing, so a repository with no remote and any commit is refused), and `git stash list` prints nothing. A matching `origin` remote does not excuse any of this. A working tree that fails a check, or whose state git cannot report, is refused with exit 2, naming the folder and the kind of local content found; anything else that is not empty or a previous extraction is refused the same way. A folder that does not exist yet is created.
+The target folder is validated before anything is created, moved or deleted, because the folder is replaced wholesale. It must be an absolute path and must not be a symbolic link (point it at the real directory), `/`, the home directory, `DEVENV_ROOT`, the current working directory (run the tool from another directory), or an ancestor of any of them. If it exists it must be an empty directory, the output of an earlier run (a directory whose `info.txt` was written by this tool, which strips `.git` from what it extracts so that a refresh keeps working), or a git working tree (a `.git` directory or file) with nothing local-only: `git status --porcelain --ignored --untracked-files=all` prints nothing (no uncommitted changes, untracked files or ignored files), no commit exists only locally (`git rev-list --branches --not --remotes` prints nothing, so a repository with no remote and any commit is refused), and `git stash list` prints nothing. A matching `origin` remote does not excuse any of this. A working tree that fails a check, or whose state git cannot report, is refused with exit 2, naming the folder and the kind of local content found; anything else that is not empty or a previous extraction is refused the same way. A folder that does not exist yet is created. `CONFIG_FOLDER` overrides the target folder for one sync (same rules); services normally resolve their folder through the shared `default.env` instead.
+
+**Switching apps.** One shared file, `.debug/services-config/default.env`, holds the app-independent variables (servers, ports) plus a `CONFIG_FOLDER=…` line naming the app services should read. The tool creates it once (on the first sync) and never rewrites it — syncing an app never switches the active one. To debug a different app, edit the `CONFIG_FOLDER` line to point at that app's folder.
 
 ## Kubernetes Tools
 

@@ -1,5 +1,5 @@
-// get-services-config: syntax, --help contract (an existing config folder
-// must be untouched), and the source-level shape locks of the tool.
+// debug-sync-services-config: syntax, --help contract (an existing config
+// folder must be untouched), and the source-level shape locks of the tool.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -11,8 +11,8 @@ import { pathWithStubs, recordedGitCalls, runTool as runHarness, stubCli, stubRe
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const ROOT = dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url)))));
-const SCRIPT = join(ROOT, "tools", "ts", "get-services-config.ts");
-const TS_SOURCE = join(ROOT, "tools", "ts", "get-services-config.ts");
+const SCRIPT = join(ROOT, "tools", "ts", "debug-sync-services-config.ts");
+const TS_SOURCE = join(ROOT, "tools", "ts", "debug-sync-services-config.ts");
 
 let TMP = "";
 
@@ -20,10 +20,18 @@ beforeEach(() => {
   TMP = mkdtempSync(join(tmpdir(), `svccfg-${Date.now()}-${Math.random().toString(36).slice(2)}`));
 });
 
+// Seed an offline org identity: providerOrgGet resolves [organization] org
+// from $DEVENV_ROOT/devenv.config, falling back to .setup/provider_org.txt.
+function seedOrg(root: string, org = "acme"): Record<string, string> {
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, "devenv.config"), `[organization]\norg=${org}\n`);
+  return { DEVENV_ROOT: root };
+}
+
 function runTool(args: string[], extraEnv: Record<string, string> = {}, cwd?: string): { status: number; out: string } {
   // The suite drove the depth-1 bash stub; the harness runs the .ts source
   // (same execution path) — the bash-syntax test below still pins the stub.
-  const r = runHarness("get-services-config", args, { env: { ...extraEnv }, cwd });
+  const r = runHarness("debug-sync-services-config", args, { env: { ...extraEnv }, cwd });
   return { status: r.status, out: r.output };
 }
 
@@ -34,6 +42,18 @@ function sourceHas(args: string[]): boolean {
 describe("scripts/services-config", () => {
   it("get-services-config.sh has valid bash syntax", () => {
     expect(spawnSync("node", ["--check", SCRIPT]).status).toBe(0);
+  });
+
+  it("requires the app positional", () => {
+    const r = runTool([]);
+    expect(r.status).toBe(2);
+    expect(r.out).toContain("No app name provided");
+  });
+
+  it("rejects an app name outside the naming shape", () => {
+    const r = runTool(["Not_An_App"]);
+    expect(r.status).toBe(2);
+    expect(r.out).toContain("Invalid app name");
   });
 
   it("get-services-config.sh has --help flag", () => {
@@ -65,17 +85,17 @@ describe("scripts/services-config", () => {
     expect(r.status).toBe(0);
     expect(r.out).toContain("Usage:");
   });
-
   it("get-services-config.sh uses error handling library", () => {
     expect(sourceHas(["lib/core/logging", TS_SOURCE])).toBe(true);
   });
 
-  it("get-services-config.sh uses DEVENV_ROOT variable", () => {
-    expect(sourceHas(["-E", "\\$DEVENV_ROOT/", TS_SOURCE])).toBe(true);
+  it("uses DEVENV_ROOT variable", () => {
+    expect(sourceHas(["-E", "process\.env\.DEVENV_ROOT", TS_SOURCE])).toBe(true);
   });
 
-  it("get-services-config.sh validates service argument", () => {
-    expect(sourceHas(["-E", "repo_url|SERVICES_CONFIG_REPO", TS_SOURCE])).toBe(true);
+  it("validates the app argument shape and repo-url option at the source level", () => {
+    expect(sourceHas(["-E", "repoUrl|SERVICES_CONFIG_REPO", TS_SOURCE])).toBe(true);
+    expect(sourceHas(["-q", '"repo-url"', TS_SOURCE])).toBe(true);
   });
 
   it("get-services-config.sh has cleanup function", () => {
@@ -98,7 +118,7 @@ describe("scripts/services-config", () => {
     expect(sourceHas(["info.txt", TS_SOURCE])).toBe(true);
   });
 
-  it("get-services-config.sh creates default.env template", () => {
+  it("creates the shared default.env switch file", () => {
     expect(sourceHas(["default.env", TS_SOURCE])).toBe(true);
   });
 
@@ -147,7 +167,7 @@ describe("scripts/services-config", () => {
 
   it("keeps the existing config when the clone fails", () => {
     const cfg = existingConfig();
-    const r = runTool([join(TMP, "no-such-repo")], { CONFIG_FOLDER: cfg });
+    const r = runTool(["myapp", "--repo-url", join(TMP, "no-such-repo")], { CONFIG_FOLDER: cfg });
     expect(r.status).not.toBe(0);
     expect(readFileSync(join(cfg, "marker"), "utf8")).toBe("keep\n");
     expect(readdirSync(TMP).filter((n) => n.startsWith("cfg."))).toEqual([]);
@@ -155,7 +175,7 @@ describe("scripts/services-config", () => {
 
   it("keeps the existing config when the branch does not exist", () => {
     const cfg = existingConfig();
-    const r = runTool([mkRemote(), "no-such-branch"], { CONFIG_FOLDER: cfg });
+    const r = runTool(["myapp", "no-such-branch", "--repo-url", mkRemote()], { CONFIG_FOLDER: cfg });
     expect(r.status).not.toBe(0);
     expect(readFileSync(join(cfg, "marker"), "utf8")).toBe("keep\n");
     expect(readdirSync(TMP).filter((n) => n.startsWith("cfg."))).toEqual([]);
@@ -163,7 +183,7 @@ describe("scripts/services-config", () => {
 
   it("replaces the existing config with the cloned one on success", () => {
     const cfg = existingConfig();
-    const r = runTool([mkRemote()], { CONFIG_FOLDER: cfg });
+    const r = runTool(["myapp", "--repo-url", mkRemote()], { CONFIG_FOLDER: cfg });
     expect(r.status).toBe(0);
     expect(existsSync(join(cfg, "marker"))).toBe(false);
     expect(existsSync(join(cfg, "app.json"))).toBe(true);
@@ -171,10 +191,81 @@ describe("scripts/services-config", () => {
     expect(readdirSync(TMP).filter((n) => n.startsWith("cfg."))).toEqual([]);
   });
 
-  it("get-services-config.sh handles missing repo URL", () => {
-    expect(sourceHas(["-A2", 'repoUrl === ""', TS_SOURCE])).toBe(true);
-    const r = spawnSync("grep", ["-A2", 'repoUrl === ""', TS_SOURCE], { encoding: "utf8" });
-    expect((r.stdout ?? "") + (r.stderr ?? "")).toContain("logError");
+  it("refuses to run without an app-derivable or explicit repository", () => {
+    const root = join(TMP, "noorg");
+    mkdirSync(root);
+    const r = runTool(["myapp"], { DEVENV_ROOT: root, HOME: join(TMP, "home") });
+    expect(r.status).toBe(2);
+    expect(r.out).toContain("No organization configured");
+  });
+
+  describe("URL derivation and per-app folders", () => {
+    function derivedCloneCall(args: string[], env: Record<string, string>): string[] {
+      // A fresh stub bin per call: the argv log accumulates, and the test
+      // below runs two syncs — find() must see each call's own clone.
+      const bin = join(TMP, `bin-${Math.random().toString(36).slice(2)}`);
+      mkdirSync(bin, { recursive: true });
+      stubRecordingGit(bin, { cloneCreates: true });
+      const root = join(TMP, "orgroot");
+      const orgEnv = seedOrg(root, "acme");
+      const r = runTool(args, { PATH: pathWithStubs(bin), HOME: join(TMP, "home"), ...orgEnv, ...env });
+      expect(r.status).toBe(0);
+      const call = recordedGitCalls(bin).find((c) => c[0] === "clone");
+      expect(call).toBeDefined();
+      return call!;
+    }
+
+    it("derives config.<app>.services from the org", () => {
+      const call = derivedCloneCall(["billing"], {});
+      expect(call).toContain("https://github.com/acme/config.billing.services.git");
+    });
+
+    it("targets .debug/services-config/<app> under DEVENV_ROOT", () => {
+      const call = derivedCloneCall(["billing"], {});
+      const staging = call[call.length - 1];
+      expect(staging).toContain(join(".debug", "services-config", "billing"));
+    });
+
+    it("lets two apps sync side by side", () => {
+      derivedCloneCall(["billing"], {});
+      const call = derivedCloneCall(["inventory"], {});
+      expect(call[call.length - 1]).toContain(join(".debug", "services-config", "inventory"));
+    });
+
+    it("SERVICES_CONFIG_REPO still overrides the derived URL", () => {
+      const remote = mkRemote();
+      const call = derivedCloneCall(["billing"], { SERVICES_CONFIG_REPO: remote });
+      expect(call).toContain(remote);
+      expect(call.some((a) => a.includes("config.billing.services"))).toBe(false);
+    });
+
+    it("--repo-url wins over both derivation and the env", () => {
+      const remote = mkRemote();
+      const call = derivedCloneCall(["billing", "--repo-url", remote], { SERVICES_CONFIG_REPO: "https://example.invalid/other.git" });
+      expect(call).toContain(remote);
+    });
+
+    it("creates the shared default.env switch file on first sync and never rewrites it", () => {
+      const root = join(TMP, "orgroot");
+      const remote = mkRemote();
+      derivedCloneCall(["billing"], {});
+      const shared = join(root, ".debug", "services-config", "default.env");
+      expect(existsSync(shared)).toBe(true);
+      const content = readFileSync(shared, "utf8");
+      expect(content).toContain("CONFIG_FOLDER=");
+      expect(content).toContain("DICTIONARY_SERVER=localhost:6379");
+      // A user edit survives a re-sync and a different app's sync.
+      writeFileSync(shared, content.replace("DICTIONARY_SERVER=localhost:6379", "DICTIONARY_SERVER=localhost:7000"));
+      derivedCloneCall(["inventory"], {});
+      expect(readFileSync(shared, "utf8")).toContain("DICTIONARY_SERVER=localhost:7000");
+      void remote;
+    });
+
+    it("writes CONFIG_FOLDER into the switch file pointing at the synced app", () => {
+      derivedCloneCall(["billing"], {});
+      const shared = join(TMP, "orgroot", ".debug", "services-config", "default.env");
+      expect(readFileSync(shared, "utf8")).toContain(join(".debug", "services-config", "billing"));
+    });
   });
 
   describe("clone argument separation", () => {
@@ -189,14 +280,15 @@ describe("scripts/services-config", () => {
     }
 
     it("passes an option-looking SERVICES_CONFIG_REPO after --", () => {
-      const call = cloneCall([], { SERVICES_CONFIG_REPO: "--upload-pack=evil" });
+      const call = cloneCall(["myapp"], { SERVICES_CONFIG_REPO: "--upload-pack=evil" });
       expect(call.indexOf("--upload-pack=evil")).toBeGreaterThan(call.indexOf("--"));
       expect(call[call.indexOf("--upload-pack=evil") - 1]).toBe("--");
     });
 
-    it("passes a positional that begins with - after --", () => {
-      const call = cloneCall(["--", "-oops"]);
-      expect(call[call.indexOf("-oops") - 1]).toBe("--");
+    it("passes an option-looking --repo-url value after --", () => {
+      const call = cloneCall(["myapp", "--repo-url=--upload-pack=evil"]);
+      expect(call.indexOf("--upload-pack=evil")).toBeGreaterThan(call.indexOf("--"));
+      expect(call[call.indexOf("--upload-pack=evil") - 1]).toBe("--");
     });
   });
 
@@ -205,7 +297,7 @@ describe("scripts/services-config", () => {
       const bin = join(TMP, "bin");
       mkdirSync(bin, { recursive: true });
       stubRecordingGit(bin, { cloneCreates: true });
-      const r = runTool(["https://example.invalid/cfg.git"], { CONFIG_FOLDER: folder, HOME: home, PATH: pathWithStubs(bin) });
+      const r = runTool(["myapp", "--repo-url", "https://example.invalid/cfg.git"], { CONFIG_FOLDER: folder, HOME: home, PATH: pathWithStubs(bin) });
       return { ...r, calls: recordedGitCalls(bin) };
     }
 
@@ -294,7 +386,7 @@ describe("scripts/services-config", () => {
 
     function runReal(folder: string, url: string, opts: { cwd?: string; env?: Record<string, string> } = {}): { status: number; out: string; calls: string[][] } {
       const bin = passthroughGit();
-      const r = runTool([url], { CONFIG_FOLDER: folder, HOME: homeDir(), PATH: pathWithStubs(bin), ...opts.env }, opts.cwd);
+      const r = runTool(["myapp", "--repo-url", url], { CONFIG_FOLDER: folder, HOME: homeDir(), PATH: pathWithStubs(bin), ...opts.env }, opts.cwd);
       return { ...r, calls: recordedGitCalls(bin) };
     }
 
@@ -415,15 +507,15 @@ describe("scripts/services-config", () => {
       expect(existsSync(join(wt, "app.json"))).toBe(true);
     });
 
-    it("works on a first run with the default CONFIG_FOLDER and again as a refresh", () => {
+    it("works on a first run with the default folder and again as a refresh", () => {
       const root = join(TMP, "devroot-default");
-      mkdirSync(root);
+      const orgEnv = seedOrg(root, "acme");
       const remote = mkRemote();
-      const env = { DEVENV_ROOT: root, HOME: homeDir() };
-      const first = runHarness("get-services-config", [remote], { env, cwd: TMP });
+      const env = { ...orgEnv, HOME: homeDir() };
+      const first = runHarness("debug-sync-services-config", ["myapp", "--repo-url", remote], { env, cwd: TMP });
       expect(first.status).toBe(0);
-      expect(existsSync(join(root, ".debug", "config", "app.json"))).toBe(true);
-      const second = runHarness("get-services-config", [remote], { env, cwd: TMP });
+      expect(existsSync(join(root, ".debug", "services-config", "myapp", "app.json"))).toBe(true);
+      const second = runHarness("debug-sync-services-config", ["myapp", "--repo-url", remote], { env, cwd: TMP });
       expect(second.status).toBe(0);
     });
 

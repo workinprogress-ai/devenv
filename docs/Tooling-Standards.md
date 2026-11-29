@@ -409,7 +409,7 @@ a `--help` probe for tools with no host-affecting calls):
   "Use --help for usage information" hint on stderr; the parse-errors test
   (`tools/tests/ts/cli-contract-parse-errors.test.ts`) pins the exact hint for
   `tooling-create-script`, `install-extras` and `issue-types`, and holds the
-  other tools it lists (`get-services-config`, `terraform-plan`,
+  other tools it lists (`debug-sync-services-config`, `terraform-plan`,
   `devenv-desktop-menu-add-folder`, `devenv-desktop-menu-add-shortcut`,
   `config-read`, `devenv-memory-watch`, `pr-get-merge-link`,
   `pr-get-review-link`, `issue-comment-list`, `cs-dependencies-trace`,
