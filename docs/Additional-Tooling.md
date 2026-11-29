@@ -178,7 +178,7 @@ repo-create --interactive                  # prompts for type and name
 
 **Key options:**
 
-- `--type <type>`: Required (planning|documentation|devops|gitops|tool|agent|template|service|gateway|app-web|cs-library|ts-package|none)
+- `--type <type>`: Required (planning|documentation|devops|gitops|config|tool|agent|template|service|gateway|app-web|cs-library|ts-package|none)
 - `--interactive` / `-i`: fzf-driven type picker + name prompt
 - `--public` | `--private`: Visibility (default: private)
 - `--description <text>`: Repository description
@@ -286,6 +286,9 @@ repo per agent (`agent.<name>`); the structure is general
 infrastructure — any future skill keeping memory uses the same shape.
 Org configuration points skills at their memory home (e.g. `[ops]
 memory_repo` for the operate skill).
+
+**The `config` type (configuration management):** one repo per
+application (`config.<app>.services`) per category (services, for example) holding that application's versioned configuration. Unlike `gitops.*` (tool-written deployment records, no commit enforcement), a config repo is a standard shell repo:  semantic-release versions it and conventional commits are enforced (commitlint). Template: `template.config` — commitlint + release config, husky hooks, markdown lint, and the standard `.repo/` update machinery.
 
 **Interactive mode:**
 
@@ -522,7 +525,7 @@ WIP commits are an **escape hatch, not a storage format**. Use them to save unfi
 
 **How the block is delivered.** The gate logic lives in `tools/git-hooks/wip-gate.sh` in the devenv repo, and reaches repositories primarily through the **template boilerplate sync** — the same mechanism that distributes any shared boilerplate:
 
-1. **Template sync (primary).** The template repos (`template.service`, `template.cs-library`) carry the gate block in their `.husky/pre-commit`, and their `.repo/update-manifest.json` lists that file for sync. Derived repos receive the block by running their `.repo/update.sh` boilerplate update and committing `chore: update boilerplate` — a visible, reviewable, test-gated commit in the repo itself. `repos/repo-cache-sync-boilerplate.sh` automates that sweep across `<your-library-glob>`, `service.*`, `devops.*`, `gitops.*`, and `tool.*` repos (master-only, clean-tree, tests-gated, per-repo commit + push); run it manually when rolling out boilerplate changes. Repos acquire `.repo/update.sh` on first sync (the script seeds the infrastructure from the template).
+1. **Template sync (primary).** The template repos (`template.service`, `template.cs-library`) carry the gate block in their `.husky/pre-commit`, and their `.repo/update-manifest.json` lists that file for sync. Derived repos receive the block by running their `.repo/update.sh` boilerplate update and committing `chore: update boilerplate` — a visible, reviewable, test-gated commit in the repo itself. `repos/repo-cache-sync-boilerplate.sh` automates that sweep across `<your-library-glob>`, `service.*`, `devops.*`, `gitops.*`, `config.*`, and `tool.*` repos (master-only, clean-tree, tests-gated, per-repo commit + push); run it manually when rolling out boilerplate changes. Repos acquire `.repo/update.sh` on first sync (the script seeds the infrastructure from the template).
 2. **Global hooks dir (fallback).** Bootstrap points `core.hooksPath` at `tools/git-hooks/` globally, so repos that don't manage their own hooks get the gate without any per-repo file.
 **What a well-formed commit looks like.** A real commit names what changed and why: a conventional type prefix (`feat:`, `fix:`, `docs:`, …) and, in the devenv repo itself, a `Devenv-Action` trailer telling consumers what to do after pulling. If a change can't pass those bars yet, it isn't ready to be a real commit — WIP it, finish the work, then `git-unwip` and commit properly.
 
@@ -530,7 +533,7 @@ WIP commits are an **escape hatch, not a storage format**. Use them to save unfi
 
 #### `repo-cache-sync-boilerplate`
 
-Sweeps the `<your-library-glob>` / `service.*` / `devops.*` / `gitops.*` / `tool.*` repos in the repo cache: seeds each repo's `.repo/` update infrastructure from its template, runs the template update (which syncs `.husky/pre-commit` and all other manifest boilerplate), runs the repo's `./run-tests` when present, then commits `chore: update boilerplate` and pushes — per repo, on `master` only, and only with a clean working tree:
+Sweeps the `<your-library-glob>` / `service.*` / `devops.*` / `gitops.*` / `config.*` / `tool.*` repos in the repo cache: seeds each repo's `.repo/` update infrastructure from its template, runs the template update (which syncs `.husky/pre-commit` and all other manifest boilerplate), runs the repo's `./run-tests` when present, then commits `chore: update boilerplate` and pushes — per repo, on `master` only, and only with a clean working tree:
 
 ```bash
 ./repos/repo-cache-sync-boilerplate.sh --dry-run        # print the plan, touch nothing

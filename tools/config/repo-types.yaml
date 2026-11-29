@@ -189,6 +189,36 @@ types:
         type: team
         permission: push
 
+  # Configuration management repositories
+  # Format: config.<app>
+  # Examples: config.reqord, config.deathstar
+  # Shell repos: semantic-release + conventional commits enforced (unlike
+  # gitops.*, which is tool-written records); one config repo per application.
+  config:
+    description: Per-application configuration management (versioned config for an application)
+    template: template.config
+    naming_pattern: '^config\.[a-z0-9-]+$'
+    naming_example: "config.reqord or config.deathstar"
+    mainBranch: master
+    allowedMergeTypes:
+      - rebase
+    deletePRBranchOnMerge: true
+    hasWiki: false
+    hasIssues: true
+    hasDiscussions: false
+    hasProjects: false
+    allowAutoMerge: false
+    allowUpdateBranch: true
+    allowForking: false
+    post_creation_script: ".repo/post-create.sh"
+    delete_post_creation_script: true
+    post_creation_commit_handling: amend
+    rulesetConfigFile: ruleset-default.json
+    access:
+      - name: Engineering
+        type: team
+        permission: push
+
   # Internal tooling repositories
   # Format: tool.<name> (singular — one repo per tool)
   # Examples: tool.srs, tool.cluster-up

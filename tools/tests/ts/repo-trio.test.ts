@@ -401,6 +401,7 @@ const NAMING = {
   tsPackage: /^pkg\.ts\.[a-z0-9-]+$/,
   appWeb: /^app\.web\.[a-z0-9-]+$/,
   gateway: /^gateway\.[a-z0-9-]+\.[a-z0-9-]+$/,
+  config: /^config\.[a-z0-9-]+$/,
 };
 
 describe("repo-create", () => {
@@ -431,7 +432,7 @@ describe("repo-create", () => {
 
   it("repo-types.yaml defines expected types", () => {
     const keys = yamlKeysOfTypes();
-    for (const t of ["planning", "service", "gateway", "app-web", "cs-library", "ts-package", "none"]) {
+    for (const t of ["planning", "service", "gateway", "app-web", "cs-library", "ts-package", "config", "none"]) {
       expect(keys, `missing type ${t}`).toContain(t);
     }
   });
@@ -479,6 +480,12 @@ describe("repo-create", () => {
 
   it("gateway naming pattern validation", () => {
     expect("gateway.platform.main").toMatch(NAMING.gateway);
+  });
+
+  it("config naming pattern validation", () => {
+    expect("config.reqord").toMatch(NAMING.config);
+    expect("config.deathstar").toMatch(NAMING.config);
+    expect("config").not.toMatch(NAMING.config);
   });
 
   it("repo-types.yaml: branch protection settings exist for all types", () => {

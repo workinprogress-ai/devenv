@@ -26,9 +26,13 @@ classes:
     - description: Behavior policy (policy values) — config keys and YAML files the TypeScript tools read
       paths:
         - tools/config/*.yml
+        - tools/config/*.yaml
     - description: Org command descriptors — this org's standards for the command surface (org overrides and org-specific CLIs); fork-owned by design, blank upstream
       paths:
         - tools/config/org-command-descriptors.yaml
+    - description: Repo-type policy (org data: repo classes, naming patterns, org-specific examples); fork-owned org data
+      paths:
+        - tools/config/repo-types.yaml
     - description: Provider modules — per-provider domain modules
       paths:
         - tools/lib/providers/*
