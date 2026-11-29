@@ -31,20 +31,30 @@ commands:
     route: "repo-commit (commit-class jobs); the no-mutating-git rule governs the rest"
     note: raw git mutations are the workspace's strike class for agents
     read-only-forms: ["log", "diff", "status", "show", "blame", "ls-files", "rev-parse", "merge-base"]
+    valueFlags: ["-C", "--git-dir", "--work-tree"]
     # the read grammar above is matched by the first non-flag arg (subcommand
-    # shape); the mutating grammar is the prohibited ceiling with the route
+    # shape, skipping declared valueFlags' values); the mutating grammar is the
+    # prohibited ceiling with the route
   # --- raw provider CLI: routes to the wrapper surface ---
   - name: gh
     tier: prohibited
     route: "issue-* / pr-* wrappers"
     note: the provider CLI's surface is covered by the wrapper family
-    read-only-forms: ["api", "issue", "pr", "repo", "release"]
+    # read grammar at verb+object grain (the ARGS after the command name —
+    # the form never repeats 'gh'): view/list/diff are read-only; close,
+    # merge, create, delete are NOT (the object families are mixed). gh api
+    # is omitted entirely — it is method-shaped (GET/POST/…), not verb-safe.
+    read-only-forms: ["issue view", "issue list", "pr view", "pr list", "pr diff", "pr checks", "repo view", "release list", "release view"]
   # --- raw kubectl: read verbs stay open; mutating verbs route to the guarded family ---
   - name: kubectl
     tier: prohibited
     route: "kube-pod-restart / kube-pod-scale / kube-pod-delete (confirm-guarded family)"
     note: the kube-* family exists so mutating verbs carry confirm-guards
-    read-only-forms: ["get", "describe", "logs", "top", "events", "config"]
+    # 'config' is deliberately absent: kubectl config delete-context/rename/
+    # set mutate the kubeconfig — kube-set-context is the wrapper. The read
+    # grammar is single verbs only, matched at subcommand grain.
+    read-only-forms: ["get", "describe", "logs", "top", "events"]
+    valueFlags: ["-n", "--namespace", "--context", "-c", "--container", "-l", "--selector", "--field-selector"]
   # --- network fetch pair: read-only state-wise, egress-marked, judgment lane ---
   - name: curl
     tier: read-only
@@ -60,6 +70,7 @@ commands:
     route: "terraform-plan (read); tf-apply wrapper (mutating, Phase 6)"
     note: apply/destroy reach cloud state — the guarded wrappers carry the confirm-gates
     read-only-forms: ["plan", "validate"]
+    valueFlags: ["-chdir"]
   # --- pure text transformation: auto-allow ---
   - name: jq
     tier: read-only
@@ -81,10 +92,11 @@ commands:
   - name: docker
     tier: mutating
     note: container platform — judgment lane; the wrapper family covers the common guarded operations
-  # --- local cluster lifecycle (raw): judgment lane; envctl (devops.reqord.infra) owns the blessed path ---
+  # --- local cluster lifecycle (raw): judgment lane; the org's env-control tooling owns the
+  #     blessed path (its manifest declares the verbs, resolved at runtime from [ops] — never named here) ---
   - name: k3d
     tier: mutating
-    note: local cluster lifecycle — judgment lane; envctl owns the blessed lifecycle path (its manifest declares the verbs)
+    note: local cluster lifecycle — judgment lane; the org's env-control tooling owns the blessed lifecycle path (its manifest declares the verbs; resolved at runtime, never named here)
   # --- k9s: viewing dashboard, census-gap loop's first live entry (2026-11-27) ---
   #     No wrapper per D-117 (native --context; alt-buffer caveat documented in
   #     Local-Cluster-Usage.md). Read-only state-wise; interactive TUI — the

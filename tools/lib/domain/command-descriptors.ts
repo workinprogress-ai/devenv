@@ -45,6 +45,13 @@ export interface CommandDescriptor {
    * on a provider-declared form — never the reverse.
    */
   "read-only-forms"?: string[];
+  /**
+   * Curated/manifest: long or short flags that consume the next argument
+   * as their value (kubectl's -n, git's -C). Subcommand resolution skips
+   * these values — without the declaration, a value arg could be mistaken
+   * for a subcommand name and demote the ceiling for a mutating call.
+   */
+  valueFlags?: string[];
   /** Restricted only (required): the skills whose sessions may invoke this
    * command. A license, not a danger grade — the command itself is fine. */
   "restricted-to"?: string[];
@@ -171,10 +178,12 @@ function isValidDescriptor(d: CommandDescriptor): boolean {
       (d.tier === "prohibited" && d.source === "org")
     ) {
       // Curated/org-only grammar: subcommand-shaped read forms (git log,
-      // kubectl get) demote a prohibited ceiling — the read grammar is
-      // open while the command itself is closed. Flag-shaped entries are
-      // still a modeling mistake here.
-      const subcommandForms = forms.filter((f) => !f.startsWith("-"));
+      // kubectl get) and multi-word verb+object forms (gh issue view)
+      // demote a prohibited ceiling — the read grammar is open while the
+      // command itself is closed. Flag-shaped entries are still a
+      // modeling mistake here. Multi-word forms carry no dashes in any
+      // word (a dashed word is a flag, not a grammar word).
+      const subcommandForms = forms.filter((f) => !f.startsWith("-") && !f.split(" ").some((w) => w.startsWith("-")));
       const flagForms = forms.filter((f) => f.startsWith("--"));
       if (subcommandForms.length === 0 || flagForms.length > 0) {
         return bad("prohibited curated entries demote on subcommand-shaped read forms only (the read grammar), not flags");
@@ -270,7 +279,19 @@ export function resolveTier(
   if (o !== undefined) {
     const forms = o["read-only-forms"] ?? [];
     const flagForms = forms.filter((f) => f.startsWith("--"));
-    const subcommand = args.find((a) => !a.startsWith("-"));
+    // The valueFlags-aware walk (same as curated): a value consumed by a
+    // preceding flag never masquerades as the subcommand.
+    const orgValueFlags = o.valueFlags ?? [];
+    let sub: string | undefined;
+    for (let i = 0; i < args.length; i += 1) {
+      const a = args[i] ?? "";
+      if (a.startsWith("-")) {
+        if (orgValueFlags.includes(a) && i + 1 < args.length) i += 1; // skip its value
+        continue;
+      }
+      sub = a;
+      break;
+    }
     // Org entries get both demotion grammars: flags demote a mutating
     // ceiling (the builtin rule), subcommands demote a prohibited ceiling
     // (the curated read-grammar rule) — the org writes complete
@@ -281,8 +302,8 @@ export function resolveTier(
       args.some((a) => flagForms.includes(a));
     const subDemoted =
       o.tier === "prohibited" &&
-      subcommand !== undefined &&
-      forms.includes(subcommand);
+      sub !== undefined &&
+      forms.includes(sub);
     const license = o.tier === "restricted" ? o["restricted-to"] : undefined;
     const route = o.tier === "prohibited" && !subDemoted ? o.route : undefined;
     const demoted = flagDemoted || subDemoted;
@@ -323,16 +344,46 @@ export function resolveTier(
   const c = curatedDescriptors().find((x) => x.name === name);
   if (c !== undefined) {
     const forms = c["read-only-forms"] ?? [];
-    const subcommand = args.find((a) => !a.startsWith("-"));
-    const subMatch = subcommand !== undefined && forms.includes(subcommand);
+    // Subcommand resolution skips declared valueFlags' values (the
+    // manifest layer's fix, applied here too): a value consumed by a
+    // preceding flag (-n logs, -C status) must never masquerade as the
+    // subcommand — that shape demoted the ceiling for mutating calls.
+    const valueFlags = c.valueFlags ?? [];
+    let sub: string | undefined;
+    for (let i = 0; i < args.length; i += 1) {
+      const a = args[i] ?? "";
+      if (a.startsWith("-")) {
+        if (valueFlags.includes(a) && i + 1 < args.length) i += 1; // skip its value
+        continue;
+      }
+      sub = a;
+      break;
+    }
+    // Multi-word forms (the gh grammar: "issue view") match the joined
+    // leading POSITIONALS — a raw non-dash filter, deliberately: the walk
+    // above only derives the single-word `sub`; the join re-derives from
+    // all positionals including any flag values (no live entry combines
+    // multi-word forms with valueFlags — gh is multiword without
+    // valueFlags; git/kubectl/terraform are single-word — so the shapes
+    // stay disjoint; a future entry combining both must extend this join
+    // with the valueFlags-aware walk before shipping).
+    const positionals = args.filter((a) => !a.startsWith("-"));
+    const subMatch =
+      sub !== undefined && forms.some((f) => {
+        if (!f.includes(" ")) return f === sub;
+        const words = f.split(" ");
+        return positionals.slice(0, words.length).join(" ") === f;
+      });
     const demoted = c.tier === "prohibited" && subMatch;
     // The route is actionable only on the prohibited ceiling — a demoted
     // read-only answer carries no route (nothing is being refused).
     const route = c.tier === "prohibited" && !demoted ? c.route : undefined;
+    const license = c.tier === "restricted" ? c["restricted-to"] : undefined;
     return {
       tier: demoted ? "read-only" : c.tier,
       source: "curated",
       matched: c.name,
+      ...(license !== undefined ? { license } : {}),
       ...(route !== undefined ? { route } : {}),
       ...(c.egress === true ? { egress: true } : {}),
     };

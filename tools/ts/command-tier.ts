@@ -17,6 +17,7 @@ import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import {
   allCommandDescriptors,
   curatedDescriptors,
+  orgDescriptors,
   resolveTier,
   manifestCollisions,
 } from "../lib/domain/command-descriptors.ts";
@@ -112,6 +113,9 @@ try {
     }
     for (const c of curatedDescriptors()) {
       console.log(`${c.tier}\t${c.name}\tcurated\t${c.note ?? ""}`);
+    }
+    for (const c of orgDescriptors()) {
+      console.log(`${c.tier}\t${c.name}\torg\t${c.note ?? ""}`);
     }
     const collisions = new Map(
       manifestCollisions().map((c) => [`${c.source}:${c.name}`, c]),

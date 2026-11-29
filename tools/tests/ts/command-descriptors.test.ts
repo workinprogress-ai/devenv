@@ -4,11 +4,11 @@
 // the CLI surface (lookup, effective tier with ARGS, --list, unknown exit),
 // and the org layer (cascade order, full-replacement semantics, validation
 // isolation, empty-layer equivalence).
-import { describe, expect, it, afterAll } from "vitest";
+import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readdirSync, readFileSync, writeFileSync, mkdtempSync, mkdirSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import {
   COMMAND_TIERS,
@@ -146,6 +146,32 @@ describe("effective tier (ceiling rule)", () => {
 });
 
 describe("command-tier CLI", () => {
+  it("the curated read grammar is verb-honest: mutating verbs never demote (round-8 B1)", () => {
+    // gh's mixed-verb families demote only at verb+object grain: view/list
+    // are read-only; close/merge/api stay prohibited with their routes.
+    expect(resolveTier("gh", ["issue", "view", "42"])?.tier).toBe("read-only");
+    expect(resolveTier("gh", ["pr", "list"])?.tier).toBe("read-only");
+    expect(resolveTier("gh", ["issue", "close", "42"])?.tier).toBe("prohibited");
+    expect(resolveTier("gh", ["pr", "merge", "7"])?.tier).toBe("prohibited");
+    expect(resolveTier("gh", ["api", "user"])?.tier).toBe("prohibited");
+    // kubectl config is excluded from the grammar (delete-context mutates
+    // the kubeconfig; kube-set-context is the wrapper).
+    expect(resolveTier("kubectl", ["config", "get-contexts"])?.tier).toBe("prohibited");
+    expect(resolveTier("kubectl", ["get", "pods"])?.tier).toBe("read-only");
+  });
+
+  it("curated valueFlags: a flag's value never masquerades as the subcommand (round-8 B2)", () => {
+    // -n logs consumed the namespace slot; 'delete' is the subcommand —
+    // prohibited, NOT demoted by the 'logs' value.
+    expect(resolveTier("kubectl", ["-n", "logs", "delete", "pod/x"])?.tier).toBe("prohibited");
+    // The same shape with a real read verb still demotes (the value is
+    // skipped, 'get' matches).
+    expect(resolveTier("kubectl", ["-n", "logs", "get", "pods"])?.tier).toBe("read-only");
+    // git -C <dir> push: the dir value must not count as 'status'-like.
+    expect(resolveTier("git", ["-C", "status", "push"])?.tier).toBe("prohibited");
+    expect(resolveTier("git", ["-C", "some-repo", "status"])?.tier).toBe("read-only");
+  });
+
   function run(argv: string[]): { status: number | null; out: string } {
     const r = spawnSync("node", [join(TOOLS, "ts", "command-tier.ts"), ...argv], {
       encoding: "utf8",
@@ -214,19 +240,29 @@ describe("command-tier CLI", () => {
 
 // ── the org layer (Phase 5.6) ──────────
 // The org file is a tracked workspace file; these tests swap its content
-// for fixtures and restore the pristine copy afterward. The pristine file
-// is BLANK upstream (commands: []) — the empty-layer equivalence test
-// asserts exactly that state.
+// The org fixtures run through the DEVENV_ORG_DESCRIPTORS path override
+// (the same seam devcontainer-json.test.ts uses): a process-local temp
+// file, never the shared tracked org-command-descriptors.yaml — writing
+// the tracked file mid-suite raced parallel workers reading it (the
+// sync assertion computing expectedCarrierKeys from disk). The pristine
+// file is BLANK upstream (commands: []) — the empty-layer equivalence
+// test asserts exactly that state.
 
 const ORG_PATH = join(TOOLS, "config", "org-command-descriptors.yaml");
 const ORG_PRISTINE = readFileSync(ORG_PATH, "utf8");
 
 function withOrg(yaml: string, fn: () => void): void {
-  writeFileSync(ORG_PATH, yaml);
+  const scratch = mkdtempSync(join(tmpdir(), "org-cascade-"));
+  const fixture = join(scratch, "org.yaml");
+  writeFileSync(fixture, yaml);
+  const prev = process.env["DEVENV_ORG_DESCRIPTORS"];
+  process.env["DEVENV_ORG_DESCRIPTORS"] = fixture;
   try {
     fn();
   } finally {
-    writeFileSync(ORG_PATH, ORG_PRISTINE);
+    if (prev !== undefined) process.env["DEVENV_ORG_DESCRIPTORS"] = prev;
+    else delete process.env["DEVENV_ORG_DESCRIPTORS"];
+    rmSync(scratch, { recursive: true, force: true });
   }
 }
 
@@ -422,9 +458,7 @@ commands:
   });
 });
 
-afterAll(() => {
-  // Belt and braces: the withOrg restore runs per test, but any failure
-  // path that skipped the finally still must not leak fixtures into the
-  // tree (the pristine file is blank upstream).
-  writeFileSync(ORG_PATH, ORG_PRISTINE);
-});
+// (No afterAll tree-restore: withOrg runs entirely through the
+// DEVENV_ORG_DESCRIPTORS seam — no test ever writes the tracked org file,
+// so there is nothing to restore and no window in which a parallel worker
+// could read a fixture.)

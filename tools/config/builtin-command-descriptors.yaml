@@ -138,8 +138,9 @@ commands:
     tier: destructive
     note: delete local branches whose upstream is gone
   - name: git-merge-into
-    tier: destructive
-    note: fast-forward a target branch to another without checking it out (--create opts in to creating a missing target)
+    tier: restricted
+    restricted-to: [devenv-commit, devenv-open-pr, devenv-review]
+    note: fast-forward a target branch to another without checking it out (-create opts in to creating a missing target); moves refs non-interactively — licensed to the merge/review lanes that own branch state, with their own gates
   - name: git-unwip
     tier: destructive
     note: soft-reset the branch to its last non-WIP commit and drop WIP state

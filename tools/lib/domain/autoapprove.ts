@@ -67,9 +67,11 @@ export function generatedAutoApprove(): string[] {
   const org = new Map(orgDescriptors().map((c) => [c.name, c]));
   for (const c of allCommandDescriptors()) {
     // The org layer outranks builtin: an org-shadowed builtin name takes
-    // the org's ruling (handled below), not the builtin's.
+    // the org's ruling (handled below), not the builtin's. Egress gates
+    // builtin entries the same as curated — a builtin read-only+egress
+    // entry never auto-allows.
     if (org.has(c.name)) continue;
-    if (c.tier === "read-only") entries.push(c.name);
+    if (c.tier === "read-only" && c.egress !== true) entries.push(c.name);
   }
   // k9s: read-only tier, interactive TUI — the org has NOT ruled TUI
   // entries into the carrier (pending ruling, census-gap record
