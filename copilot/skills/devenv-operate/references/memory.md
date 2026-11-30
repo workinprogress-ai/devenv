@@ -157,6 +157,16 @@ conflict is surfaced to the user — structure defers, safety never.
   caution descriptor; the manifest is the machine channel — keep them
   in agreement.
   Never a direct unseen commit; never un-gated.
+- **Fresh master before knowledge changes**: the session runs the
+  agent repo's `./tools/sync-master.mjs` before editing memory
+  subjects (fetch → on master → ff-only up-to-date; safe-by-refusal —
+  never rebase, never force, never discard; diverged or ahead-unpushed
+  masters are refused for the human to resolve). The persist engine
+  enforces the same preflight at closeout — it refuses to cut its
+  branch from an off-master or stale master and returns the session
+  to master when the save is done. Knowledge edits pile up on a
+  known-good base, and the closeout branch never diffs against a
+  ghost.
 - During **exploration** the latitude is wider still: the exploration
   ruling — database writes un-gated, extensive powers, the user
   reviews at commit (see [exploration-lane.md](./exploration-lane.md)).

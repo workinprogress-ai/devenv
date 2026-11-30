@@ -303,6 +303,66 @@ export const getTypeAccess = (t: RepoType): AccessEntry[] => t.access;
 // Validate / detect
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// template_repo stamping (.repo/update-config.json)
+// ---------------------------------------------------------------------------
+
+/** The template_repo value a newly created repo's .repo/update-config.json
+ * must carry: the type's template for instances, or the repo's own name for
+ * type `template` (type-templates self-point). Empty string means the type
+ * has no template and no self-pointer applies — nothing to stamp. */
+export function resolveTemplateStamp(
+  repoName: string,
+  repoType: string,
+  config: RepoTypesConfig,
+): string {
+  const type = config.types[repoType];
+  if (type === undefined) return "";
+  if (type.isTemplate) return repoName;
+  return type.template ?? "";
+}
+
+/** Stamp .repo/update-config.json's template_repo in a freshly cloned repo.
+ * Returns true when the stamp was written; false when there is nothing to
+ * stamp (type without a template, or no .repo/update-config.json in the
+ * clone — plain types) — a skip, never an error. A malformed config file is
+ * an error: the file exists and must stay machine-writable. */
+export function stampTemplateRepo(
+  repoDir: string,
+  repoName: string,
+  repoType: string,
+  config: RepoTypesConfig,
+): boolean {
+  const stamp = resolveTemplateStamp(repoName, repoType, config);
+  const configPath = join(repoDir, ".repo", "update-config.json");
+  if (stamp === "" || !existsSync(configPath)) return false;
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(configPath, "utf8"));
+  } catch (err) {
+    throw new Error(`update-config.json is not valid JSON: ${errorMessage(err)}`);
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new Error("update-config.json must be a JSON object");
+  }
+  const value = (raw as { template_repo?: unknown }).template_repo;
+  if (typeof value !== "string") {
+    throw new Error("update-config.json is missing the template_repo key");
+  }
+  if (value === stamp) return false; // already correct — nothing to write
+
+  writeFileSync(
+    configPath,
+    `${JSON.stringify({ template_repo: stamp }, null, 4)}\n`,
+  );
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Validate / detect
+// ---------------------------------------------------------------------------
+
 /** Enforce a repo name against its type's naming pattern (owner/repo form is
  * accepted; the repo segment is matched). Throws naming the violation. */
 export function validateRepoType(repoName: string, repoType: string, config: RepoTypesConfig): void {

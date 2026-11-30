@@ -272,6 +272,28 @@ on `PATH`, are excluded from the `tools/*` gitignore whitelist via
 `tools/custom/`. See
 [Additional Tooling — Internal machinery scripts](./Additional-Tooling.md#internal-machinery-scripts-toolsinternal).
 
+## Repo template sync (`.repo/update-config.json`)
+
+Repos created from a type-template carry a `.repo/` folder whose
+`update.sh` synchronizes boilerplate (the files in
+`update-manifest.json`) from the template repo named by
+`update-config.json`'s `template_repo` — resolved from the devenv repo
+cache (`repo-cache-update`). Two rules keep that pointer correct:
+
+- **Instances point at their type-template** (`agent.*` → `template.agent`,
+  `tool.*` → `template.tool`, …) — the template named in the repo type's
+  `template:` key in `tools/config/repo-types.yaml`.
+- **Type-templates self-point** (`template.agent` → `template.agent`,
+  `template.tool` → `template.tool`, …): the manifest sync copies
+  `update-config.json` itself into the target, so a template pointing at
+  another template would revert every instance's stamp on each sync —
+  self-pointing is what makes verbatim copy and the creation stamp agree.
+
+`repo-create` stamps `template_repo` at creation (after cloning, before the
+post-creation commit), so a freshly created repo carries the right pointer
+even when its template's own value was copied verbatim. The stamp is a skip,
+never an error, for types without a template or clones without `.repo/`.
+
 ## Command descriptors (caution tiers)
 
 Each tool provider declares the nature and caution of the commands it

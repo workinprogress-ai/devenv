@@ -27,8 +27,17 @@ let OTHER = "";
 let LOG = "";
 
 function git(args: string[], cwd: string): { status: number; out: string } {
-  const r = spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...IDENTITY } });
-  if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed in ${cwd}: ${r.stderr ?? ""}`);
+  const run = () => spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...IDENTITY } });
+  let r = run();
+  // Under parallel-worker load a spawn can fail transiently (fork/file-descriptor
+  // pressure): it surfaces as a non-zero status with empty stderr and an r.error,
+  // unlike a real git refusal, which always writes stderr. These are setup calls
+  // that must succeed, so retry once before failing.
+  if (r.status !== 0) r = run();
+  if (r.status !== 0) {
+    const detail = [r.stderr ?? "", r.error ? `spawn error: ${r.error.message}` : ""].filter(Boolean).join("; ");
+    throw new Error(`git ${args.join(" ")} failed in ${cwd}: ${detail}`);
+  }
   return { status: r.status ?? 1, out: r.stdout ?? "" };
 }
 

@@ -35,6 +35,7 @@ import {
   getTypeDescription,
   getTypeNamingExample,
   repoTreeParityReady,
+  stampTemplateRepo,
 } from "../lib/domain/repos/types.ts";
 
 assertNodeFloor();
@@ -282,6 +283,20 @@ async function createRepo(
       logInfo(`✓ Repository cloned to ${reposDir}/${repoName}`);
 
       if (type !== undefined) createInitialBranch(repoName, repoType, reposDir, config);
+
+      // Stamp .repo/update-config.json's template_repo to the type's
+      // template before post-creation commit handling, so the stamp rides
+      // the initial (or post-create) commit. A skip (no template, or no
+      // .repo/ in the clone) is logged, never fatal — creation proceeds.
+      if (type !== undefined) {
+        try {
+          if (stampTemplateRepo(join(reposDir, repoName), repoName, repoType, config)) {
+            logInfo(`✓ Stamped .repo/update-config.json template_repo for '${repoName}'`);
+          }
+        } catch (err) {
+          logWarn(`Failed to stamp template_repo for '${repoName}': ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
 
       if (!skipPostCreation && type !== undefined) {
         runPostCreationScript(join(reposDir, repoName), repoName, type);

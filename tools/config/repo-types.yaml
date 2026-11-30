@@ -271,6 +271,9 @@ types:
     allowAutoMerge: false
     allowUpdateBranch: true
     allowForking: false
+    post_creation_script: ".repo/post-create.sh"
+    delete_post_creation_script: true
+    post_creation_commit_handling: amend
 
   # Template repositories
   # Format: template.<descriptor>

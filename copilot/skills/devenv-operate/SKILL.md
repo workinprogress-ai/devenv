@@ -211,6 +211,14 @@ protocol updates land through the same write rules (PR lane; see
   returns the clickable link; the
   user reviews memory the way they review code. Never a direct unseen
   commit.
+- **Fresh master before knowledge changes**: run the agent repo's
+  `./tools/sync-master.mjs` BEFORE editing memory subjects (fetch →
+  on master → ff-only up-to-date; safe-by-refusal — it never rebases,
+  forces, or discards). The closeout engine enforces the same
+  preflight: it refuses to cut its branch from an off-master or
+  stale master, and it returns the session to master when the save
+  is done. A session that skips the preflight discovers it at
+  closeout — as a refusal, not as a corrupted base.
 - Session wrap-up (🏁): state of the environment (unchanged / what
   changed and why), memory writes made (which home, what subjects),
   open census gaps, and any deferred rulings.
