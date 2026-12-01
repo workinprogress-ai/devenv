@@ -12,10 +12,10 @@
     },
     "skill-descriptions": {
       "path": "copilot/skills",
-      "ceiling": 27670
+      "ceiling": 27312
     }
   },
   "lastReset": {
-    "reason": "add the AGENT(shortcut) definition and the attribution precedence sentence: 610 bytes, within the 768-byte allowance"
+    "reason": "lowered to measured size"
   }
 }
