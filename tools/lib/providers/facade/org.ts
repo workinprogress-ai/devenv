@@ -207,8 +207,3 @@ export async function orgPackageScope(
   }
   return { owner, repo };
 }
-
-/** The error for a verb azure has no equivalent of. */
-function azureUnsupported(verb: string): never {
-  throw new ProviderError(`${verb} is not supported on provider 'azure'`);
-}

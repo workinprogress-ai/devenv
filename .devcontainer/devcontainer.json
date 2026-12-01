@@ -218,6 +218,7 @@
                     "node --version": true,
                     "pipelines-artifacts": true,
                     "pipelines-list": true,
+                    "pipelines-logs": true,
                     "pipelines-status": true,
                     "pipelines-watch": true,
                     "plan-parse": true,
