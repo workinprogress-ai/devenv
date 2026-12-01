@@ -246,6 +246,7 @@
                     "stat": true,
                     "tail": true,
                     "terraform-plan": true,
+                    "tier-gate": true,
                     "tree": true,
                     "uname": true,
                     "uniq": true,

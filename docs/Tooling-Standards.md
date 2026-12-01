@@ -373,12 +373,19 @@ executable — an undeclared command is a merge-blocking gap, and an unknown
 name at lookup time is an explicit "unknown", never a silent default tier.
 **Adding a tool? Add its descriptor in the same change.**
 
-Consumers: `command-tier NAME` (the universal tier oracle — resolves a command's tier wherever it is declared: devenv's own commands first, then the cloned repos' `.devenv/manifest.yaml` layer, subcommand-aware for multi-verb executables such as `srs`; `command-tier NAME -- ARGS` resolves the effective tier for a concrete invocation; `--list` prints both layers) and `lib/domain/command-descriptors.ts` (`resolveTier`, `commandTier`, `effectiveTier`, `allCommandDescriptors`) with `lib/domain/repo-manifests.ts` (the manifest reader). Precedence mirrors the devenvrc PATH rule: a repo tool never shadows a devenv tool of the same name. A tier answer changes with what is cloned — correct by construction, since only cloned tools can run. An unmanifested extension command is an explicit unknown (the pattern-judgment lane) and a census-gap signal. The operate skill consumes the oracle through `ops-orient`, which reads both layers and the `[ops]` config to emit the toolbox map.
+Consumers: `command-tier NAME` (the universal tier oracle — resolves a command's tier wherever it is declared: devenv's own commands first, then the cloned repos' `.devenv/manifest.yaml` layer, subcommand-aware for multi-verb executables such as `srs`; `command-tier NAME -- ARGS` resolves the effective tier for a concrete invocation; `--list` prints both layers) and `lib/domain/command-descriptors.ts` (`resolveTier`, `commandTier`, `effectiveTier`, `allCommandDescriptors`) with `lib/domain/repo-manifests.ts` (the manifest reader). Precedence mirrors the devenvrc PATH rule: a repo tool never shadows a devenv tool of the same name. A tier answer changes with what is cloned — correct by construction, since only cloned tools can run. An unmanifested extension command is an explicit unknown (the pattern-judgment lane) and a census-gap signal. The operate skill consumes the oracle through `ops-orient`, which reads both layers and the `[ops]` config to emit the toolbox map. The operate skill's execution-plan lane also consumes the oracle through `tier-gate` (`check` / `delta` / `state` over `lib/domain/tier-gate.ts` + `lib/domain/run-ledger.ts`): its plan-approval gate classifies planned actions against the destructive/restricted/prohibited tiers — one danger vocabulary, no second definition — and diffs a proposed plan against a run ledger's approved set (the re-gate delta: benign edits never re-gate; new dangerous actions and changed args on gated commands do). `tier-gate` is read-only by design; the writing session owns the run-ledger file.
 
 **How the layers fit together, end to end:** the four declaration layers
-feed the two command surfaces — `command-tier` (any session: "what tier is
-this command?") and `ops-orient` (the operate skill's accelerator: "what is
-my full toolbox and where is it declared?"). `ops-orient` reads the same
+feed the command surfaces — `command-tier` (any session: "what tier is
+this command?"), `ops-orient` (the operate skill's accelerator: "what is
+my full toolbox and where is it declared?"), and `tier-gate` (the
+operate skill's execution-plan lane: "which planned actions are
+dangerous, and what changed since approval?"). The `tier-gate` gate
+reuses the same oracle answers — it never re-classifies: its gated set
+is exactly the oracle's destructive/restricted/prohibited resolutions,
+its re-gate delta compares canonical action keys against the run
+ledger's approved set, and its unknown handling is the same
+census-gap stop. `ops-orient` reads the same
 `[org]/builtin/curated` files plus the cloned repos' `.devenv/manifest.yaml`
 entries and the `[ops]` config keys in `devenv.config` (the memory repo
 location, future keys as they land), and emits one map: every command the

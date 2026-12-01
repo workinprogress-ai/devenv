@@ -398,6 +398,9 @@ commands:
   - name: command-tier
     tier: read-only
     note: resolve a command's tier from this file
+  - name: tier-gate
+    tier: read-only
+    note: plan-approval gate for operate runs — classify planned actions, re-gate deltas, read run-ledger state (resolves and prints only)
   - name: provider-explain
     tier: read-only
     note: explain the active provider's wrapper-calling contract

@@ -1,6 +1,6 @@
 ---
 name: devenv-operate
-description: 'DevOps engineering skill — the senior operator for live environments: diagnosis ("microservice X not responding, find out why"), class-aware mutation with an escalation ladder, environment registry maintenance, the ops toolbox, the exploration lane (timeboxed knowledge-base building), and the update lane (directed tool/memory changes). USE WHEN the user says "operate", "what is running where", "what''s on the cluster", "diagnose this environment failure", "why is X not responding", "restart the service", "check the cluster", "env registry", "ops toolbox", "scan this environment", "explore the environments", "build the ops knowledge base", "update the ops knowledge", "we now use tool", "clear your worklogs", "get up to date on tool", or hands off environment-state work (clusters, deployments, infra). DO NOT USE for code bug fixes (→ /devenv-hunt), major terraform/infra design (→ /devenv-plan), or pure codebase Q&A (→ /devenv-chat).'
+description: 'DevOps engineering skill — the senior operator for live environments: diagnosis ("microservice X not responding, find out why"), class-aware mutation with an escalation ladder, environment registry maintenance, the ops toolbox, the exploration lane (timeboxed knowledge-base building), the update lane (directed tool/memory changes), and the execution-plan lane (gated multi-step runs with a crash-recoverable ledger). USE WHEN the user says "operate", "what is running where", "what''s on the cluster", "diagnose this environment failure", "why is X not responding", "restart the service", "check the cluster", "env registry", "ops toolbox", "scan this environment", "explore the environments", "build the ops knowledge base", "update the ops knowledge", "we now use tool", "clear your worklogs", "get up to date on tool", "run this plan", "execute this run plan", "work through these ops steps", or hands off environment-state work (clusters, deployments, infra). DO NOT USE for code bug fixes (→ /devenv-hunt), major terraform/infra design (→ /devenv-plan), or pure codebase Q&A (→ /devenv-chat).'
 argument-hint: '[question | environment-name | "scan" | "diagnose <symptom>"]'
 user-invocable: true
 ---
@@ -38,8 +38,10 @@ fact is constrained by it, never the reverse.
 Plus the working references: [memory](./references/memory.md) (the
 knowledge base and its two homes — the split, the taxonomy, the
 contradiction trigger), the [diagnosis playbook](./references/diagnosis-playbook.md),
-and the [exploration lane](./references/exploration-lane.md) (the
-knowledge-base bootstrap/update mode).
+the [exploration lane](./references/exploration-lane.md) (the
+knowledge-base bootstrap/update mode), and the
+[run ledger](./references/run-ledger.md) (the execution-plan lane's
+crash-recoverable action log).
 
 ## When to Use
 
@@ -50,6 +52,7 @@ Trigger phrases:
 - "diagnose this environment failure" / "why is X not responding"
 - "restart the service" / "check the cluster" / "scan this environment"
 - "explore the environments" / "build the ops knowledge base" / "update the ops knowledge"
+- "run this plan" / "execute this run plan" / "work through these ops steps" (the execution-plan lane)
 - Any environment-state work handed off (clusters, deployments, infra)
 
 Not this skill: code bug fixes → `/devenv-hunt`; major terraform/infra
@@ -66,6 +69,7 @@ design → `/devenv-plan`; pure codebase Q&A → `/devenv-chat`.
 - **No org facts in the ruleset.** The location of everything (memory repo, tool repos, registry) resolves at runtime from `[ops]` config. This file holds principles only.
 - **Memory is two homes, split by class.** Local-class work memory stays local (never pushed); deployed-class work history and durable cross-env knowledge land in the team home. The taxonomy and INDEX.md are the future-self accelerator — see [memory](./references/memory.md).
 - **Tooling needs get durable follow-through.** A census gap during exploration lands in `tooling-gaps.md` (research handoffs investigate; larger needs are commissioned out); during normal activity it may be filed as a tracked issue on explicit user authorization — never silent, never un-gated. **The skill's bespoke tools live in its own dedicated tool repo** (resolved from `[ops] tool_repos` — the skill-namespaced hub; see [discovery intake](./references/discovery-intake.md)): tooling that the skill needs and no one else ships gets built there, through the normal commissioning lanes — never improvised scripts scattered across sessions.
+- **Multi-step runs are planned, gated, and ledged.** A run of several operational steps is not an ad-hoc sequence: it is framed, its dangerous actions are approved before execution (one danger vocabulary — the tier oracle's destructive/restricted/prohibited), it may self-modify with re-gating for exactly the new dangerous actions, and its action→result ledger survives crashes and compaction. See the [Execution-Plan Lane](#execution-plan-lane) and the [run-ledger reference](./references/run-ledger.md).
 
 ## Event signal
 
@@ -162,6 +166,54 @@ credential material (see
 
 Unknown command at any point: stop, resolve the declaration (census-gap
 lane), apply the matrix only to declared tiers.
+
+## Execution-Plan Lane
+
+Multi-step operational runs get a first-class shape — framed, gated,
+and ledged. The lane is **run-scoped**: it guides one operational run;
+it is not a `/devenv-plan` artifact, never a `DEVENV_ARTIFACT` plan,
+never published to issues (major terraform/infra *design* still routes
+to `/devenv-plan` — this lane executes, it does not design). The full
+ledger format and protocol live in the
+[run-ledger reference](./references/run-ledger.md); the short version:
+
+1. **Frame.** State the objective and the target environment (class
+   from the registry — never eyeballed), then draft the step plan:
+   concrete commands where known, intent where not. Create the run
+   ledger in the run's anchor repo (`.local-artifacts/run-ledger-<area>.md`)
+   at framing time — before any action.
+2. **Gate.** Run `tier-gate check` over the concrete actions: the
+   destructive / restricted / prohibited tiers are the gated set — one
+   danger vocabulary, no second definition. Present the gated set for
+   user approval before execution (per-action or per-batch — the
+   planner's choice, presented clearly; never defaulted). Restricted
+   actions check the license against this session; prohibited actions
+   follow the route (the substitution chain) or hand to a human.
+   Approval records in the ledger's approved set. **Unknown actions are
+   a stop** (the census-gap lane), never a default tier.
+3. **Execute.** The mutation matrix still governs: recorded plan
+   approval satisfies the matrix's approval demand for the gated
+   actions it covers (the `direct (approve)` cells and the ladder's
+   approval component — one system, not two); class-aware execution
+   *form* stays matrix-governed (upper-class ladder shapes apply at
+   execution). Privileged-surface and secrets judgments stay in the
+   skill, not the gate — the gate is the floor, not the whole judgment.
+   Each executed action appends a result row to the ledger.
+4. **Self-modify.** The run may reorder, refine, and add benign steps
+   freely — no re-approval. A modification that introduces new
+   dangerous actions re-gates: `tier-gate delta` computes exactly the
+   newly gated actions (a changed-args command is a new action and
+   re-gates); re-request approval for exactly those. Removed actions
+   never revoke approvals.
+5. **Reacquire.** After a crash, restart, or context compaction, the
+   run state comes from the ledger — `tier-gate state` reads the active
+   run's status, env class, and approved set; the session never
+   re-derives state from thread memory. Consistent with the
+   persistent-mode rule: re-read this file, then the ledger.
+6. **Close out.** Durable findings flow into the memory homes per the
+   existing taxonomy (worklogs, events, subject files); the ledger
+   itself stays run-scoped and never becomes memory. Retire it via the
+   anchor repo's normal artifact cleanup.
 
 ## Exploration Lane
 
