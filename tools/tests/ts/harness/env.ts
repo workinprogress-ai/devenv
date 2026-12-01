@@ -36,6 +36,10 @@ const KEEP_EXACT = new Set([
   "MODE",
   "DEVENV_TEST_FIXTURE_DIR",
   "DEVENV_TEST_CANARY_LOG",
+  // Harness plumbing like the two above (never credentials): the gate
+  // script's sanction for the setup-first-run live chain must survive the
+  // scrub or its export would be inert.
+  "DEVENV_SETUP_LIVE",
 ]);
 const KEEP_PREFIXES = ["LC_", "NODE_", "VITEST", "VITE_"];
 

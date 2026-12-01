@@ -80,7 +80,7 @@ describe("setup (bootstrap handoff contract)", () => {
     expect(lines).toEqual(expectedOrder);
   });
 
-  it("--all runs every step in order and completes in this container", () => {
+  it.skipIf(!process.env.DEVENV_SETUP_LIVE)("--all runs every step in order and completes in this container", () => {
     // This container's toolbox (workspace root) has satisfied .setup seeds +
     // provider auth, so the full sequence succeeds: all 23 steps report ok.
     // The dev clone itself is seedless — provisioning targets the toolbox,
@@ -107,6 +107,12 @@ describe("setup (bootstrap handoff contract)", () => {
     // merely containing "canary-bin" survives and other --import flags
     // (none today) would too. Every other suite keeps full canary
     // enforcement; the strip is child-only and never touches the worker env.
+    //
+    // Gated by DEVENV_SETUP_LIVE (the one-command gate run-devenv-tests.sh
+    // exports it): the live 23-step chain takes ~3 minutes (real apt, npm,
+    // dotnet, side-repo fetches), so the plain `vitest run` inner loop
+    // skips it — the stubbed suite below keeps orchestration coverage
+    // there. `--all` still runs in CI, pre-push, and the gate script.
     const toolbox = process.env.DEVENV_TOOLBOX_ROOT ?? "/workspaces/devenv";
     if (!existsSync(join(toolbox, ".setup", "email.txt"))) {
       // Seeds live in the real toolbox; a rebuilt container before first
@@ -150,6 +156,86 @@ describe("setup (bootstrap handoff contract)", () => {
       rmSync(npmPrefix, { recursive: true, force: true });
     }
   }, 240_000);
+});
+
+// Orchestration contract against stub step modules (the DEVENV_SETUP_STEPS_DIR
+// seam): the registry, ordering, dispatch, --json aggregation and --skip are
+// this suite's job — in seconds, no apt/npm/network. The stub set is derived
+// from the tool's own --list, so registry and fixture cannot drift. The real
+// step bodies' behavior (idempotence, failure semantics) is covered by the
+// gated live chain above and the seam suite below.
+describe("setup --all (stubbed module chain)", () => {
+  const tempRoots: string[] = [];
+
+  /** Fixture: one stub module per registry step (name derived from --list).
+   * Modes: "ok" (exit 0), "fail" (exit 3, prints a marker to stderr). */
+  function makeStubSteps(mode: (step: string) => "ok" | "fail"): string {
+    const dir = mkdtempSync(join(tmpdir(), "sfr-stubsteps-"));
+    tempRoots.push(dir);
+    const list = runTool(["--list"]);
+    const names = list.stdout
+      .trim()
+      .split("\n")
+      .map((l) => l.split(/\s+/)[0])
+      .filter((n): n is string => Boolean(n));
+    for (const name of names) {
+      if (mode(name) === "fail") {
+        writeFileSync(
+          join(dir, `${name}.ts`),
+          `console.error("${name}-stub: deliberate failure"); process.exit(3);\n`,
+        );
+      } else {
+        writeFileSync(join(dir, `${name}.ts`), `console.log("${name}-stub: ok");\n`);
+      }
+    }
+    return dir;
+  }
+
+  function runWithSteps(args: string[], stepsDir: string): RunResult {
+    const r = runHarness("setup", args, { env: { DEVENV_SETUP_STEPS_DIR: stepsDir } });
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr, output: r.output };
+  }
+
+  afterAll(() => {
+    for (const dir of tempRoots) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("--all executes every registry step in --list order, all ok", () => {
+    const dir = makeStubSteps(() => "ok");
+    const r = runWithSteps(["--all", "--json"], dir);
+    expect(r.status).toBe(0);
+    const results = JSON.parse(r.stdout) as { step: string; status: string }[];
+    const listed = runTool(["--list"]).stdout.trim().split("\n").map((l) => l.split(/\s+/)[0]);
+    expect(results.map((x) => x.step)).toEqual(listed);
+    expect(results.every((x) => x.status === "ok")).toBe(true);
+  });
+
+  it("a failing step aggregates: ok before, failed at, skipped after, exit 1", () => {
+    const list = runTool(["--list"]).stdout.trim().split("\n").map((l) => l.split(/\s+/)[0]);
+    const failAt = 4;
+    const failStep = list[failAt] ?? "";
+    const dir = makeStubSteps((s) => (s === failStep ? "fail" : "ok"));
+    const r = runWithSteps(["--all", "--json"], dir);
+    expect(r.status).toBe(1);
+    const results = JSON.parse(r.stdout) as { step: string; status: string; output?: string }[];
+    expect(results).toHaveLength(list.length);
+    expect(results.slice(0, failAt).every((x) => x.status === "ok")).toBe(true);
+    expect(results[failAt]?.status).toBe("failed");
+    expect(results[failAt]?.output).toContain(`${failStep}-stub: deliberate failure`);
+    expect(results.slice(failAt + 1).every((x) => x.status === "skipped")).toBe(true);
+    expect(r.stderr).toContain(failStep);
+  });
+
+  it("--skip removes the named steps from the run", () => {
+    const dir = makeStubSteps(() => "ok");
+    const r = runWithSteps(["--all", "--skip", "credentials,git-config", "--json"], dir);
+    expect(r.status).toBe(0);
+    const results = JSON.parse(r.stdout) as { step: string; status: string }[];
+    const names = results.map((x) => x.step);
+    expect(names).not.toContain("credentials");
+    expect(names).not.toContain("git-config");
+    expect(names).toContain("env-vars"); // a non-skipped step still runs
+  });
 });
 
 // The TS→bash seam, exercised against a fixture toolbox: the tool must give

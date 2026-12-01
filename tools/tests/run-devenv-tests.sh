@@ -91,6 +91,11 @@ echo "======================================"
 # Worker cap: an unbounded pool pthread-exhausts this container — pass
 # --sequential through as a single worker, otherwise cap at
 # MAX_PARALLEL_JOBS.
+# DEVENV_SETUP_LIVE: sanctions the setup-first-run suite's live `--all`
+# chain (~3 min of real apt/npm/dotnet) — this gate script is where the
+# live chain belongs; a plain `vitest run` skips it (stubs keep the
+# orchestration coverage).
+export DEVENV_SETUP_LIVE=1
 vitest_args=()
 if [ "$parallel_jobs" -gt 1 ]; then
     vitest_args+=(--maxWorkers="$parallel_jobs")

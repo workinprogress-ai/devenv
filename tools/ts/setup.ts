@@ -34,7 +34,11 @@ assertNodeFloor();
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TOOLS = dirname(HERE);
 const ROOT = dirname(TOOLS);
-const STEP_MODULES_DIR = join(HERE, "setup-steps");
+// Test seam (same contract as DEVENV_TOOLBOX_ROOT below): tests stub the
+// step modules by pointing this at a fixture directory — the orchestrator
+// keeps its registry (--list, ordering, dispatch) and merely loads step
+// bodies from the override. Unset means the real tools/ts/setup-steps/.
+const STEP_MODULES_DIR = process.env.DEVENV_SETUP_STEPS_DIR || join(HERE, "setup-steps");
 
 /** The toolbox root the steps operate on. Defaults to this checkout (the
  * bootstrap resolves toolbox_root from its own location the same way).

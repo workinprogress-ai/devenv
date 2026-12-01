@@ -15,6 +15,7 @@
 // - seedDevenvConfig(): optional [debug] section with custom templates.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
+import { createServer } from "node:net";
 import { mkdirSync, mkdtempSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -361,7 +362,6 @@ describe("scripts/debug-point-services", () => {
     it("the probe reports (listening) when something binds the port", async () => {
       // B1's regression test: bind a real socket on a fixture port, assert
       // the bash /dev/tcp probe sees it.
-      const { createServer } = require("node:net") as typeof import("node:net");
       const server = createServer();
       await new Promise<void>((resolve) => server.listen(FIXTURE_PORTS["reqord.audit"], "127.0.0.1", resolve));
       try {
