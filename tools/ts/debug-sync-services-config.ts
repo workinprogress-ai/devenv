@@ -14,6 +14,7 @@ import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { gitTransportUrl } from "../lib/providers/facade/urls.ts";
 import { providerOrgGet } from "../lib/providers/provider-core.ts";
 import { selfRoot } from "../lib/core/self-root.ts";
+import { configRepoFor } from "../lib/domain/debug/config-templates.ts";
 
 assertNodeFloor();
 
@@ -44,7 +45,8 @@ commits and no stashes.
 Options:
 ${usageCommonFlags({ noDryRun: true, noDevenv: true })}
 
-  --repo-url <url>  Repository to clone (default: derived
+  --repo-url <url>  Repository to clone (default: derived from the
+                    [debug] config_repo_template, by default
                     config.<app>.services; SERVICES_CONFIG_REPO env also
                     overrides)
   app               The application name
@@ -89,7 +91,14 @@ if (!/^[a-z0-9-]+$/.test(app)) {
   process.exit(EXIT_MISUSE);
 }
 
-const repoName = `config.${app}.services`;
+let repoName = "";
+try {
+  repoName = configRepoFor(app);
+} catch (err) {
+  logError(errorMessage(err));
+  logError("Fix the [debug] config_repo_template in devenv.config (a single {app} placeholder; e.g. config.{app}.services).");
+  process.exit(EXIT_MISUSE);
+}
 let repoUrl = explicitUrl !== "" ? explicitUrl : (process.env.SERVICES_CONFIG_REPO ?? "");
 if (repoUrl === "") {
   const org = providerOrgGet();

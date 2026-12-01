@@ -272,6 +272,45 @@ on `PATH`, are excluded from the `tools/*` gitignore whitelist via
 `tools/custom/`. See
 [Additional Tooling — Internal machinery scripts](./Additional-Tooling.md#internal-machinery-scripts-toolsinternal).
 
+## The local debug loop (the debug-* family)
+
+Local service debugging is a config-level rewire plus a port contract:
+
+- `debug-point-services <service>...` — the redirect. The argv is the
+  COMPLETE desired set: named services point at
+  `http://localhost:<port>/` in the active app's synced
+  `debug/client.rest.json`, everything else returns to the internal-DNS
+  baseline. A service is named by its master-list key (`reqord.audit`),
+  its repo name (`service.reqord.audit`), or any unambiguous substring
+  (bare `audit`; ambiguous partials refuse with the candidates).
+  `reset` restores the pre-tool content byte-identically from
+  the snapshot taken on first redirect; `status` reports the current set
+  with warn-only TCP probes. `ENV_NAME=debug` chassis processes read the
+  config at process start and cache per key — rewire before (re)starting
+  the debugger, and pass the debugger `PORT=<port>` (the chassis binds
+  the `PORT` env var; the master list is the value's source).
+- The **master list** (`debug-ports.yaml` in the app's devops repo) is
+  the single port source — never guessed, never restated in docs (see
+  the devops repo's `Debug-Environment.md`). A service absent from the
+  list is refused with the gap named.
+- Repo names are never hardcoded: the `[debug]` section's
+  `devops_repo_template` / `config_repo_template` (`{app}` placeholder;
+  defaults `devops.{app}.infra` / `config.{app}.services`) are the fork
+  customization surface — an absent section falls back to the defaults.
+  `debug-sync-services-config` clones the config repo via the same
+  template. `DEBUG_PORTS_FILE` overrides the master-list path for one
+  run.
+- The active app is whichever folder the shared `default.env`'s
+  `CONFIG_FOLDER` line resolves to (switch with `debug-use-config`);
+  the tool derives the app from the synced `info.txt`, so app switching
+  and redirecting stay one mechanism. The traffic-level complement
+  (in-cluster → local interception) is `kube-intercept` — a different
+  layer, documented in the devops repo.
+- Synced config folders are git-less (sync strips `.git`), so reset is
+  tool-owned (the snapshot), never git-based. The snapshot's lifecycle
+  is bounded by sync generations — a re-sync replaces the folder and
+  the snapshot with it.
+
 ## Repo template sync (`.repo/update-config.json`)
 
 Repos created from a type-template carry a `.repo/` folder whose

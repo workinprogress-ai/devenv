@@ -445,6 +445,9 @@ commands:
   - name: debug-use-config
     tier: mutating
     note: switch the active app's services config (rewrites the CONFIG_FOLDER line in the shared default.env; lists synced apps with no argument)
+  - name: debug-point-services
+    tier: mutating
+    note: redirect service traffic for local debugging (rewrites the active app's synced debug/client.rest.json — named services to localhost master-list ports, rest to the internal-DNS baseline; reset restores the pre-tool snapshot)
   - name: server-run-smb
     tier: mutating
     note: run or start the local Samba container
