@@ -47,6 +47,7 @@ Exception: direct-plan mode is valid when the user intentionally wants to create
 - Pasted user story / specifications text
 - Complete spec / RFC / design doc / issue body
 - Linked design docs or files in `planning.*` repos
+- Recipe document — a how-to template that determines the objective and supplies or informs most of the plan's steps (see the recipe recognition rule below)
 
 2. **Related code** — read-only exploration via the `Explore` subagent
 3. **Repo conventions** — `copilot/copilot-instructions.md`, `AGENTS.md`, and any `planning.*` repo in the workspace
@@ -57,6 +58,15 @@ Source precedence rule:
 - Side-stream artifacts (design discussion docs, research output, copied text, issue comments, and other upstream artifacts) may be present with or without grooming. They are additional informational inputs and do not direct plan scope.
 - If a grooming artifact exists for this work, it is the directing source for plan scope, slice boundaries, and coordination context.
 - If no grooming artifact exists, the plan skill disambiguates scope from user-provided context and confirmation gates, using side-stream artifacts as supporting evidence.
+
+**Recipe recognition rule.** A source document is a **recipe** when any of these signals holds:
+
+1. the document claims to be a recipe (self-claim),
+2. the user says it is a recipe (user statement),
+3. the user hands it over as plan input and context makes it implicit (implicit handoff — the planner may confirm), or
+4. the user directs the planner to one by prose — "use recipe XYZ in the copilot knowledge repo" (prose pointer; the planner locates the document, reads it, and confirms the identification with the user before treating it as the recipe).
+
+A recognized recipe is a strong input, not a governing artifact: it determines the objective and supplies or informs most steps, while the planner remains the authority — resolving any ambiguity, and ratifying the recipe's steps as drafted tasks (never pre-ticked checkboxes). Where recipe-ness itself is ambiguous, resolve by question, not assumption. Official recipes will eventually live in the copilot knowledge repo; until then this rule is the operative definition.
 
 ## Procedure
 
@@ -71,7 +81,7 @@ At plan approval (file written / artifact published), signal `workflow-signal _o
 - Determine which repo the plan applies to (the plan file is written to **that** repo's `.local-artifacts/` folder, not necessarily the current workspace root). **A coding plan targets exactly one repo — the default, no confirmation exception.** Writing to any additional repo requires explicit, loudly-obvious permission at the interview (see the cross-repo deviation gate below). Cross-repo coding work follows the standard shape: one grooming artifact coordinating the work, plus one plan per repo — the user may deliberately attach multiple plans to one issue, which is their prerogative; either way the plan-per-repo shape is unchanged. For mechanical cross-repo objectives (updating many repos with new files plus follow-ups), the plan declares its target repo set up front — that set becomes the agreed change-scope for execution; feature delivery spanning multiple components still routes through blueprint/roadmap first.
 - **Cross-repo deviation gate (coding plans — hard stop):** if the drafted `Files:` or phase scope for a code objective spans more than one repository, do **not** treat that as ambient detail. Ask one dedicated question naming every repository the plan writes to, even when the set seems obvious from the issue — the user must explicitly choose either (a) split into per-repo plans (the default shape) or (b) proceed with this single cross-repo plan. Multi-repo visibility in an artifact (issue ACs, a grooming row, a phase title, or `Files:` lists) is not permission: each layer approving an artifact that happens to mention a second repo has never settled this question. Only the user's explicit answer does. This gate is specific to **coding** plans — docs objectives, mechanical file work across a declared repo set, and skills with their own multi-repo mandates (research, unplanned ad-hoc work) are out of its scope.
 - If a issue number/URL is provided, fetch the issue body and all comments. Treat comments as first-class source material; design docs often live there. Capture the issue number for later.
-- Capture any pasted story / linked docs.
+- Capture any pasted story / linked docs, and any recipe document (pasted text, file path, or prose pointer — see the recipe recognition rule above; for a prose pointer, locate and read the document, then confirm the identification with the user).
 - Classify the objective type: **code** (default), **docs**, **mechanical file work**, **ops/runbook**, or **mixed**. This drives the verification declaration (step 4).
 
 ### 2. Scan repo conventions (always)
@@ -95,6 +105,8 @@ Use the `Explore` subagent (or `search_subagent`) to find existing modules, test
 ### 4. Interview the user
 
 Use `vscode_askQuestions` to confirm/fill gaps. Every interview in this skill follows the shared [referenced-material rule](../_conventions.md#direct-query-style-questions-and-selections): any question that rules on drafted material — AC candidates, the phase outline, trade-off sets — presents that material in chat, fully formatted and labeled, immediately before the ask. A question tool invocation with nothing visible above it is a defect: the user cannot rule on content they were never shown. Always cover:
+
+**Recipe basis (when a recipe was recognized).** The recipe forms the basis of this interview — objective and steps are clarified from the outset, and the interview runs *only if necessary*: when the recipe leaves ambiguity, gaps, or contradictions, resolve them with the recipe as the basis; when it resolves objective and steps without ambiguity, proceed directly to drafting the phase structure. The interview is compressed, never the gates: the phase-structure approval (below) is always presented and approved before any task detail is written.
 
 - Acceptance criteria — **infer these from the goals, scope, and codebase context rather than asking the user to define them directly.** Draft a candidate list, present it in chat labeled AC-1, AC-2, … each marked `*(explicit)*` if it was stated directly in the input or `*(inferred)*` if you deduced it from goals, "must"/"should" language, or domain context — then ask via the structured query, referencing the labels. The user is better positioned to recognise a good AC than to produce one from scratch.
 - Scope boundaries and explicit non-goals
@@ -265,6 +277,7 @@ Use the [plan template](./references/plan-template.md). Follow:
 - `## Goals and Acceptance Criteria` must include an end-state paragraph plus important scope boundaries before the AC checklist
 - `## Context and Orientation` must be useful on its own to a human who may never read the task list
 - `## Context and Orientation` should be concise but substantive: each subsection should usually be 2-4 sentences with concrete repo-specific details (affected components, current behaviour, target behaviour, and constraints), not placeholder-style one-liners
+- When a recipe was recognized, `## Context and Orientation` records the recipe as the objective source (its document, path, or the prose pointer that named it), and every recipe-supplied step enters the task list as a draft the planner ratifies — never as a completed or pre-ticked task
 - `## Phase TOC` must appear immediately
 before `## Phases` as a table: one row per phase with anchor-linked name, the planner's **Complexity** rating (Simple / Straightforward / Moderate / Complex / Very Complex), **Recommendation** (Delegation / Supervised / Pairing), and a one-line Focus. Each phase header then repeats its row's rating and recommendation as `**Complexity:**` and `**Recommendation:**` lines — **required in every phase header, not optional decoration** (vocabulary and the header lines live in the [template](./references/plan-template.md)); a reader who jumps straight to a phase body sees its handling recommendation without scrolling back to the TOC. The executing session confirms the recommendations with the user at commissioning — building the per-phase execution agenda from them — and a plan whose phases skew Supervised should surface the agenda's `supervised` mode (handback per task or tight cluster) for those phases.
 - `## Phases` is the human-facing execution section: each phase gets goal, end-state vision, suggested strategies, AC links, watch-outs / decisions, deliverables, its task list, and an optional **Phase Notes** block

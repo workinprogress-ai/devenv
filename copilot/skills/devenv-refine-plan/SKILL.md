@@ -47,6 +47,8 @@ The user provides exactly one of:
 - **A file path** — e.g. `Plan-issue-42-001.md`, `repos/foo/Plan-003.md`. Treated as a literal markdown file to read and write back.
 - **An issue number** — e.g. `42` or `42:<doc_id>`. Resolve one plan artifact (`issue-artifact-select`) and read it via `issue-artifact-get`. After refinement, offer to push updates back to the same artifact via `issue-artifact-upsert`.
 
+Either of those may be accompanied by (or replaced by) a **recipe document** — a how-to template supplied as pasted text, a file path, or a prose pointer ("use recipe XYZ in the copilot knowledge repo" — locate, read, and confirm the identification with the user). A recipe is revision input: it informs the revised plan — supplying or informing steps and objective — while refinement's own gates and consent flow are unchanged. Recognize recipe-ness as in [`/devenv-plan`](../devenv-plan/SKILL.md) (self-claim, user statement, implicit handoff, or prose pointer), resolving ambiguity by question.
+
 Issue artifact selection rules:
 
 - If `<doc_id>` is provided, use that exact artifact.
@@ -71,7 +73,7 @@ Apply the intake classification above. Then:
 
 - **Surgical mode** → run the [surgical edit protocol](#surgical-edit-protocol), then jump to Step 5 (write) and Step 6 (report).
 - **Assessment mode** → run the [staleness assessment protocol](./references/staleness-assessment.md); its outcome routes internally: slightly stale → surgical patching; significantly stale → findings-driven revision (Steps 1–4 with the findings replacing the open-ended interview); intent-only → intent extraction → `/devenv-plan`. Assessment also glances at the upstream-impact queue (`issue-list --label upstream-impact` in the planning repo): open issues naming this plan's scope are drift signals that feed the assessment.
-- **Revision mode** → continue with Steps 1–6 below.
+- **Revision mode** → continue with Steps 1–6 below. A recipe document (when supplied) routes to revision mode — its scope exceeds surgical mode's three-operation limit by nature — and serves as the revision's directing basis alongside the plan's own drift.
 
 ### Surgical edit protocol
 
@@ -118,7 +120,7 @@ Then apply the shared hard rules (Step 3), write (Step 5), and report (Step 6) w
 
 In revision mode, use `vscode_askQuestions` to gather:
 
-- **What's new** — new tasks to add, or themes for new tasks.
+- **What's new** — new tasks to add, or themes for new tasks. When a recipe was recognized, this interview runs **on the recipe's basis**: the recipe's steps and objective lead the discussion — inform the revised plan from them, ratify what survives into tasks (never pre-ticked), and reconcile the recipe against the plan's current state and drift findings.
 - **What's wrong** — tasks whose descriptions are now misleading or whose scope changed.
 - **What's done outside the plan** — work completed that should be marked `[x]` retroactively.
 - **What's no longer relevant** — tasks to delete clean or replace (the plan carries current target state only)
