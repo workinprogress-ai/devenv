@@ -171,6 +171,54 @@ function resolveContainerPort(deployment: string, portName: string, mapping: str
   process.exit(EXIT_MISUSE);
 }
 
+/** The deployment's declared ports (name + containerPort pairs), read once
+ * per numeric-spec resolution. An empty list is a broken deployment shape —
+ * deployment-level intercepts require a declared, *named* port. */
+function declaredPorts(
+  deployment: string,
+  mapping: string,
+): Array<{ name: string; containerPort: number }> {
+  const spec = fetchDeploymentSpec(deployment, "", mapping);
+  const ports: Array<{ name: string; containerPort: number }> = [];
+  for (const c of spec.spec?.template?.spec?.containers ?? []) {
+    for (const p of c.ports ?? []) {
+      if (p.name !== undefined && p.name !== "" && p.containerPort !== undefined) {
+        ports.push({ name: p.name, containerPort: p.containerPort });
+      }
+    }
+  }
+  return ports;
+}
+
+/** Resolve a numeric port spec to the deployment's matching declared port
+ * name — the shape telepresence's deployment-level intercept addresses.
+ * A bare number cannot target a deployment-level intercept (telepresence
+ * matches declared port names), so the legacy numeric forms translate:
+ * the declared port whose containerPort equals the number wins; a sole
+ * declared port matches any number; otherwise the spec is refused with the
+ * deployment's declared names listed — the user's next attempt is then one
+ * copy-paste away. */
+function resolveNumericToPortName(
+  deployment: string,
+  portNumber: string,
+  mapping: string,
+): string {
+  const ports = declaredPorts(deployment, mapping);
+  if (ports.length === 0) {
+    console.error(`Deployment ${deployment} declares no named container ports — deployment-level intercepts need one (mapping: ${mapping}). Declare a port name in the deployment spec or use the DEPLOY=LOCAL:PORTNAME form.`);
+    process.exit(EXIT_MISUSE);
+  }
+  const byNumber = ports.find((p) => String(p.containerPort) === portNumber);
+  if (byNumber !== undefined) return byNumber.name;
+  const first = ports[0] as { name: string; containerPort: number };
+  if (ports.length === 1) return first.name;
+  const declared = ports.map((p) => `${p.name} (${p.containerPort})`).join(", ");
+  console.error(
+    `Port ${portNumber} in mapping ${mapping} is not a declared containerPort of deployment ${deployment} — declared: ${declared}. Use a declared port name: DEPLOY=<local>:PORTNAME`,
+  );
+  process.exit(EXIT_MISUSE);
+}
+
 interface Intercept {
   deployment: string;
   /** "--port local:target" segments, one per port pair. */
@@ -240,10 +288,17 @@ for (const mapping of mappings) {
       }
       localPort = segments[0] ?? "";
       targetPort = segments[1] ?? "";
+      // LOCAL:NUMBER pair: the numeric target resolves to the deployment's
+      // matching declared port name (same translation as the bare form);
+      // the local side stays verbatim. LOCAL:PORTNAME passes through.
+      if (/^[0-9]+$/.test(targetPort)) {
+        targetPort = resolveNumericToPortName(deployment, targetPort, mapping);
+      }
     } else if (/^[0-9]+$/.test(pair)) {
-      // Legacy bare numeric: local = pod port.
+      // Legacy bare numeric: the number resolves to the deployment's
+      // matching declared port (name); the local side stays the number.
       localPort = pair;
-      targetPort = pair;
+      targetPort = resolveNumericToPortName(deployment, pair, mapping);
     } else if (isPortName(pair)) {
       // DEPLOY=PORTNAME: resolve the named port's containerPort for the
       // local side so telepresence receives a numeric local port.
@@ -257,9 +312,12 @@ for (const mapping of mappings) {
       console.error(`Local port must be numeric in mapping: ${mapping}`);
       process.exit(EXIT_MISUSE);
     }
-    // Target: numeric (legacy) or a declared port name (primary form).
-    if (!/^[0-9]+$/.test(targetPort) && !isPortName(targetPort)) {
-      console.error(`Port target must be a port name or numeric in mapping: ${mapping}`);
+    // Target: a declared port name (primary form) — numeric targets are
+    // resolved to names above, so what reaches telepresence always
+    // addresses a declared port. Any residual non-name is a bug in this
+    // resolution chain, not a user shape; refuse it as such.
+    if (!isPortName(targetPort)) {
+      console.error(`Port target did not resolve to a declared port name in mapping: ${mapping}`);
       process.exit(EXIT_MISUSE);
     }
     // Pair form validates the declared name too — the bare form refuses
@@ -287,6 +345,31 @@ function telepresenceConnected(): boolean {
   } catch {
     return false;
   }
+}
+
+interface UserDaemonStatus {
+  status?: string;
+  namespace?: string;
+}
+
+function telepresenceUserDaemon(): UserDaemonStatus | undefined {
+  const r = spawnSync("telepresence", ["status", "--output", "json"], { encoding: "utf8" });
+  try {
+    const j = JSON.parse(r.stdout) as { user_daemon?: UserDaemonStatus };
+    return j.user_daemon;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The argv for a namespace-aware daemon connect. Telepresence resolves
+ * intercept workloads in the daemon's connected namespace — a bare
+ * `telepresence connect` lands in the context's default namespace, so a
+ * non-default -n needs the flag here or every intercept fails with a
+ * misleading "workload not found" (the workloads are never looked for in
+ * the right namespace). */
+function connectArgv(): string[] {
+  return ["connect", "--namespace", ns];
 }
 
 function ensureOssClient(): void {
@@ -324,7 +407,7 @@ function startWatchdog(): void {
   watchdogTimer = setInterval(() => {
     if (telepresenceConnected()) return;
     console.error("[telepresence-watchdog] not connected — reconnecting...");
-    const r = spawnSync("telepresence", ["connect"], { stdio: "inherit" });
+    const r = spawnSync("telepresence", connectArgv(), { stdio: "inherit" });
     if (r.status !== 0) {
       if (r.status === null && r.signal === "SIGINT") cleanup(130);
       console.error("[telepresence-watchdog] reconnect failed; will retry");
@@ -381,7 +464,7 @@ if (!telepresenceConnected()) {
   // daemons already running) must take the quit-daemons cleanup path, not
   // the attach path's `leave`-against-a-half-connected-session.
   ownsDaemons = true;
-  const c = spawnSync("telepresence", ["connect"], { stdio: "inherit" });
+  const c = spawnSync("telepresence", connectArgv(), { stdio: "inherit" });
   if (c.status === null && c.signal === "SIGINT") cleanup(130);
   if (c.status !== 0) {
     console.error("telepresence connect failed");
@@ -389,6 +472,19 @@ if (!telepresenceConnected()) {
   }
   startWatchdog();
 } else {
+  // Attach path: the daemon is already connected — guard the namespace.
+  // Telepresence resolves intercept workloads in the daemon's connected
+  // namespace; a daemon connected to another namespace fails every
+  // intercept with a misleading "workload not found". Re-pointing a live
+  // daemon is not possible (connect errors with "Cluster configuration
+  // changed"), so the actionable fix is a daemon restart — name it.
+  const daemon = telepresenceUserDaemon();
+  const daemonNs = daemon?.namespace;
+  if (daemonNs !== undefined && daemonNs !== ns) {
+    console.error(`telepresence daemons are connected to namespace '${daemonNs}' but the intercepts target '${ns}' — intercepts would fail with "workload not found". Quit and let this run reconnect them:`);
+    console.error("    telepresence quit --stop-daemons && kube-intercept -n <ns> DEPLOY=<port-spec>");
+    process.exit(EXIT_GENERAL_ERROR);
+  }
   console.log("Telepresence already connected (attaching; daemons are left running on exit).");
 }
 

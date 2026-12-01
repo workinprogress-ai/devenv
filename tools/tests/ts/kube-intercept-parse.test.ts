@@ -36,8 +36,14 @@ const KUBECTL_STUB = [
 
   'case "$1 $2" in',
   '    "get deployment")',
-  '        if [[ "$3" != "traffic-manager" && -n "${STUB_KUBECTL_DEPLOY_JSON:-}" ]]; then',
-  '            printf \'%s\\n\' "$STUB_KUBECTL_DEPLOY_JSON"',
+  '        if [[ "$3" != "traffic-manager" && -z "${STUB_KUBECTL_NO_DEPLOY_JSON:-}" ]]; then',
+  // The default deployment spec (http:8080) rides in a shell variable, not
+  // inline: printf's %s with ${var:-default} strips the default's inner
+  // double quotes when the default is expanded unquoted-inside-quotes. A
+  // literal assignment keeps every quote intact.
+  '            DEPLOY_JSON="${STUB_KUBECTL_DEPLOY_JSON:-}"',
+  '            if [[ -z "$DEPLOY_JSON" ]]; then DEPLOY_JSON=\'{"spec":{"template":{"spec":{"containers":[{"ports":[{"name":"http","containerPort":8080}]}]}}}}\'; fi',
+  '            printf \'%s\\n\' "$DEPLOY_JSON"',
   '            exit 0',
   "        fi",
   "        exit 1 ;;",
@@ -77,7 +83,10 @@ beforeEach(() => {
       "#!/usr/bin/env bash",
       'echo "telepresence $*" >> "${CALL_LOG:?}"',
       'case "$1" in',
-      '    status) echo \'{"user_daemon": {"status": "Connected"}}\' ;;',
+      // Single-quoted JSON with a conditional namespace fragment: the
+      // var-set case splices ', "namespace": "<value>"' before the closing
+      // brace (validated both ways — unset renders the original shape).
+      '    status) if [[ -n "${TP_DISCONNECTED:-}" ]]; then echo \'{"user_daemon": {"status": "Not connected"}}\'; elif [[ -n "${TP_DAEMON_NS:-}" ]]; then echo \'{"user_daemon": {"status": "Connected", "namespace": "\'"$TP_DAEMON_NS"\'"}}\'; else echo \'{"user_daemon": {"status": "Connected"}}\'; fi ;;',
       "    *) exit 0 ;;",
       "esac",
       "",
@@ -124,22 +133,28 @@ function kubectlArgvContains(sub: string): boolean {
 }
 
 describe("kube-intercept parse/resolution behavior locks", () => {
-  it("bare DEPLOYMENT=PORT mapping resolves the deployment and intercepts with the same local/pod port", () => {
+  it("bare DEPLOYMENT=PORT mapping resolves the deployment and intercepts the declared port at that number", () => {
+    // The legacy numeric form resolves to the deployment's declared port
+    // whose containerPort matches (the stub's default deployment declares
+    // http:8080), so 8080 → --port 8080:http — same local number, named
+    // target (deployment-level intercepts address names, not numbers).
     const r = runIntercept(["api=8080"], { STUB_KUBECTL_DEPLOYS: "api-1" });
     expect(r.status).toBe(0);
-    expect(callsContain("--port 8080:8080")).toBe(true);
+    expect(callsContain("--port 8080:http")).toBe(true);
   });
 
-  it("LOCAL:POD pair maps to --port local:pod", () => {
+  it("LOCAL:POD pair maps to --port local:<declared port name>", () => {
+    // 5678:80 — the numeric target 80 resolves to the sole declared port
+    // (http); the local side stays verbatim.
     const r = runIntercept(["api=5678:80"], { STUB_KUBECTL_DEPLOYS: "api-1" });
     expect(r.status).toBe(0);
-    expect(callsContain("--port 5678:80")).toBe(true);
+    expect(callsContain("--port 5678:http")).toBe(true);
   });
 
   it("comma-separated pairs each get their own --port segment", () => {
-    const r = runIntercept(["api=5678:80,9090:9090"], { STUB_KUBECTL_DEPLOYS: "api-1" });
+    const r = runIntercept(["api=5678:8080,9090:9090"], { STUB_KUBECTL_DEPLOYS: "api-1" });
     expect(r.status).toBe(0);
-    expect(callsContain("--port 5678:80 --port 9090:9090")).toBe(true);
+    expect(callsContain("--port 5678:http --port 9090:http")).toBe(true);
   });
 
   it("multiple deployments matching are refused, never blind-picked", () => {
@@ -159,8 +174,8 @@ describe("kube-intercept parse/resolution behavior locks", () => {
     writeFileSync(file, "# comment\n\nweb=3000\n");
     const r = runIntercept([file, "api=8080"], { STUB_KUBECTL_DEPLOYS: "api-1 web-1" });
     expect(r.status).toBe(0);
-    expect(callsContain("--port 8080:8080")).toBe(true);
-    expect(callsContain("--port 3000:3000")).toBe(true);
+    expect(callsContain("--port 8080:http")).toBe(true);
+    expect(callsContain("--port 3000:http")).toBe(true);
   });
 
   it("explicit -n namespace wins over the context default", () => {
@@ -223,10 +238,14 @@ describe("kube-intercept parse/resolution behavior locks", () => {
   it("a kubectl failure during pair-form port validation reads as an environment error, not 'port not declared'", () => {
     // The pair form validates the declared target name via the same
     // status-aware resolution path as the bare form: a failed kubectl read
-    // (stub exits 1 — no DEPLOY_JSON served) must surface "Cannot read
-    // deployment", never "declares no port" — a transient failure misread
-    // as a mapping typo sends the user chasing a phantom error.
-    const r = runIntercept(["api=5678:http"], { STUB_KUBECTL_DEPLOYS: "api" });
+    // (stub refuses the deployment read — STUB_KUBECTL_NO_DEPLOY_JSON=1)
+    // must surface "Cannot read deployment", never "declares no port" — a
+    // transient failure misread as a mapping typo sends the user chasing
+    // a phantom error.
+    const r = runIntercept(["api=5678:http"], {
+      STUB_KUBECTL_DEPLOYS: "api-1",
+      STUB_KUBECTL_NO_DEPLOY_JSON: "1",
+    });
     expect(r.status).not.toBe(0);
     expect(r.out).toContain("Cannot read deployment");
     expect(r.out).not.toContain("declares no port");
@@ -276,5 +295,109 @@ describe("kube-intercept k3d-context regression guard", () => {
     const r = runIntercept(["-n", "k3d-smoke", "api=8080"], { STUB_KUBECTL_DEPLOYS: "api-1", STUB_KUBECTL_NAMESPACES: "default k3d-smoke" });
     expect(r.status).toBe(0);
     expect(kubectlArgvContains("kubectl get deployments -n k3d-smoke")).toBe(true);
+  });
+});
+
+describe("kube-intercept daemon-namespace alignment", () => {
+  // Telepresence resolves intercept workloads in the daemon's connected
+  // namespace; a daemon in the wrong namespace makes every intercept fail
+  // with a misleading "workload not found". The wrapper owns the alignment:
+  // it connects with --namespace and refuses to attach across a mismatch.
+
+  it("the daemon connect carries the resolved namespace (--namespace flag)", () => {
+    // TP_DISCONNECTED forces the start-daemons path; on it the tool stays
+    // alive by design (the watchdog is the durability guarantee), so this
+    // test spawns with a bounded timeout — SIGTERM trips the tool's
+    // cleanup — and asserts on the calls log: the connect the tool ran
+    // must point the daemons at the intercept namespace (a bare connect
+    // lands in the context default and every intercept then fails with
+    // "workload not found").
+    spawnSync("node", [toolScript("kube-intercept"), "-n", "web", "api=8080"], {
+      encoding: "utf8",
+      env: env({ TP_DISCONNECTED: "1", STUB_KUBECTL_DEPLOYS: "api-1" }),
+      timeout: 10_000,
+    });
+    expect(callsContain("telepresence connect --namespace web")).toBe(true);
+    expect(callsContain("--port 8080:http")).toBe(true);
+  });
+
+  it("attaching to a daemon connected in another namespace refuses with the actionable fix", () => {
+    // TP_DAEMON_NS makes the stub's status JSON report the daemon's
+    // namespace; a mismatch must refuse before any intercept runs, naming
+    // both namespaces and the quit-and-retry fix.
+    const r = runIntercept(["-n", "web", "api=8080"], {
+      TP_DAEMON_NS: "default",
+      STUB_KUBECTL_DEPLOYS: "api-1",
+    });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("connected to namespace 'default'");
+    expect(r.out).toContain("target 'web'");
+    expect(r.out).toContain("telepresence quit --stop-daemons");
+    expect(callsContain("telepresence intercept")).toBe(false);
+  });
+
+  it("attaching to a daemon connected in the target namespace proceeds", () => {
+    const r = runIntercept(["-n", "web", "api=8080"], {
+      TP_DAEMON_NS: "web",
+      STUB_KUBECTL_DEPLOYS: "api-1",
+    });
+    expect(r.status).toBe(0);
+    expect(callsContain("telepresence intercept api")).toBe(true);
+  });
+});
+
+describe("kube-intercept numeric-spec resolution", () => {
+  // A bare number cannot address a deployment-level intercept (telepresence
+  // matches declared port names); the legacy numeric forms translate to the
+  // matching declared port's name.
+
+  it("a bare numeric spec resolves to the declared port with that containerPort", () => {
+    // api=8080 where the deployment declares http:8080 → --port 8080:http.
+    const r = runIntercept(["api=8080"], {
+      STUB_KUBECTL_DEPLOYS: "api-1",
+      STUB_KUBECTL_DEPLOY_JSON: '{"spec":{"template":{"spec":{"containers":[{"ports":[{"name":"http","containerPort":8080}]}]}}}}',
+    });
+    expect(r.status).toBe(0);
+    expect(callsContain("--port 8080:http")).toBe(true);
+  });
+
+  it("a LOCAL:NUMBER pair resolves the numeric target to the declared port name, local verbatim", () => {
+    const r = runIntercept(["api=5678:8080"], {
+      STUB_KUBECTL_DEPLOYS: "api-1",
+      STUB_KUBECTL_DEPLOY_JSON: '{"spec":{"template":{"spec":{"containers":[{"ports":[{"name":"http","containerPort":8080}]}]}}}}',
+    });
+    expect(r.status).toBe(0);
+    expect(callsContain("--port 5678:http")).toBe(true);
+  });
+
+  it("a numeric spec matching no declared containerPort lists the declared ports in the refusal", () => {
+    const r = runIntercept(["api=9090"], {
+      STUB_KUBECTL_DEPLOYS: "api-1",
+      STUB_KUBECTL_DEPLOY_JSON: '{"spec":{"template":{"spec":{"containers":[{"ports":[{"name":"http","containerPort":8080},{"name":"grpc","containerPort":9091}]}]}}}}',
+    });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("not a declared containerPort");
+    expect(r.out).toContain("http (8080), grpc (9091)");
+    expect(r.out).toContain("DEPLOY=<local>:PORTNAME");
+    expect(callsContain("telepresence intercept")).toBe(false);
+  });
+
+  it("a deployment with a sole declared port accepts any numeric spec (unambiguous)", () => {
+    const r = runIntercept(["api=9999"], {
+      STUB_KUBECTL_DEPLOYS: "api-1",
+      STUB_KUBECTL_DEPLOY_JSON: '{"spec":{"template":{"spec":{"containers":[{"ports":[{"name":"http","containerPort":8080}]}]}}}}',
+    });
+    expect(r.status).toBe(0);
+    expect(callsContain("--port 9999:http")).toBe(true);
+  });
+
+  it("a deployment declaring no named ports refuses with the deployment-shape fix", () => {
+    const r = runIntercept(["api=8080"], {
+      STUB_KUBECTL_DEPLOYS: "api-1",
+      STUB_KUBECTL_DEPLOY_JSON: '{"spec":{"template":{"spec":{"containers":[{"ports":[{"containerPort":8080}]}]}}}}',
+    });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("declares no named container ports");
+    expect(callsContain("telepresence intercept")).toBe(false);
   });
 });

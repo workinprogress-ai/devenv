@@ -33,6 +33,17 @@ const KUBECTL_STUB = [
   "    printf '{\"items\":[%s]}\\n' \"${items%,}\"",
   "}",
   'case "$1 $2" in',
+  '    "get deployment")',
+  // kube-intercept resolves numeric port specs against the deployment's
+  // declared ports; the stub serves the default http:8080 shape so the
+  // resolution succeeds and the intercept call is reached.
+  '        if [[ "$3" != "traffic-manager" && -z "${STUB_KUBECTL_NO_DEPLOY_JSON:-}" ]]; then',
+  '            DEPLOY_JSON="${STUB_KUBECTL_DEPLOY_JSON:-}"',
+  '            if [[ -z "$DEPLOY_JSON" ]]; then DEPLOY_JSON=\'{"spec":{"template":{"spec":{"containers":[{"ports":[{"name":"http","containerPort":8080}]}]}}}}\'; fi',
+  '            printf \'%s\\n\' "$DEPLOY_JSON"',
+  '            exit 0',
+  "        fi",
+  "        exit 1 ;;",
   '    "get pods")',
   '        if [[ "$*" == *"-o json"* ]]; then emit "${STUB_KUBECTL_PODS:-}"; else',
   '            [[ -n "${STUB_KUBECTL_PODS:-}" ]] && printf \'%s\\n\' ${STUB_KUBECTL_PODS}',
