@@ -169,11 +169,14 @@ engine is run against, to confirm that ordinary work is never blocked. Every unl
 command must be allowed; a command labelled `"expect":"deny"` must be denied.
 
 - **The scrub** (`tools/guard/replay-corpus.cjs`) replaces credentials, URLs, names in
-  paths and long free text with shell-safe placeholders such as `__SECRET__`, and keeps
-  the command's shape. The raw commands never enter the repository.
-- **Names no rule can infer** (an organization, its repository naming, a person) are
-  passed at extract time with `--word REGEX`; nothing organization-specific is stored in
-  the tool.
+  paths, tracker ids and long free text with shell-safe placeholders such as
+  `__SECRET__`, and keeps the command's shape. The raw commands never enter the
+  repository.
+- **Names read at run time, never stored in the tool.** The name of every cloned
+  repository (each directory under `$DEVENV_ROOT/repos`, or `--repos-dir DIR`) and the
+  local git identity (`user.name` and `user.email`) are blanked, and the scan flags them.
+  Anything else no rule can infer, such as an organization name or a project, is passed
+  at extract time with `--word REGEX`.
 - **`compare`** judges each command raw and scrubbed and lists any difference, which
   would mean the scrub changed what the guard sees.
 - **Sign-off.** The corpus header carries `signedOff`, set to true only by the person

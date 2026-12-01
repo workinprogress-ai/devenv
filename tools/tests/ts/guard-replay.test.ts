@@ -29,8 +29,8 @@ interface Corpus {
 }
 const tool = require(join(GUARD_DIR, "replay-corpus.cjs")) as {
   extractCommands: (jsonl: string) => Extracted[];
-  scrubCommand: (command: string, words?: string[]) => string;
-  scanForSecrets: (text: string, words?: string[]) => Finding[];
+  scrubCommand: (command: string, words?: string[], repoNames?: string[]) => string;
+  scanForSecrets: (text: string, words?: string[], repoNames?: string[]) => Finding[];
   buildCorpus: (items: Extracted[]) => Corpus;
   serializeCorpus: (corpus: Corpus, meta?: Record<string, unknown>) => string;
   parseCorpus: (jsonl: string) => { meta: Record<string, unknown> | null; records: Corpus["records"] };
@@ -170,7 +170,7 @@ describe("guard/replay-corpus: scrubbing", () => {
 
   it("removes transcript folder paths, the repository owner and a provider project", () => {
     expect(scrubbed("cat /tmp/claude-1000/-workspaces-some-ws-repos-x/abc.jsonl")).toBe("cat /tmp/claude-ws/__PATH__");
-    expect(scrubbed("export DEVENV_REPO=acme/widgets && pr-get 1")).toBe("export DEVENV_REPO=__S__/__REPO__ && pr-get 1");
+    expect(scrubbed("export DEVENV_REPO=acme/widgets && pr-get 1")).toBe("export DEVENV_REPO=__S__/__REPO__ && pr-get __ID__");
     expect(scrubbed("az boards list --project Widgets -o json")).toBe("az boards list --project __S__ -o json");
   });
 
@@ -179,6 +179,23 @@ describe("guard/replay-corpus: scrubbing", () => {
     expect(tool.scrubCommand("cd ../acme.core.widgets && ls", ["\\bacme\\.[\\w.-]+"])).toBe("cd ../__S__ && ls");
     expect(tool.scanForSecrets("echo SOME_PROJECT", ["some_project"])).toEqual([{ line: 1, pattern: "named-word" }]);
     expect(tool.scanForSecrets("echo fine", ["some_project"])).toEqual([]);
+  });
+
+  it("blanks cloned repository names given at run time, longest first, and the scan flags them", () => {
+    const repos = ["widget.core", "widget.core.api", "monorepo"];
+    expect(tool.scrubCommand("for r in widget.core widget.core.api; do git -C monorepo log; done", [], repos)).toBe(
+      "for r in __REPO__ __REPO__; do git -C __REPO__ log; done",
+    );
+    expect(tool.scrubCommand("cat widget.core.md and widget.corelib", [], repos)).toBe("cat __REPO__.md and widget.corelib");
+    expect(tool.scanForSecrets("ls widget.core", [], repos)).toEqual([{ line: 1, pattern: "repo-name" }]);
+  });
+
+  it("blanks tracker ids named by a wrapper, an --issue value, and long numbers", () => {
+    expect(scrubbed("issue-comment-list 101768 --full")).toBe("issue-comment-list __ID__ --full");
+    expect(scrubbed("pr-get 42")).toBe("pr-get __ID__");
+    expect(scrubbed("issue-artifact-get --issue 101768 --doc-id x")).toBe("issue-artifact-get --issue __ID__ --doc-id x");
+    expect(scrubbed("echo item-1234567 and 7654321")).toBe("echo item-__ID__ and __ID__");
+    expect(scrubbed("sed -n 1008,1060p f.ts; head -100 x")).toBe("sed -n 1008,1060p f.ts; head -100 x");
   });
 
   it("does not mistake long paths and long descriptive file names for secrets", () => {

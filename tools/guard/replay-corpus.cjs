@@ -223,10 +223,23 @@ function wordPatterns(words) {
   return (words || []).filter((w) => w !== "").map((w) => new RegExp(w, "gi"));
 }
 
-function scrubCommand(command, words) {
+/**
+ * Patterns for the names of cloned repositories, taken from a directory listing at run
+ * time, so no name is ever stored in this tool. Longest first, so a name that extends
+ * another is replaced whole.
+ */
+function repoPatterns(repoNames) {
+  return (repoNames || [])
+    .filter((n) => n.length >= 4)
+    .sort((a, b) => b.length - a.length)
+    .map((n) => new RegExp(`(?<![A-Za-z0-9_.-])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_-])`, "g"));
+}
+
+function scrubCommand(command, words, repoNames) {
   const kept = keptHosts();
   let s = scrubHeredocs(String(command));
   for (const re of wordPatterns(words)) s = s.replace(re, "__S__");
+  for (const re of repoPatterns(repoNames)) s = s.replace(re, "__REPO__");
 
   // Secrets first, while their shapes are intact.
   s = s
@@ -267,6 +280,12 @@ function scrubCommand(command, words) {
 
   // Hashes and anything still shaped like a secret.
   s = s.replace(/\b(?:[0-9a-f]{40}|[0-9a-f]{64})\b/g, "__SHA__");
+  // Tracker ids: the issue or pull request a wrapper names, an --issue value, and any
+  // long number (a hosted tracker's work-item ids run to six digits and more).
+  s = s
+    .replace(/(\b(?:issue|pr|project)-[a-z-]+\s+)\d+\b/g, "$1__ID__")
+    .replace(/(--(?:issue|pr|number)(?:=|\s+))\d+\b/g, "$1__ID__")
+    .replace(/(?<![\w.])\d{5,}(?![\w.])/g, "__ID__");
   // A token that looks random: mixed case with a digit, or a long run of hex. A long
   // file name or path is lower case or separated by slashes and dots, so it is not one.
   s = s.replace(MIXED_CASE_TOKEN, "__SECRET__").replace(LONG_HEX, "__SECRET__");
@@ -291,9 +310,11 @@ const SCAN = [
   ["long-secret", /\b(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{32,}\b/],
 ];
 
-function scanForSecrets(text, words) {
+function scanForSecrets(text, words, repoNames) {
   const findings = [];
-  const named = wordPatterns(words).map((re) => ["named-word", new RegExp(re.source, "i")]);
+  const named = wordPatterns(words)
+    .map((re) => ["named-word", new RegExp(re.source, "i")])
+    .concat(repoPatterns(repoNames).map((re) => ["repo-name", new RegExp(re.source)]));
   String(text).split("\n").forEach((line, i) => {
     for (const [name, re] of SCAN.concat(named)) {
       if (re.test(line)) {
@@ -309,7 +330,7 @@ function scanForSecrets(text, words) {
 // The corpus
 // ---------------------------------------------------------------------------
 
-function buildCorpus(items, words) {
+function buildCorpus(items, words, repoNames) {
   const counts = { extracted: items.length, kept: 0, duplicates: 0, dropped: {} };
   const seen = new Set();
   const records = [];
@@ -323,12 +344,12 @@ function buildCorpus(items, words) {
       drop("self-reference");
       continue;
     }
-    const command = scrubCommand(item.command, words);
+    const command = scrubCommand(item.command, words, repoNames);
     if (command.length > MAX_LENGTH) {
       drop("oversize");
       continue;
     }
-    if (scanForSecrets(command, words).length > 0) {
+    if (scanForSecrets(command, words, repoNames).length > 0) {
       drop("residual");
       continue;
     }
@@ -399,10 +420,37 @@ function collect(paths) {
   return files;
 }
 
+/**
+ * The local git identity as words to blank: each part of user.name and the local part of
+ * user.email. Read at run time, so the person's name is never stored in this tool.
+ */
+function identityWords() {
+  const get = (key) => {
+    try {
+      return require("node:child_process").execFileSync("git", ["config", "--get", key], { encoding: "utf8" }).trim();
+    } catch {
+      return "";
+    }
+  };
+  const parts = get("user.name").split(/\s+/).concat(get("user.email").split("@")[0].split(/[._+-]/));
+  return [...new Set(parts.filter((p) => p.length >= 3).map((p) => p.toLowerCase()))].map((p) => `\\b${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+}
+
+/** Directory names under each repos folder; DEVENV_ROOT/repos when none is given. */
+function repoNamesFrom(dirs) {
+  const roots = dirs.length > 0 ? dirs : process.env.DEVENV_ROOT ? [path.join(process.env.DEVENV_ROOT, "repos")] : [];
+  const names = new Set();
+  for (const root of roots) {
+    if (!fs.existsSync(root)) continue;
+    for (const e of fs.readdirSync(root, { withFileTypes: true })) if (e.isDirectory() && !e.name.startsWith(".")) names.add(e.name);
+  }
+  return [...names];
+}
+
 function usage() {
-  process.stdout.write(`Usage: replay-corpus.cjs extract [--out FILE] [--word REGEX]... [PATH...]
-       replay-corpus.cjs compare [--word REGEX]... [PATH...]
-       replay-corpus.cjs scan [--word REGEX]... FILE
+  process.stdout.write(`Usage: replay-corpus.cjs extract [--out FILE] [--word REGEX]... [--repos-dir DIR]... [PATH...]
+       replay-corpus.cjs compare [--word REGEX]... [--repos-dir DIR]... [PATH...]
+       replay-corpus.cjs scan [--word REGEX]... [--repos-dir DIR]... FILE
 
 Build, compare and scan the command guard's replay corpus. Reads transcripts
 read-only; only scrubbed text is ever written or printed. With no PATH, the local
@@ -414,6 +462,11 @@ Claude (~/.claude/projects) and Copilot (~/.copilot/session-state) folders are u
             where the decisions differ, plus every denied command (scrubbed).
   scan      run the secret scan over FILE; exit 1 when it finds anything.
 
+  The local git identity (each part of user.name, the local part of user.email) is
+  always blanked and scanned for.
+
+  --repos-dir DIR  blank the name of every directory in DIR (cloned repositories) and
+            have the scan flag it. Repeatable; defaults to $DEVENV_ROOT/repos.
   --word REGEX  blank every case-insensitive match of REGEX, and have the scan flag it:
             for names no rule can infer, such as an organization, its repository naming
             families or a person. Repeatable. Nothing organization-specific lives in this
@@ -429,16 +482,18 @@ function main(argv) {
   }
   if (cmd === "scan") {
     const scanWords = [];
+    const scanRepoDirs = [];
     const scanFiles = [];
     for (let i = 0; i < rest.length; i++) {
       if (rest[i] === "--word") scanWords.push(rest[++i] === undefined ? "" : rest[i]);
+      else if (rest[i] === "--repos-dir") scanRepoDirs.push(rest[++i] === undefined ? "" : rest[i]);
       else scanFiles.push(rest[i]);
     }
     if (scanFiles.length !== 1) {
       process.stderr.write("scan needs exactly one FILE\n");
       return 2;
     }
-    const found = scanForSecrets(fs.readFileSync(scanFiles[0], "utf8"), scanWords);
+    const found = scanForSecrets(fs.readFileSync(scanFiles[0], "utf8"), scanWords.concat(identityWords()), repoNamesFrom(scanRepoDirs));
     for (const f of found) process.stdout.write(`line ${f.line}: ${f.pattern}\n`);
     process.stdout.write(found.length === 0 ? "clean\n" : `${found.length} finding(s)\n`);
     return found.length === 0 ? 0 : 1;
@@ -450,16 +505,21 @@ function main(argv) {
   let out = null;
   const paths = [];
   const words = [];
+  const repoDirs = [];
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === "--out") out = rest[++i] === undefined ? null : rest[i];
     else if (rest[i] === "--word") words.push(rest[++i] === undefined ? "" : rest[i]);
+    else if (rest[i] === "--repos-dir") repoDirs.push(rest[++i] === undefined ? "" : rest[i]);
     else paths.push(rest[i]);
   }
+  const repoNames = repoNamesFrom(repoDirs);
+  words.push(...identityWords());
+  process.stderr.write(`repository names blanked: ${repoNames.length}; identity words: ${identityWords().length}\n`);
   const items = [];
   for (const f of collect(paths)) items.push(...extractCommands(fs.readFileSync(f, "utf8")));
 
   if (cmd === "extract") {
-    const corpus = buildCorpus(items, words);
+    const corpus = buildCorpus(items, words, repoNames);
     const text = serializeCorpus(corpus);
     if (out === null) process.stdout.write(text);
     else fs.writeFileSync(out, text);
@@ -468,13 +528,13 @@ function main(argv) {
   }
 
   // compare: raw text is judged but never printed.
-  const corpus = buildCorpus(items, words);
+  const corpus = buildCorpus(items, words, repoNames);
   let rawDenied = 0;
   const differs = [];
   const denied = [];
   const seen = new Set();
   for (const item of items) {
-    const scrubbed = scrubCommand(item.command, words);
+    const scrubbed = scrubCommand(item.command, words, repoNames);
     if (seen.has(scrubbed)) continue;
     seen.add(scrubbed);
     const raw = decide(item.command);
@@ -490,6 +550,6 @@ function main(argv) {
   return differs.length === 0 ? 0 : 1;
 }
 
-module.exports = { extractCommands, scrubCommand, scanForSecrets, buildCorpus, serializeCorpus, parseCorpus, decide };
+module.exports = { extractCommands, scrubCommand, repoNamesFrom, scanForSecrets, buildCorpus, serializeCorpus, parseCorpus, decide };
 
 if (require.main === module) process.exit(main(process.argv.slice(2)));
