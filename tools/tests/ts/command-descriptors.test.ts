@@ -33,6 +33,7 @@ const NON_COMMAND_DIRS = new Set([
   "custom",
   "fork",
   "git-hooks",
+  "guard",
   "internal",
   "lib",
   "other",
