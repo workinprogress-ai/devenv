@@ -327,6 +327,9 @@ commands:
   - name: pipelines-watch
     tier: read-only
     note: watch a pipeline run
+  - name: pipelines-logs
+    tier: read-only
+    note: read the step logs of a pipeline run
   - name: pipelines-artifacts
     tier: read-only
     note: list (and download to local disk) run artifacts
