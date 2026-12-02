@@ -777,4 +777,4 @@ function parseCommand(text, options) {
   return out;
 }
 
-module.exports = { parseCommand, MAX_DEPTH };
+module.exports = { parseCommand, MAX_DEPTH, SHELLS };

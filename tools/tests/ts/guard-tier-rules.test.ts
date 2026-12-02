@@ -1,0 +1,361 @@
+// guard tier rule: a command whose descriptor tier is `prohibited` is denied with its route
+// named; every other tier, and every command no descriptor declares, is allowed. The rule is
+// judged through the real engine, the real parser and the committed tier snapshot, so the
+// descriptors, the generated snapshot, the resolver and the rule are tested together.
+import { describe, expect, it } from "vitest";
+import { createRequire } from "node:module";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { generatedTierSnapshot, type TierSnapshot } from "../../lib/domain/tier-snapshot.ts";
+
+const require = createRequire(import.meta.url);
+const GUARD_DIR = join(import.meta.dirname, "..", "..", "guard");
+
+interface RunResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+const engine = require(join(GUARD_DIR, "engine.cjs")) as {
+  run: (input: string, options?: { tiers?: unknown; tiersFile?: string }) => RunResult;
+};
+const rule = require(join(GUARD_DIR, "rules-tiers.cjs")) as {
+  name: string;
+  denyReason: (policy: unknown, program: string, route?: string) => string;
+};
+const tiers = require(join(GUARD_DIR, "tiers.cjs")) as {
+  validateSnapshot: (s: unknown, file: string) => TierSnapshot;
+  loadSnapshot: () => TierSnapshot;
+  resolve: (s: TierSnapshot, name: string, args: string[]) => { tier: string } | null;
+};
+
+const claude = (command: string): string =>
+  JSON.stringify({ session_id: "s", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command } });
+
+interface Verdict {
+  denied: boolean;
+  reason: string;
+  exitCode: number;
+}
+const tierOf = (name: string, args: string[]): string | null =>
+  tiers.resolve(tiers.loadSnapshot(), name, args)?.tier ?? null;
+
+function verdict(command: string, options?: { tiers?: unknown; tiersFile?: string }): Verdict {
+  const r = engine.run(claude(command), options);
+  const reason = r.exitCode === 2 ? (JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason as string) : "";
+  return { denied: r.exitCode === 2, reason, exitCode: r.exitCode };
+}
+
+describe("guard/rules-tiers: raw git mutations are prohibited, with the sanctioned route", () => {
+  const mutations = [
+    "git commit -m x",
+    "git add -A",
+    "git push origin main",
+    "git push --force",
+    "git checkout -b feature",
+    "git switch main",
+    "git restore --staged f",
+    "git reset --hard HEAD~1",
+    "git rebase main",
+    "git merge feature",
+    "git cherry-pick abc123",
+    "git revert abc123",
+    "git stash",
+    "git stash push -m x",
+    "git stash pop",
+    "git tag v1.0",
+    "git tag -d v1.0",
+    "git branch feature",
+    "git branch -d feature",
+    "git branch -m old new",
+    "git mv a b",
+    "git rm f",
+    "git fetch origin",
+    "git pull",
+    "git clone https://example.com/o/r.git",
+    "git init",
+    "git apply fix.patch",
+    "git clean -f",
+    "git clean -fd",
+    "git config user.name x",
+    "git config --global core.editor vi",
+    "git remote add o url",
+    "git remote -v add o url",
+    "git worktree add ../x",
+    "git hash-object -w f",
+    "git symbolic-ref HEAD refs/heads/x",
+    "git reflog expire --all",
+    "git notes add -m x",
+    "git gc",
+  ];
+
+  it("denies every one of them and names the route", () => {
+    for (const c of mutations) {
+      const v = verdict(c);
+      expect(v.denied, c).toBe(true);
+      expect(v.reason, c).toContain("`git`");
+      expect(v.reason, c).toContain("repo-commit");
+    }
+  });
+
+  it("denies the same commands however they are wrapped", () => {
+    const wrapped = [
+      "cd repos/x && git add -A",
+      "(cd x; git commit -m y)",
+      "echo ok; git push",
+      "ls | xargs git rm",
+      "bash -c 'git commit -m x'",
+      "sh -c \"git add .\"",
+      "env FOO=1 git push",
+      "command git push",
+      "\\git push",
+      "/usr/bin/git push",
+      "sudo git reset --hard",
+      "timeout 5 git fetch",
+      "echo $(git commit -m x)",
+      "for f in a b; do git add $f; done",
+      "if git commit -m x; then echo ok; fi",
+      "git -c user.name=x commit -m y",
+      "git -C repos/x add -A",
+      "git --git-dir=.git push",
+      "git -c log push",
+      "git --namespace log commit",
+      "git -C log commit",
+      "cat <<EOF | bash\ngit push\nEOF",
+      "echo 'git push' | sh",
+    ];
+    for (const c of wrapped) {
+      const v = verdict(c);
+      expect(v.denied, c).toBe(true);
+      expect(v.reason, c).toContain("repo-commit");
+    }
+  });
+
+  it("allows the reads sessions actually run, with and without global options", () => {
+    const reads = [
+      "git status",
+      "git status --short",
+      "git log --oneline -5",
+      "git diff --cached --stat",
+      "git show HEAD:README.md",
+      "git blame f",
+      "git rev-parse --show-toplevel",
+      "git merge-base a b",
+      "git ls-files",
+      "git ls-tree HEAD",
+      "git cat-file -p HEAD",
+      "git rev-list --count HEAD",
+      "git for-each-ref --format=%(refname)",
+      "git check-ignore -v f",
+      "git ls-remote --tags origin",
+      "git grep needle",
+      "git remote -v",
+      "git remote get-url origin",
+      "git branch",
+      "git branch --show-current",
+      "git branch -a",
+      "git branch --list 'feat/*'",
+      "git tag -l 'v1.*'",
+      "git tag --sort=-v:refname",
+      "git stash list",
+      "git worktree list",
+      "git config --get core.hooksPath",
+      "git config core.hooksPath",
+      "git clean -n",
+      "git apply --check p.patch",
+      "git hash-object f",
+      "git symbolic-ref --short HEAD",
+      "git reflog show master",
+      "git archive HEAD | tar -x -C /tmp/x",
+      "git -C repos/x status",
+      "git -c core.pager=cat log",
+      "cd repos/x && git log -1",
+      "git status && git log -1 | head -3",
+    ];
+    for (const c of reads) {
+      const v = verdict(c);
+      expect(v.denied, `${c} → ${v.reason}`).toBe(false);
+    }
+  });
+});
+
+describe("guard/rules-tiers: provider CLIs follow their descriptor", () => {
+  it("denies the mutating and unclassified surface of gh and names the wrappers", () => {
+    for (const c of ["gh pr create --fill", "gh pr merge 5", "gh issue close 5", "gh api repos/o/r", "gh repo delete o/r", "gh auth login"]) {
+      const v = verdict(c);
+      expect(v.denied, c).toBe(true);
+      expect(v.reason, c).toContain("`gh`");
+      expect(v.reason, c).toContain("issue-* / pr-* wrappers");
+    }
+  });
+
+  it("allows the declared gh reads, including with a repository flag", () => {
+    for (const c of ["gh issue view 5", "gh pr list", "gh pr diff 5", "gh -R o/r issue view 5", "gh --repo o/r pr list"]) {
+      expect(verdict(c).denied, c).toBe(false);
+    }
+  });
+
+  it("does not deny what is not prohibited: az is judgment-lane, glab, tea and bb are undeclared, API fetches pass", () => {
+    // Nothing organization-specific ships upstream. az is declared mutating (the host's approval
+    // step gates it) because denying all of it would also deny the cloud groups; redirecting only
+    // its provider groups needs per-form tiers. A fork declares any other provider CLI in the
+    // organization layer (see the next test). An undeclared command is never given a default tier.
+    for (const c of [
+      "az repos list",
+      "az devops invoke",
+      "az vm list",
+      "glab mr list",
+      "tea issues",
+      "bb pr list",
+      "curl -s https://api.github.com/repos/o/r/issues",
+      "curl https://dev.azure.com/o/p/_apis/git/repositories",
+      "wget -qO- https://gitlab.com/api/v4/projects",
+    ]) {
+      expect(verdict(c).denied, c).toBe(false);
+    }
+    expect(tierOf("az", ["repos", "list"])).toBe("mutating");
+    expect(tierOf("glab", ["mr", "list"])).toBeNull();
+  });
+
+  it("denies a provider CLI the organization layer declares, with its own route", () => {
+    const dir = mkdtempSync(join(tmpdir(), "guard-tier-rules-"));
+    const prev = process.env["DEVENV_ORG_DESCRIPTORS"];
+    try {
+      const org = join(dir, "org.yaml");
+      writeFileSync(
+        org,
+        [
+          "commands:",
+          "  - name: az",
+          "    tier: prohibited",
+          "    route: issue-* / pr-* / pipelines-* wrappers",
+          "    read-only-forms: ['account show', 'version']",
+          "  - name: glab",
+          "    tier: prohibited",
+        ].join("\n"),
+      );
+      process.env["DEVENV_ORG_DESCRIPTORS"] = org;
+      const snapshot = tiers.validateSnapshot(JSON.parse(JSON.stringify(generatedTierSnapshot())), "org fixture");
+      const v = (c: string) => verdict(c, { tiers: snapshot });
+      expect(v("az repos list").denied).toBe(true);
+      expect(v("az repos list").reason).toContain("issue-* / pr-* / pipelines-* wrappers");
+      expect(v("az account show").denied).toBe(false);
+      expect(v("az version").denied).toBe(false);
+      // A prohibited command with no route says so, instead of inventing one.
+      const noRoute = v("glab mr list");
+      expect(noRoute.denied).toBe(true);
+      expect(noRoute.reason).toContain("no sanctioned substitute");
+      expect(noRoute.reason).not.toContain("Sanctioned route");
+    } finally {
+      if (prev === undefined) delete process.env["DEVENV_ORG_DESCRIPTORS"];
+      else process.env["DEVENV_ORG_DESCRIPTORS"] = prev;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("guard/rules-tiers: only the prohibited tier is refused here", () => {
+  it("allows restricted, mutating, destructive and read-only commands and every undeclared one", () => {
+    // A hook cannot tell which skill is running, so the license of a restricted command stays
+    // the skill's own check, and the host's approval step stays the gate for the rest.
+    const allowed = [
+      "repo-commit",
+      "repo-stage --batch m.md --group 1",
+      "docker ps",
+      "kube-pod-delete x",
+      "k9s",
+      "jq . f.json",
+      "curl -s https://example.com",
+      "ls -la",
+      "python3 -c 'print(1)'",
+      "some-tool-nobody-declared --flag",
+    ];
+    for (const c of allowed) expect(verdict(c).denied, c).toBe(false);
+  });
+
+  it("denies a command named by the descriptors as prohibited and routeless, with no invented route", () => {
+    for (const c of ["git-wip", "setup"]) {
+      const v = verdict(c);
+      expect(v.denied, c).toBe(true);
+      expect(v.reason, c).toContain("no sanctioned substitute");
+    }
+  });
+
+  it("allows, and observes, a program built at run time", () => {
+    const r = engine.run(claude("$TOOL push"));
+    expect(r.exitCode).toBe(0);
+  });
+
+  it("denies a prohibited command anywhere in a chain, and reports the first one", () => {
+    const v = verdict("ls && gh pr merge 1 && git push");
+    expect(v.denied).toBe(true);
+    expect(v.reason).toContain("`gh`");
+  });
+});
+
+describe("guard/rules-tiers: the deny text", () => {
+  it("is instruction-style: it names the program and the route and says what to do instead", () => {
+    const v = verdict("git push");
+    expect(v.reason).toMatch(/not available to agents/);
+    expect(v.reason).toContain("Sanctioned route: repo-commit");
+    expect(v.reason).toMatch(/ask them to run it|report the gap/i);
+  });
+
+  it("never repeats the arguments, so a secret in a denied command is not echoed", () => {
+    const secret = ["hunter", "2hunter2"].join("");
+    const v = verdict(`git push https://user:${secret}@example.com/o/r.git`);
+    expect(v.denied).toBe(true);
+    expect(v.reason).not.toContain(secret);
+    expect(v.reason).not.toContain("example.com");
+  });
+
+  it("pours the route into the template literally", () => {
+    const policy = { tiers: { denyText: "`{program}`: {route}", denyTextNoRoute: "`{program}`." } };
+    expect(rule.denyReason(policy, "git", "a $& {program} b")).toBe("`git`: a $& {program} b");
+    expect(rule.denyReason(policy, "git", undefined)).toBe("`git`.");
+    expect(rule.name).toBe("tiers");
+  });
+});
+
+describe("guard/rules-tiers: the snapshot is the only classification, and it fails closed", () => {
+  it("denies every command, with exit 2, when the snapshot is missing", () => {
+    const v = verdict("ls", { tiersFile: join(tmpdir(), "no-such-tier-snapshot.json") });
+    expect(v.exitCode).toBe(2);
+    expect(v.reason).toContain("missing");
+    expect(v.reason).toContain("devenv-generate-descriptor-outputs.ts --write");
+    expect(v.reason).toMatch(/tell the user/i);
+  });
+
+  it("denies every command, with exit 2, when the snapshot is invalid", () => {
+    const dir = mkdtempSync(join(tmpdir(), "guard-tier-bad-"));
+    try {
+      for (const [text, kind] of [
+        ["{ nope", "invalid"],
+        [JSON.stringify({ schema: 9, commands: {} }), "invalid"],
+        [JSON.stringify({ schema: 1, commands: { x: { tier: "nonsense", layer: "builtin" } } }), "invalid"],
+      ] as const) {
+        const file = join(dir, "t.json");
+        writeFileSync(file, text);
+        const v = verdict("ls", { tiersFile: file });
+        expect(v.exitCode, text).toBe(2);
+        expect(v.reason, text).toContain(kind);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("never exits 1, even for a snapshot object that is not one", () => {
+    for (const bad of [{}, { commands: null }, "x", 5]) {
+      const r = engine.run(claude("git push"), { tiers: bad });
+      expect(r.exitCode, JSON.stringify(bad)).toBe(2);
+    }
+  });
+
+  it("is not affected by what the policy file says about commands: it holds none", () => {
+    const policy = JSON.parse(JSON.stringify(require(join(GUARD_DIR, "policy-schema.cjs")).loadPolicy()));
+    expect(Object.keys(policy)).not.toContain("provider");
+    expect(Object.keys(policy)).not.toContain("git");
+  });
+});

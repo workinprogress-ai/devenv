@@ -21,16 +21,7 @@ const schema = require(join(GUARD_DIR, "policy-schema.cjs")) as {
 
 type Policy = {
   schema: number;
-  provider: {
-    clis: Array<{ name: string; subcommands?: string[] }>;
-    apiHosts: Array<{ host: string; pathPrefix?: string }>;
-    denyText: string;
-  };
-  git: {
-    globalOptionsWithValue: string[];
-    readOnly: Array<{ subcommand: string; requireAnyOf?: string[]; requireFirstArg?: string }>;
-    denyText: string;
-  };
+  tiers: { denyText: string; denyTextNoRoute: string };
   parse: { onProblem: string; problemDenyText: string; onDynamicProgram: string; dynamicDenyText: string };
   scope: { workspaceRoot: string; outsideWorkspace: string; unresolvableTarget: string; insideSubpaths: string[] };
   heredoc: { mode: string; interpreters: string[]; dataConsumers: string[] };
@@ -56,19 +47,11 @@ describe("guard/policy.json", () => {
     expect(schema.validatePolicy(schema.loadPolicy())).toEqual([]);
   });
 
-  it("encodes the frozen provider union", () => {
-    const names = committed().provider.clis.map((c) => c.name);
-    expect(names).toEqual(["gh", "glab", "az", "tea", "bb"]);
-    const az = committed().provider.clis.find((c) => c.name === "az");
-    expect(az?.subcommands).toEqual(["devops", "repos", "boards"]);
-  });
-
-  it("encodes the frozen read-only git allowlist, with read-only forms of the mutating subcommands", () => {
-    const subs = committed().git.readOnly.map((r) => r.subcommand);
-    expect(subs).toEqual(["status", "log", "diff", "show", "rev-parse", "merge-base", "blame", "ls-files", "config", "worktree", "clean", "apply"]);
-    for (const mutating of ["commit", "add", "push", "reset", "checkout", "rebase", "merge", "stash", "tag", "branch"]) {
-      expect(subs, mutating).not.toContain(mutating);
-    }
+  it("holds no command list of its own: classification comes from the tier snapshot", () => {
+    const keys = Object.keys(committed());
+    expect(keys).not.toContain("provider");
+    expect(keys).not.toContain("git");
+    expect(keys).toContain("tiers");
   });
 
   it("encodes the frozen scope rulings", () => {
@@ -91,31 +74,29 @@ describe("guard/policy.json", () => {
     expect(committed().heredoc.mode).toBe("observe");
   });
 
-  it("has provider-neutral deny text", () => {
-    const text: string = committed().provider.denyText;
-    for (const c of committed().provider.clis) expect(text, c.name).not.toMatch(new RegExp(`\\b${c.name}\\b`, "i"));
-    expect(text).toMatch(/wrapper/i);
+  it("owns the deny wording as templates the descriptor's route is poured into", () => {
+    const t = committed().tiers;
+    expect(t.denyText).toContain("{program}");
+    expect(t.denyText).toContain("{route}");
+    expect(t.denyTextNoRoute).toContain("{program}");
+    expect(t.denyTextNoRoute).not.toContain("{route}");
+    // Instruction-style: it says what to do, and stays provider-neutral.
+    expect(t.denyText).toMatch(/ask them to run it|report the gap/i);
+    expect(t.denyText + t.denyTextNoRoute).not.toMatch(/\b(gh|glab|az|tea|bb|github|gitlab|azure|bitbucket)\b/i);
   });
 
   describe("rejects bad data", () => {
     const cases: Array<[string, (p: Policy) => void, RegExp]> = [
       ["wrong schema version", (p) => (p.schema = 2), /schema/],
-      ["missing provider section", (p) => delete (p as Partial<Policy>).provider, /provider/],
-      ["empty provider CLI list", (p) => (p.provider.clis = []), /provider\.clis/],
-      ["a CLI name with a space", (p) => (p.provider.clis[0]!.name = "g h"), /name/],
-      ["duplicate CLI names", (p) => p.provider.clis.push({ name: "gh" }), /duplicate/],
-      ["an empty subcommand list", (p) => (p.provider.clis[2]!.subcommands = []), /subcommands/],
-      ["an API host with a scheme", (p) => (p.provider.apiHosts[0] = { host: "https://api.example.com" }), /host/],
-      ["an API path prefix without a leading slash", (p) => (p.provider.apiHosts[1] = { host: "gitlab.com", pathPrefix: "api" }), /pathPrefix/],
-      ["blank provider deny text", (p) => (p.provider.denyText = "  "), /denyText/],
-      ["provider deny text that names a CLI", (p) => (p.provider.denyText = "Do not run gh here; use a wrapper."), /neutral/],
-      ["provider deny text that names an API host", (p) => (p.provider.denyText = "Do not call api.github.com; use a wrapper."), /neutral/],
-      ["a git option that is not a flag", (p) => (p.git.globalOptionsWithValue[0] = "C"), /globalOptionsWithValue/],
-      ["an empty read-only list", (p) => (p.git.readOnly = []), /readOnly/],
-      ["duplicate read-only subcommands", (p) => p.git.readOnly.push({ subcommand: "status" }), /duplicate/],
-      ["a requireAnyOf entry that is not a flag", (p) => (p.git.readOnly[8]!.requireAnyOf = ["get"]), /requireAnyOf/],
-      ["an empty requireFirstArg", (p) => (p.git.readOnly[9]!.requireFirstArg = ""), /requireFirstArg/],
-      ["blank git deny text", (p) => (p.git.denyText = ""), /git\.denyText/],
+      ["a missing tiers section", (p) => delete (p as Partial<Policy>).tiers, /tiers/],
+      ["blank tiers deny text", (p) => (p.tiers.denyText = "  "), /tiers\.denyText/],
+      ["a tiers deny text without the program", (p) => (p.tiers.denyText = "Not allowed. Route: {route}."), /\{program\}/],
+      ["a tiers deny text without the route", (p) => (p.tiers.denyText = "`{program}` is not allowed."), /\{route\}/],
+      ["blank tiers no-route deny text", (p) => (p.tiers.denyTextNoRoute = ""), /tiers\.denyTextNoRoute/],
+      ["a no-route deny text without the program", (p) => (p.tiers.denyTextNoRoute = "Not allowed."), /denyTextNoRoute: must contain \{program\}/],
+      ["a no-route deny text that expects a route", (p) => (p.tiers.denyTextNoRoute = "`{program}` is not allowed; use {route}."), /must not contain \{route\}/],
+      ["a leftover provider section (the command lists moved to the tier snapshot)", (p) => ((p as unknown as Record<string, unknown>)["provider"] = {}), /unknown section: provider/],
+      ["a leftover git section (the command lists moved to the tier snapshot)", (p) => ((p as unknown as Record<string, unknown>)["git"] = {}), /unknown section: git/],
       ["a missing parse section", (p) => delete (p as Partial<Policy>).parse, /parse/],
       ["an unknown parse stance for problems", (p) => (p.parse.onProblem = "ignore"), /parse\.onProblem/],
       ["an unknown parse stance for dynamic programs", (p) => (p.parse.onDynamicProgram = "log"), /parse\.onDynamicProgram/],
@@ -145,7 +126,7 @@ describe("guard/policy.json", () => {
       const errors = errorsAfter((p) => {
         p.schema = 9;
         p.heredoc.mode = "log";
-        p.git.denyText = "";
+        p.tiers.denyText = "";
       });
       expect(errors.length).toBeGreaterThanOrEqual(3);
     });
@@ -153,11 +134,11 @@ describe("guard/policy.json", () => {
 });
 
 describe("guard conformance fixture format", () => {
-  const good = { id: "provider-gh-pr-list", command: "gh pr list", expect: "deny", rule: "provider" };
+  const good = { id: "tiers-git-push", command: "git push", expect: "deny", rule: "tiers" };
 
   it("exposes the allowed values", () => {
     expect([...schema.EXPECTATIONS]).toEqual(["allow", "deny"]);
-    expect([...schema.RULES]).toEqual(["provider", "git", "heredoc", "parse"]);
+    expect([...schema.RULES]).toEqual(["tiers", "heredoc", "parse"]);
     expect([...schema.CWD_KINDS]).toEqual(["workspace", "outside", "unresolvable"]);
   });
 
@@ -167,6 +148,9 @@ describe("guard conformance fixture format", () => {
       schema.validateFixture({ ...good, cwd: "outside", tags: ["adversarial", "replay"], note: "why this case exists" }),
     ).toEqual([]);
     expect(schema.validateFixture({ id: "plain-ls", command: "ls -la", expect: "allow" })).toEqual([]);
+    expect(
+      schema.validateFixture({ id: "dynamic", command: "$T push", expect: "allow", tags: ["unsupported", "dynamic-program"], note: "a program built at run time" }),
+    ).toEqual([]);
   });
 
   const bad: Array<[string, Record<string, unknown>, RegExp]> = [
@@ -180,7 +164,9 @@ describe("guard conformance fixture format", () => {
     ["an unknown cwd kind", { ...good, cwd: "nowhere" }, /cwd/],
     ["tags that are not strings", { ...good, tags: [1] }, /tags/],
     ["an unknown field", { ...good, extra: true }, /unknown field/],
-    ["a deny fixture with no rule", { id: "x", command: "gh pr list", expect: "deny" }, /rule/],
+    ["a deny fixture with no rule", { id: "x", command: "git push", expect: "deny" }, /rule/],
+    ["an unsupported cell with no note", { id: "x", command: "$T push", expect: "allow", tags: ["unsupported"] }, /must say what is not supported/],
+    ["an unsupported cell that expects a deny", { ...good, tags: ["unsupported"], note: "n" }, /which is allow/],
   ];
   for (const [name, fixture, re] of bad) {
     it(`rejects ${name}`, () => {

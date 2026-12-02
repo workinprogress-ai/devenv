@@ -239,7 +239,10 @@ describe("guard/engine: as a process", () => {
   });
 
   function runScript(script: string, input: string): { status: number | null; stdout: string; stderr: string } {
-    const r = spawnSync("node", [script], { input, encoding: "utf8" });
+    // The observe log is pointed at a path the test owns: a test never writes the real home.
+    const log = join(tmpdir(), `guard-engine-observe-${process.pid}.jsonl`);
+    const r = spawnSync("node", [script], { input, encoding: "utf8", env: { ...process.env, DEVENV_GUARD_OBSERVE_LOG: log } });
+    rmSync(log, { force: true });
     return { status: r.status, stdout: r.stdout, stderr: r.stderr };
   }
 
@@ -310,7 +313,7 @@ describe("guard/engine: as a process", () => {
   });
 
   it("is plain CommonJS with no dependency outside Node and its own folder", () => {
-    for (const f of ["engine.cjs", "parse.cjs", "policy-schema.cjs", "rules-provider.cjs"]) {
+    for (const f of ["engine.cjs", "parse.cjs", "policy-schema.cjs", "rules-tiers.cjs", "tiers.cjs", "scope.cjs", "heredoc.cjs", "observe.cjs"]) {
       const src = readFileSync(join(GUARD_DIR, f), "utf8");
       const required = [...src.matchAll(/require\(\s*["']([^"']+)["']\s*\)/g)].map((m) => m[1] as string);
       for (const r of required) expect(r.startsWith("node:") || r.startsWith("./"), `${f} requires ${r}`).toBe(true);

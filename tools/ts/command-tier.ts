@@ -10,11 +10,14 @@
 // resolve the effective tier for a concrete invocation (declared ceiling,
 // demoted on provider-declared read-only forms, subcommands resolved).
 // Unknown names exit 1 — the raw-CLI judgment lane, never a default tier.
+// A declaration file or entry that cannot be read exits 6 — a reader fault is
+// never reported as "undeclared" and never falls through to a lower layer.
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
-import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
+import { EXIT_GENERAL_ERROR, EXIT_MISUSE, EXIT_READER_FAILURE } from "../lib/core/exit-codes.ts";
 import {
+  DescriptorReaderError,
   allCommandDescriptors,
   curatedDescriptors,
   orgDescriptors,
@@ -42,8 +45,12 @@ the effective tier — demoted on provider-declared read-only forms
 (srs deploy vs verify). Restricted answers carry the license
 (restricted-to: the named skills); prohibited answers may carry the
 route (the sanctioned substitute for the job — the substitution
-chain). Output: tier + provenance + license/route when present.
+chain). Output: tier + provenance + license/route when present, plus a
+trailing "egress" column when the command carries network data flow.
 Unknown names exit 1 — an unjudged command, never a default tier.
+A layer or entry that cannot be read (unparseable file, invalid entry,
+tier word outside the vocabulary) exits 6 — distinct from unknown, so a
+broken reader is never mistaken for an undeclared command.
 
 Options:
 ${usageCommonFlags({ noDryRun: true, noDevenv: true })}
@@ -152,10 +159,11 @@ try {
       : resolution.route !== undefined
         ? `\t${resolution.tier} → route: ${resolution.route}`
         : "";
-  console.log(`${resolution.tier}\t${resolution.source}\t${resolution.matched}${extra}`);
+  const egress = resolution.egress === true ? "\tegress" : "";
+  console.log(`${resolution.tier}\t${resolution.source}\t${resolution.matched}${extra}${egress}`);
 } catch (err) {
   console.error(errorMessage(err));
-  process.exit(EXIT_GENERAL_ERROR);
+  process.exit(err instanceof DescriptorReaderError ? EXIT_READER_FAILURE : EXIT_GENERAL_ERROR);
 }
 
 function unknown(n: string): never {
