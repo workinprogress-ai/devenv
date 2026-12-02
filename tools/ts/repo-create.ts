@@ -12,6 +12,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, chmodSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { refreshTierSnapshot } from "../lib/domain/tier-snapshot-refresh.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { resolveToolsRoot } from "../lib/core/self-root.ts";
 import { errorMessage } from "../lib/core/logging.ts";
@@ -385,6 +386,10 @@ try {
   logError(errorMessage(err));
   usage();
 }
+
+// A new repo's template can ship a manifest, which the command guard's tier snapshot carries;
+// refresh it however the run ends (a no-op when nothing changed).
+process.on("exit", refreshTierSnapshot);
 
 const config = loadRepoTypesConfig(REPO_TYPES_CONFIG);
 

@@ -17,14 +17,14 @@ interface RunResult {
   stdout: string;
   stderr: string;
 }
-const engine = require(join(GUARD_DIR, "engine.cjs")) as {
+const engine = require(join(GUARD_DIR, "engine.ts")) as {
   run: (input: string, options?: { tiers?: unknown; tiersFile?: string }) => RunResult;
 };
-const rule = require(join(GUARD_DIR, "rules-tiers.cjs")) as {
+const rule = require(join(GUARD_DIR, "rules-tiers.ts")) as {
   name: string;
   denyReason: (policy: unknown, program: string, route?: string) => string;
 };
-const tiers = require(join(GUARD_DIR, "tiers.cjs")) as {
+const tiers = require(join(GUARD_DIR, "tiers.ts")) as {
   validateSnapshot: (s: unknown, file: string) => TierSnapshot;
   loadSnapshot: () => TierSnapshot;
   resolve: (s: TierSnapshot, name: string, args: string[]) => { tier: string } | null;
@@ -196,15 +196,15 @@ describe("guard/rules-tiers: provider CLIs follow their descriptor", () => {
     }
   });
 
-  it("does not deny what is not prohibited: az is judgment-lane, glab, tea and bb are undeclared, API fetches pass", () => {
+  it("does not deny what is not prohibited: az outside its provider groups, glab, tea and bb are undeclared, API fetches pass", () => {
     // Nothing organization-specific ships upstream. az is declared mutating (the host's approval
-    // step gates it) because denying all of it would also deny the cloud groups; redirecting only
-    // its provider groups needs per-form tiers. A fork declares any other provider CLI in the
-    // organization layer (see the next test). An undeclared command is never given a default tier.
+    // step gates it); only its provider groups are prohibited forms (next test), so the cloud
+    // groups stay in the judgment lane. A fork declares any other provider CLI in the
+    // organization layer (see the test after). An undeclared command is never given a default tier.
     for (const c of [
-      "az repos list",
-      "az devops invoke",
       "az vm list",
+      "az account show",
+      "az aks get-credentials",
       "glab mr list",
       "tea issues",
       "bb pr list",
@@ -214,8 +214,25 @@ describe("guard/rules-tiers: provider CLIs follow their descriptor", () => {
     ]) {
       expect(verdict(c).denied, c).toBe(false);
     }
-    expect(tierOf("az", ["repos", "list"])).toBe("mutating");
+    expect(tierOf("az", ["vm", "list"])).toBe("mutating");
     expect(tierOf("glab", ["mr", "list"])).toBeNull();
+  });
+
+  it("denies az's provider groups, each with the route of its own form", () => {
+    const routes: Array<[string, string]> = [
+      ["az pipelines runs list", "pipelines-* wrappers"],
+      ["az repos list --org o", "pr-* wrappers"],
+      ["az boards work-item show --id 1", "issue-* / project-* wrappers"],
+      ["az devops invoke --area build", "pipelines-* / pr-* / issue-* / project-* wrappers"],
+      ["az --subscription s pipelines list", "pipelines-* wrappers"],
+      ["AZURE_DEVOPS_EXT_PAT=x az pipelines show --id 1", "pipelines-* wrappers"],
+      ["cd repos/x && az repos pr list", "pr-* wrappers"],
+    ];
+    for (const [c, route] of routes) {
+      const v = verdict(c);
+      expect(v.denied, c).toBe(true);
+      expect(v.reason, c).toContain(route);
+    }
   });
 
   it("denies a provider CLI the organization layer declares, with its own route", () => {
@@ -354,7 +371,7 @@ describe("guard/rules-tiers: the snapshot is the only classification, and it fai
   });
 
   it("is not affected by what the policy file says about commands: it holds none", () => {
-    const policy = JSON.parse(JSON.stringify(require(join(GUARD_DIR, "policy-schema.cjs")).loadPolicy()));
+    const policy = JSON.parse(JSON.stringify(require(join(GUARD_DIR, "policy-schema.ts")).loadPolicy()));
     expect(Object.keys(policy)).not.toContain("provider");
     expect(Object.keys(policy)).not.toContain("git");
   });

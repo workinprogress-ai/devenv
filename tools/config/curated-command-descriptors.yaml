@@ -48,6 +48,8 @@ commands:
     tier: prohibited
     route: "repo-commit (commit-class jobs); the no-mutating-git rule governs the rest"
     note: raw git mutations are the workspace's strike class for agents
+    # never opened by a grant: the sanctioned lanes are the only way to mutate a repository
+    grantable: false
     read-only-forms:
       # open forms: the subcommand never writes whatever follows it
       - "log"
@@ -103,6 +105,7 @@ commands:
     tier: prohibited
     route: "issue-* / pr-* wrappers"
     note: the provider CLI's surface is covered by the wrapper family
+    grantable: true
     # read grammar at verb+object grain (the ARGS after the command name —
     # the form never repeats 'gh'): view/list/diff are read-only; close,
     # merge, create, delete are NOT (the object families are mixed). gh api
@@ -115,20 +118,41 @@ commands:
     tier: prohibited
     route: "kube-pod-restart / kube-pod-scale / kube-pod-delete (confirm-guarded family)"
     note: the kube-* family exists so mutating verbs carry confirm-guards
+    grantable: true
     # 'config' is deliberately absent: kubectl config delete-context/rename/
     # set mutate the kubeconfig — kube-set-context is the wrapper. The read
     # grammar is single verbs only, matched at subcommand grain.
     read-only-forms: ["get", "describe", "logs", "top", "events"]
     valueFlags: ["-n", "--namespace", "--context", "-c", "--container", "-l", "--selector", "--field-selector"]
-  # --- Azure CLI: judgment lane until per-group routing exists ---
+  # --- Azure CLI: the provider groups route to the wrappers, the cloud groups stay open ---
   #     Forks use it, so it is declared. Its devops, repos, boards and pipelines groups are the
-  #     provider surface the wrapper family covers (pipelines-*, pr-*, issue-*, project-*), but a
-  #     prohibited tier would also deny the cloud groups (vm, aks, account ...) that are none of
-  #     the wrappers' business. Redirecting only those groups needs a tier and a route per
-  #     subcommand form, which the descriptor schema cannot express yet.
+  #     provider surface the wrapper family covers (pipelines-*, pr-*, issue-*, project-*), so each
+  #     is a prohibited form with its own route. Every other group (vm, aks, account ...) is none of
+  #     the wrappers' business and keeps the mutating judgment lane the entry itself declares.
+  #     A group form is open: whatever follows the group word is refused with it.
   - name: az
     tier: mutating
-    note: Azure CLI; the devops/repos/boards/pipelines groups belong to the provider wrappers — per-group routing waits for per-form tiers; judgment lane until then
+    note: Azure CLI; the devops, repos, boards and pipelines groups belong to the provider wrappers, every other group is the mutating judgment lane
+    forms:
+      - form: pipelines
+        tier: prohibited
+        route: "pipelines-* wrappers"
+        grantable: true
+      - form: repos
+        tier: prohibited
+        route: "pr-* wrappers"
+        grantable: true
+      - form: boards
+        tier: prohibited
+        route: "issue-* / project-* wrappers"
+        grantable: true
+      - form: devops
+        tier: prohibited
+        route: "pipelines-* / pr-* / issue-* / project-* wrappers (az devops invoke reaches the same REST surface)"
+        grantable: true
+    # global options that take a separate value: left out, the value would be read as the group
+    # (`az --subscription s pipelines list` would resolve as the group `s`)
+    valueFlags: ["--subscription", "-o", "--output", "--query", "--organization", "--org", "--project"]
   # --- network fetch pair: read-only state-wise, egress-marked, judgment lane ---
   - name: curl
     tier: read-only

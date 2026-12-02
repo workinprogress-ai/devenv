@@ -7,7 +7,7 @@
 // a file whose content is already acceptable is never touched, because
 // rewriting a watched file (devcontainer.json) prompts a container rebuild
 // even when the bytes are identical.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -34,6 +34,10 @@ export interface DescriptorOutput {
   drift(current: string | null, rendered: string): string[];
   /** One-line summary of an in-sync output. */
   summary(): string;
+  /** A local output is generated on each machine and never committed: `--write` and
+   *  bootstrap write it, and a plain `--check` skips it (a clean checkout has none).
+   *  Naming it with `--only` checks it, which is how a stale one is found. */
+  local?: true;
 }
 
 const autoapprove: DescriptorOutput = {
@@ -64,6 +68,7 @@ const autoapprove: DescriptorOutput = {
 const tierSnapshot: DescriptorOutput = {
   id: "tier-snapshot",
   relPath: "tools/guard/tiers.json",
+  local: true,
   // DEVENV_TIER_SNAPSHOT redirects the file (the DEVENV_ORG_DESCRIPTORS
   // precedent): the test seam that lets --check run against a fixture copy.
   path: () => {
@@ -72,7 +77,7 @@ const tierSnapshot: DescriptorOutput = {
   },
   render: () => tierSnapshotText(),
   drift(current, rendered) {
-    return current === rendered ? [] : ["the tier snapshot is missing or stale"];
+    return current === rendered ? [] : ["the tier snapshot is missing, or stale against the descriptor files"];
   },
   summary: () => `tier-snapshot: ${Object.keys(generatedTierSnapshot().commands).length} commands`,
 };
@@ -96,7 +101,15 @@ export function syncOutput(o: DescriptorOutput, write: boolean, pathOverride?: s
   const rendered = o.render(current);
   const drift = o.drift(current, rendered);
   if (write && drift.length > 0) {
-    writeFileSync(path, rendered);
+    if (o.local === true) {
+      // A local output is read by the guard on every command, and several tools can refresh it
+      // at once: write beside it and rename, so a reader never sees half a file.
+      const part = `${path}.${process.pid}.part`;
+      writeFileSync(part, rendered);
+      renameSync(part, path);
+    } else {
+      writeFileSync(path, rendered);
+    }
     return { id: o.id, drift, written: true };
   }
   return { id: o.id, drift, written: false };

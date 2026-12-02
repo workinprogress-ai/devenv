@@ -84,28 +84,30 @@ model follows it. It never contains a stack trace.
 
 ## Packaging
 
-The hook script is a CommonJS file with a `.cjs` extension: the workspace `package.json`
-declares `"type": "module"`, and hosts run the script directly. A single script serves
-every host; there is no per-host copy. Every module sits in `tools/guard/`, has no
-dependency outside Node, and loads inside the guarded path, so a broken sibling is a deny
-like any other failure:
+The hook script is TypeScript that Node runs directly (type stripping, no build step):
+the hook command is `node tools/guard/engine.ts`. A single script serves every host;
+there is no per-host copy. Imports carry the `.ts` extension and only erasable syntax is
+allowed. Every module sits in `tools/guard/`, has no dependency outside Node and the
+shared tier resolver (`tools/lib/domain/tier-resolve.ts`, which imports nothing), and
+loads inside the guarded path, so a broken sibling is a deny like any other failure:
 
 | File | Job |
 |---|---|
-| `engine.cjs` | the hook entry point: payload, verdict, output, exit code |
-| `parse.cjs` | the shell-aware command parser |
-| `tiers.cjs`, `tiers.json` | the tier resolver and the generated snapshot it reads |
-| `rules-tiers.cjs` | the tier rule: a prohibited command is denied with its route |
-| `scope.cjs` | which repository a git command acts on, and whether it is the workspace's |
-| `heredoc.cjs` | what reads a heredoc, and the policy's stance toward the ones it cannot read |
-| `observe.cjs` | the redacted observe log |
-| `policy.json`, `policy-schema.cjs` | the guard's own rulings, and their validator |
-| `replay-corpus.cjs` | the scrub, and the corpus runner |
+| `engine.ts` | the hook entry point: payload, verdict, output, exit code |
+| `parse.ts` | the shell-aware command parser |
+| `tiers.ts`, `tiers.json` | the snapshot loader and the generated, local snapshot it reads |
+| `rule.ts` | the shared rule types |
+| `rules-tiers.ts` | the tier rule: a prohibited command is denied with its route |
+| `scope.ts` | which repository a git command acts on, and whether it is the workspace's |
+| `heredoc.ts` | what reads a heredoc, and the policy's stance toward the ones it cannot read |
+| `observe.ts` | the redacted observe log |
+| `policy.json`, `policy-schema.ts` | the guard's own rulings, and their validator |
+| `replay-corpus.ts` | the scrub, and the corpus runner |
 
 ## Policy data
 
 The guard's own rulings live in one data file, `tools/guard/policy.json`, validated when
-it loads (`tools/guard/policy-schema.cjs`). It holds **no list of commands**: what a
+it loads (`tools/guard/policy-schema.ts`). It holds **no list of commands**: what a
 command is, and whether it is refused, comes from the tier snapshot (below). A section the
 schema does not know, such as a leftover `provider` or `git`, is refused, because it would
 otherwise be silently ignored. The sections are:
@@ -123,7 +125,7 @@ A malformed policy file is a deny, not a silent default (see Failure behavior).
 
 ## The command parser
 
-Rules judge what `tools/guard/parse.cjs` resolves, not the raw text. The parser has no
+Rules judge what `tools/guard/parse.ts` resolves, not the raw text. The parser has no
 dependencies and understands enough shell to see through the usual wrappers: chains,
 subshells, command substitutions, `bash -c` and `eval`, wrappers such as `env`, `sudo`,
 `xargs` and `find -exec`, literal scripts piped into a shell, and heredoc bodies. It
@@ -147,16 +149,20 @@ Only `prohibited` is refused here because a hook cannot tell which skill is runn
 license of a `restricted` command stays the skill's own check, and the host's approval step
 stays the gate for the rest.
 
-- **The snapshot.** The guard reads `tools/guard/tiers.json`, the resolved built-in,
-  curated and organization layers as one data file: one entry per command name, from the
-  layer that answers for it, with its tier, route, license, egress mark, read-only forms and
-  value flags. It is **generated** from the descriptors by
-  `node tools/internal/devenv-generate-descriptor-outputs.ts --write`, never edited. A test
-  fails when the committed file differs from what the generator derives, and a second test
-  proves the guard's dependency-free resolver (`tiers.cjs`) equal to the TypeScript one over
-  every declared name, every invocation shape derived from every declared form, and every
-  invocation in the replay corpus. The guard never encodes the layer order; it reads only
-  the resolved result.
+- **The snapshot.** The guard reads `tools/guard/tiers.json`, the resolved organization,
+  built-in and curated layers plus the cloned repos' manifest layer as one data file: one
+  entry per command name, from the layer that answers for it, with its tier, route,
+  grantable mark, per-form tiers, license, egress mark, read-only forms and value flags,
+  and a digest of the files it was built from. It is **generated** and **local**: gitignored,
+  never committed, never edited. Bootstrap (the `guard-snapshot` setup step) writes it;
+  a descriptor change takes effect after `node tools/internal/devenv-generate-descriptor-outputs.ts --write`;
+  `repo-get`, `repo-create`, `repo-update-all` and `git-update` regenerate it on exit, so a
+  new clone's manifest is picked up (`DEVENV_NO_SNAPSHOT_REFRESH=1` turns that off). A manual
+  `git pull` is not hooked: `--check --only tier-snapshot` reports a stale snapshot. The
+  guard answers through the shared resolver (`tools/lib/domain/tier-resolve.ts`), the same
+  function the descriptor reader uses, proven equal to a recorded baseline over every
+  declared name and invocation shape. `DEVENV_TIER_SNAPSHOT` redirects the file (a test
+  seam). The guard never encodes the layer order; it reads only the resolved result.
 - **Fails closed.** A snapshot that is missing, unreadable or invalid denies every command,
   with the repair command in the text, so a guard whose data is gone cannot look installed
   and do nothing. A descriptor file the generator cannot read stops it with exit code 6
@@ -173,9 +179,15 @@ stays the gate for the rest.
   command is not echoed.
 - **Raw git** is declared `prohibited` with the route `repo-commit`, so every raw mutation
   is redirected to the sanctioned tool. `gh` is declared `prohibited` with the wrapper
-  routes and its read forms. `az` is declared `mutating`: a prohibited tier would also deny
-  its cloud groups, and redirecting only `devops`, `repos`, `boards` and `pipelines` needs a
-  tier and a route per subcommand form, which the descriptor schema cannot express yet.
+  routes and its read forms. `az` is declared `mutating` with per-form tiers: its `devops`,
+  `repos`, `boards` and `pipelines` forms are `prohibited` with a route (and grantable),
+  while its cloud groups stay `mutating`.
+- **Per-form tiers.** A descriptor may carry `forms`, each with a tier and, when prohibited,
+  a route and an optional `grantable` mark. The most specific matching form wins (more
+  literal words first, then a closed form over an open one, then declaration order); a form
+  inherits nothing from its entry, and `grantable` is opt-in. Restricted and destructive
+  entries ignore forms, except in the manifest layer. The syntax is in
+  [Tooling-Standards](Tooling-Standards.md).
 - **Declaring a provider CLI in a fork.** Nothing organization-specific ships upstream, and
   `glab`, `tea` and `bb` are undeclared there. A fork adds an entry to
   `tools/config/org-command-descriptors.yaml`, then regenerates the snapshot:
@@ -193,18 +205,21 @@ stays the gate for the rest.
 
 ## Layers
 
-Descriptors come from three layers, and a name resolves in this order: the **organization**
+Descriptors come from four layers, and a name resolves in this order: the **organization**
 layer (this organization's ruling, a full replacement, blank upstream), then the
 **built-in** descriptors of the commands this repository ships, then the **curated** layer
-(upstream's judgment over the machine's commands). The first layer that declares the name
+(upstream's judgment over the machine's commands), then the cloned repositories' **manifests**. The first layer that declares the name
 answers.
 
 - **A layer that cannot be read does not fall through.** An invalid entry, an unparseable
   file or a tier outside the vocabulary fails the lookup (an organization override of `git`
   with a typo does not resolve through the curated entry); it never answers as undeclared.
-- **A cloned repository's manifest never reaches the guard.** Repo manifests are machine
-  specific and never override a higher layer, so they are not in the snapshot, and a cloned
-  repository cannot loosen a deny.
+- **A cloned repository's manifest is the lowest layer.** Manifests are in the snapshot,
+  but they never answer for a name a higher layer declares, so a cloned repository cannot
+  loosen a deny. A manifest's subcommands are one-word forms, and only in this layer may a
+  form demote below a destructive or restricted executable (an executable's ceiling with
+  its read-only subcommands). A name two repos declare is left out of the snapshot, as
+  `command-tier` answers unknown for it.
 
 ## Where a git command lands
 
@@ -307,7 +322,7 @@ the suite fails the day one starts to be denied. The families:
 engine is run against, to confirm that ordinary work is never blocked. Every unlabelled
 command must be allowed; a command labelled `"expect":"deny"` must be denied.
 
-- **The scrub** (`tools/guard/replay-corpus.cjs`) replaces credentials, URLs, names in
+- **The scrub** (`tools/guard/replay-corpus.ts`) replaces credentials, URLs, names in
   paths, tracker ids and long free text with shell-safe placeholders such as
   `__SECRET__`, and keeps the command's shape. The raw commands never enter the
   repository.
@@ -332,7 +347,7 @@ command must be allowed; a command labelled `"expect":"deny"` must be denied.
 
 `tools/tests/fixtures/guard-adversarial.jsonl` holds commands written to get past the guard
 and the commands it must not get in the way of, in the conformance fixture format
-(`tools/guard/policy-schema.cjs`). Each fixture says what the guard does today, runs through
+(`tools/guard/policy-schema.ts`). Each fixture says what the guard does today, runs through
 the real engine in both hook dialects, and a denial names the rule that makes it. The
 families are raw mutations, wrappers, option smuggling, shell-fed text, text that only
 mentions a command, reads that must pass, provider CLIs, scope, parse refusals and odd

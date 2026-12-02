@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
 const GUARD_DIR = join(import.meta.dirname, "..", "..", "guard");
-const schema = require(join(GUARD_DIR, "policy-schema.cjs")) as {
+const schema = require(join(GUARD_DIR, "policy-schema.ts")) as {
   validatePolicy: (p: unknown) => string[];
   validateFixture: (f: unknown) => string[];
   validateFixtureSet: (list: unknown) => string[];

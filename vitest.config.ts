@@ -3,6 +3,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     include: ["tools/tests/ts/**/*.test.ts"],
+    // Generates the command guard's tier snapshot into a temp directory once per run.
+    globalSetup: ["./tools/tests/ts/harness/global-snapshot.ts"],
     environment: "node",
     // Every worker starts hermetic: no host devenv root, credentials or provider
     // config, so a regular run can never reach a real backend.

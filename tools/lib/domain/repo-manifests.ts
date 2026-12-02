@@ -10,6 +10,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CommandTier } from "./command-descriptors.ts";
+import { resolveEntry, type ResolverEntry } from "./tier-resolve.ts";
 
 /** The vocabulary the manifest layer shares with devenv's descriptors. */
 const VALID_TIERS: ReadonlySet<string> = new Set([
@@ -64,6 +65,10 @@ export interface TierResolution {
   route?: string;
   /** Curated only: network data flow — the admission generator never auto-allows. */
   egress?: boolean;
+  /** Prohibited only: whether a grant may open what was refused. */
+  grantable?: boolean;
+  /** The declared form that answered, when one did. */
+  matchedForm?: string;
 }
 
 const DEVENV_ROOT_CANDIDATES = (): string[] => {
@@ -275,47 +280,60 @@ export function manifestTierResolution(
   }
   if (matches.length === 0) return null;
   const { manifest, exe } = matches[0]!;
-  // Subcommand resolution: the first arg that is neither a flag nor a
-  // declared value-flag's value, when the executable declares
-  // subcommands. A matching subcommand wins; a non-matching first
-  // positional falls back to the executable's declared ceiling.
-  if (exe.subcommands !== undefined && exe.subcommands.length > 0 && args.length > 0) {
-      const valueFlags = exe.valueFlags ?? [];
-      let sub: string | undefined;
-      for (let i = 0; i < args.length; i += 1) {
-        const a = args[i] ?? "";
-        if (a.startsWith("-")) {
-          if (valueFlags.includes(a) && i + 1 < args.length) i += 1; // skip its value
-          continue;
-        }
-        sub = a;
-        break;
-      }
-      if (sub !== undefined) {
-        const sc = exe.subcommands.find((s) => s.name === sub);
-        if (sc !== undefined) {
-          // Subcommand entries may carry their own license (restricted) or
-          // route (prohibited) — the same answer fields as whole-executable
-          // declarations, so the caller reads the substitution, never invents it.
-          const scLicense = (sc as { "restricted-to"?: string[] })["restricted-to"];
-          const scRoute = (sc as { route?: string }).route;
-          return {
-            tier: sc.tier,
-            source: manifest.name,
-            matched: `${exe.name} ${sc.name}`,
-            ...(scLicense !== undefined ? { license: scLicense } : {}),
-            ...(scRoute !== undefined ? { route: scRoute } : {}),
-          };
-        }
-      }
-    }
-  const license = exe.tier === "restricted" ? exe["restricted-to"] : undefined;
-  const route = exe.tier === "prohibited" ? exe.route : undefined;
+  // The answer comes from the shared resolver, the same function the command guard
+  // resolves a snapshot entry with, so a manifest command is judged one way everywhere.
+  // A matching subcommand wins; anything else falls back to the executable's declared
+  // ceiling. The answer keeps the shape this layer has always had: the repo is the
+  // source, and `matched` names the subcommand when one answered.
+  const answer = resolveEntry(exe.name, manifestResolverEntry(exe), "manifest", args);
+  const { matchedForm, ...rest } = answer;
+  return {
+    ...rest,
+    source: manifest.name,
+    matched: matchedForm !== undefined ? `${exe.name} ${matchedForm}` : exe.name,
+  };
+}
+
+/** A manifest executable as the shared resolver reads an entry: each declared subcommand is a
+ *  form of one word, graded by its own tier, route and license. */
+export function manifestResolverEntry(exe: ManifestExecutable): ResolverEntry {
   return {
     tier: exe.tier,
-    source: manifest.name,
-    matched: exe.name,
-    ...(license !== undefined ? { license } : {}),
-    ...(route !== undefined ? { route } : {}),
+    ...(exe.route !== undefined ? { route: exe.route } : {}),
+    ...(exe["restricted-to"] !== undefined ? { "restricted-to": [...exe["restricted-to"]] } : {}),
+    ...(exe.valueFlags !== undefined ? { valueFlags: [...exe.valueFlags] } : {}),
+    ...(exe.subcommands !== undefined && exe.subcommands.length > 0
+      ? {
+          forms: exe.subcommands.map((sc) => {
+            const license = (sc as { "restricted-to"?: string[] })["restricted-to"];
+            const route = (sc as { route?: string }).route;
+            return {
+              form: sc.name,
+              tier: sc.tier,
+              ...(route !== undefined ? { route } : {}),
+              ...(license !== undefined ? { "restricted-to": [...license] } : {}),
+            };
+          }),
+        }
+      : {}),
   };
+}
+
+/** Every repo's `.devenv/manifest.yaml` that exists under the repos root, in stable directory
+ *  order, whether or not it is valid. The tier snapshot digests these files. */
+export function manifestFiles(reposRootDir?: string): { repo: string; path: string }[] {
+  const root = reposRoot(reposRootDir);
+  if (root === null) return [];
+  let entries: string[];
+  try {
+    entries = readdirSync(root, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+      .sort();
+  } catch {
+    return [];
+  }
+  return entries
+    .map((repo) => ({ repo, path: join(root, repo, ".devenv", "manifest.yaml") }))
+    .filter((f) => existsSync(f.path));
 }

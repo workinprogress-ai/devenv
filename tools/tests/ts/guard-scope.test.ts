@@ -27,7 +27,7 @@ interface Workspace {
   root: string;
   realRoot: string;
 }
-const scope = require(join(GUARD_DIR, "scope.cjs")) as {
+const scope = require(join(GUARD_DIR, "scope.ts")) as {
   gitTargets: (inv: Invocation, startDir?: string) => { paths: string[]; unresolvable: boolean };
   classify: (
     inv: Invocation,
@@ -37,11 +37,11 @@ const scope = require(join(GUARD_DIR, "scope.cjs")) as {
   realPathOf: (p: string, realpath: (p: string) => string) => string;
   deriveWorkspaceRoot: (guardDir: string, realpath: (p: string) => string) => Workspace | null;
 };
-const engine = require(join(GUARD_DIR, "engine.cjs")) as {
+const engine = require(join(GUARD_DIR, "engine.ts")) as {
   run: (input: string, options?: Record<string, unknown>) => { exitCode: number; stdout: string; stderr: string };
 };
-const { loadPolicy } = require(join(GUARD_DIR, "policy-schema.cjs")) as { loadPolicy: () => { scope: ScopePolicy } & Record<string, unknown> };
-const { parseCommand } = require(join(GUARD_DIR, "parse.cjs")) as {
+const { loadPolicy } = require(join(GUARD_DIR, "policy-schema.ts")) as { loadPolicy: () => { scope: ScopePolicy } & Record<string, unknown> };
+const { parseCommand } = require(join(GUARD_DIR, "parse.ts")) as {
   parseCommand: (text: string) => { invocations: Invocation[] };
 };
 

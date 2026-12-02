@@ -15,8 +15,9 @@ import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { manifestTierResolution, allRepoManifests, type TierResolution } from "./repo-manifests.ts";
+import { formsProblem, parseReadForm, resolveEntry, type CommandTier, type ResolverForm } from "./tier-resolve.ts";
 
-export type CommandTier = "read-only" | "mutating" | "destructive" | "restricted" | "prohibited";
+export type { CommandTier };
 
 export const COMMAND_TIERS: readonly CommandTier[] = [
   "read-only",
@@ -58,6 +59,12 @@ export interface CommandDescriptor {
   /** Prohibited only (optional): the sanctioned substitute for the JOB —
    * the blessed command or wrapper that does what this command would have. */
   route?: string;
+  /** Per-form tiers: each form (the read-form grammar, the words after the command name) has
+   *  its own tier and, when prohibited, its own route and `grantable`. The most specific
+   *  matching form answers; the entry's own tier answers when none matches. */
+  forms?: ResolverForm[];
+  /** Prohibited only (optional): a grant may open this command. Absent means it may not. */
+  grantable?: boolean;
   /** Curated only: marks network data flow orthogonal to state mutation —
    * the admission generator never auto-allows egress-bearing entries. */
   egress?: boolean;
@@ -89,6 +96,16 @@ function orgPath(): string {
   if (override !== undefined && override !== "") return override;
   const here = dirname(fileURLToPath(import.meta.url));
   return join(here, "..", "..", "config", "org-command-descriptors.yaml");
+}
+
+/** The YAML files the descriptor layers are read from, by layer name. The tier snapshot
+ *  digests their contents, so a changed layer makes a snapshot built before it stale. */
+export function descriptorLayerFiles(): { layer: "builtin" | "curated" | "org"; path: string }[] {
+  return [
+    { layer: "builtin", path: descriptorsPath() },
+    { layer: "curated", path: curatedPath() },
+    { layer: "org", path: orgPath() },
+  ];
 }
 
 /** A descriptor layer could not be read reliably. Distinct from "undeclared"
@@ -213,6 +230,8 @@ const isStringList = (v: unknown): boolean =>
  *  - `route`/`restricted-to` on a tier they don't belong to is a modeling
  *    mistake, not a hint.
  *  - `read-only-forms` only demotes a mutating ceiling.
+ *  - `grantable` belongs on prohibited entries; `forms` must pass formsProblem
+ *    (the tier-resolve.ts check the guard's snapshot loader applies too).
  * Returns the reason, or null when the entry is valid.
  */
 function descriptorProblem(d: CommandDescriptor): string | null {
@@ -238,6 +257,14 @@ function descriptorProblem(d: CommandDescriptor): string | null {
   if (d.tier !== "prohibited" && d.route !== undefined) {
     return "route belongs on prohibited entries only";
   }
+  if (d.grantable !== undefined) {
+    if (typeof d.grantable !== "boolean") return "grantable must be true or false";
+    if (d.tier !== "prohibited") return "grantable belongs on prohibited entries and forms only";
+  }
+  if (d.forms !== undefined) {
+    const problem = formsProblem(d.forms, d.tier);
+    if (problem !== null) return problem;
+  }
   const forms = d["read-only-forms"];
   if (Array.isArray(forms) && forms.length > 0) {
     if (d.tier === "mutating") {
@@ -252,7 +279,7 @@ function descriptorProblem(d: CommandDescriptor): string | null {
       // ceiling — the read grammar is open while the command itself is
       // closed. Every form starts with a subcommand word; a form that is
       // only a flag (--dry-run) is the mutating-ceiling grammar and is a
-      // modeling mistake here. The form syntax is documented at ReadForm.
+      // modeling mistake here. The form syntax is documented at ReadForm in tier-resolve.ts.
       for (const f of forms) {
         const parsed = parseReadForm(f);
         if (typeof parsed === "string") {
@@ -264,110 +291,6 @@ function descriptorProblem(d: CommandDescriptor): string | null {
     }
   }
   return null;
-}
-
-/** One parsed read form of the prohibited-command grammar (curated and org
- *  layers). A form is the words after the command name:
- *    literal words      the leading positionals (`stash list`, `issue view`)
- *    `-x`               a REQUIRED flag: it must be present
- *    `[-x]`             an OPTIONAL flag: it may be present
- *    `<arg>`            exactly one further positional
- *    `...`              any number of further positionals (must be last)
- *  A form with no flag, `<arg>` or `...` is OPEN: the literal words alone
- *  demote, whatever else follows (`log`, `stash list`). Any other form is
- *  CLOSED: every flag after the subcommand must be one the form lists, every
- *  required flag must be present, and further positionals are accepted only
- *  as the form says — a flag or a position that could change what the command
- *  does is never admitted by omission. */
-interface ReadForm {
-  literals: string[];
-  required: string[];
-  optional: string[];
-  /** Number of `<arg>` slots. */
-  slots: number;
-  rest: boolean;
-  closed: boolean;
-}
-
-function parseReadForm(form: string): ReadForm | string {
-  const tokens = form.split(" ").filter((t) => t !== "");
-  const out: ReadForm = { literals: [], required: [], optional: [], slots: 0, rest: false, closed: false };
-  let seenNonLiteral = false;
-  for (let i = 0; i < tokens.length; i += 1) {
-    const t = tokens[i] as string;
-    if (out.rest) return `'...' must be the last word of a form ('${form}')`;
-    if (t === "...") {
-      out.rest = true;
-      seenNonLiteral = true;
-    } else if (t === "<arg>") {
-      out.slots += 1;
-      seenNonLiteral = true;
-    } else if (/^\[-[^\]\s]+\]$/.test(t)) {
-      out.optional.push(t.slice(1, -1));
-      seenNonLiteral = true;
-    } else if (t.startsWith("-")) {
-      out.required.push(t);
-      seenNonLiteral = true;
-    } else if (/[\[\]<>]/.test(t)) {
-      return `unrecognized word '${t}' in the form '${form}'`;
-    } else {
-      if (seenNonLiteral) return `literal word '${t}' after a flag or placeholder in the form '${form}'`;
-      out.literals.push(t);
-    }
-  }
-  if (out.literals.length === 0) return `the form '${form}' must start with a subcommand word`;
-  out.closed = out.required.length > 0 || out.optional.length > 0 || out.slots > 0 || out.rest;
-  return out;
-}
-
-/** Positionals and post-subcommand flags of an invocation. A declared value
- *  flag also skips the value it consumes, so a flag's value never masquerades
- *  as the subcommand (`git -c log push` is `push`; `gh -R owner/repo issue
- *  view` is `issue view`); only a declared value flag is skipped, an
- *  undeclared one leaves its value in the positional list. `--flag=value`
- *  counts as `--flag`; everything after `--` is positional. Flags before the
- *  first positional are global options and are not part of any form. */
-function scanInvocation(
-  args: readonly string[],
-  valueFlags: readonly string[],
-): { positionals: string[]; flags: string[] } {
-  const positionals: string[] = [];
-  const flags: string[] = [];
-  for (let i = 0; i < args.length; i += 1) {
-    const a = args[i] ?? "";
-    if (a === "--") {
-      positionals.push(...args.slice(i + 1));
-      break;
-    }
-    if (a.startsWith("-") && a !== "-") {
-      if (positionals.length > 0) flags.push(a.includes("=") ? a.slice(0, a.indexOf("=")) : a);
-      if (valueFlags.includes(a) && i + 1 < args.length) i += 1; // skip its value
-      continue;
-    }
-    positionals.push(a);
-  }
-  return { positionals, flags };
-}
-
-/** Does any read form demote this invocation? Forms are validated before they
- *  reach here; an unparseable one never matches (fail closed). */
-function readFormDemotes(
-  forms: readonly string[],
-  args: readonly string[],
-  valueFlags: readonly string[],
-): boolean {
-  const { positionals, flags } = scanInvocation(args, valueFlags);
-  return forms.some((f) => {
-    const form = parseReadForm(f);
-    if (typeof form === "string") return false;
-    if (positionals.slice(0, form.literals.length).join(" ") !== form.literals.join(" ")) return false;
-    if (!form.closed) return true;
-    const allowed = [...form.required, ...form.optional];
-    if (!flags.every((x) => allowed.includes(x))) return false;
-    if (!form.required.every((x) => flags.includes(x))) return false;
-    const extra = positionals.length - form.literals.length;
-    return form.rest ? true : extra === form.slots;
-  });
 }
 
 /**
@@ -459,79 +382,14 @@ export function resolveTier(
   // 0. The org layer (deployment authority; org entries are full
   //    replacements — no field merge with the shadowed declaration).
   const o = orgDescriptor(name);
-  if (o !== null) {
-    const forms = o["read-only-forms"] ?? [];
-    const flagForms = forms.filter((f) => f.startsWith("--"));
-    // Org entries get both demotion grammars: flags demote a mutating
-    // ceiling (the builtin rule), subcommands demote a prohibited ceiling
-    // (the curated read-grammar rule) — the org writes complete
-    // declarations, so both shapes are available to it.
-    const flagDemoted =
-      o.tier === "mutating" &&
-      flagForms.length > 0 &&
-      args.some((a) => flagForms.includes(a));
-    // The same read grammar as the curated layer (see ReadForm).
-    const subDemoted =
-      o.tier === "prohibited" && readFormDemotes(forms, args, o.valueFlags ?? []);
-    const license = o.tier === "restricted" ? o["restricted-to"] : undefined;
-    const route = o.tier === "prohibited" && !subDemoted ? o.route : undefined;
-    const demoted = flagDemoted || subDemoted;
-    return {
-      tier: demoted ? "read-only" : o.tier,
-      source: "org",
-      matched: o.name,
-      ...(license !== undefined ? { license } : {}),
-      ...(route !== undefined ? { route } : {}),
-      ...(o.egress === true ? { egress: true } : {}),
-    };
-  }
+  if (o !== null) return resolveEntry(o.name, o, "org", args);
   // 1. devenv's own descriptors (layer precedence: ours first).
   const d = commandDescriptor(name);
-  if (d !== null) {
-    const forms = d["read-only-forms"] ?? [];
-    const flagForms = forms.filter((f) => f.startsWith("--"));
-    // Demotion applies only to a mutating ceiling: read-only has nothing to
-    // demote, destructive never demotes on flags (its confirm-guards are
-    // interactive, not flag-shaped), and restricted/prohibited never demote
-    // — the license and the route are the answer, not a flag shape.
-    const demoted =
-      d.tier === "mutating" &&
-      flagForms.length > 0 &&
-      args.some((a) => flagForms.includes(a));
-    const license = d.tier === "restricted" ? d["restricted-to"] : undefined;
-    const route = d.tier === "prohibited" ? d.route : undefined;
-    return {
-      tier: demoted ? "read-only" : d.tier,
-      source: "builtin",
-      matched: d.name,
-      ...(license !== undefined ? { license } : {}),
-      ...(route !== undefined ? { route } : {}),
-    };
-  }
+  if (d !== null) return resolveEntry(d.name, d, "builtin", args);
   // 2. The curated layer (org judgment; subcommand-shaped read-only-forms
   //    match the first non-flag arg — the git/kubectl read grammars).
   const c = curatedDescriptor(name);
-  if (c !== null) {
-    const forms = c["read-only-forms"] ?? [];
-    // The read grammar (see ReadForm): subcommand words, and the flags and
-    // positionals a closed form admits. Declared valueFlags' values are
-    // skipped, so a value consumed by a preceding flag (-n logs, -C status,
-    // -c log, -R owner/repo) never masquerades as a word of the form.
-    const subMatch = readFormDemotes(forms, args, c.valueFlags ?? []);
-    const demoted = c.tier === "prohibited" && subMatch;
-    // The route is actionable only on the prohibited ceiling — a demoted
-    // read-only answer carries no route (nothing is being refused).
-    const route = c.tier === "prohibited" && !demoted ? c.route : undefined;
-    const license = c.tier === "restricted" ? c["restricted-to"] : undefined;
-    return {
-      tier: demoted ? "read-only" : c.tier,
-      source: "curated",
-      matched: c.name,
-      ...(license !== undefined ? { license } : {}),
-      ...(route !== undefined ? { route } : {}),
-      ...(c.egress === true ? { egress: true } : {}),
-    };
-  }
+  if (c !== null) return resolveEntry(c.name, c, "curated", args);
   // 3. The manifest layer (cloned repos; subcommand-aware). A repo
   //    manifest can never shadow the org/builtin/curated layers — the
   //    PATH-rule analogy: the higher layer answers first, so a manifest

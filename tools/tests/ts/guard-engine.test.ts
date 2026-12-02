@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -27,7 +27,7 @@ interface RunResult {
   stderr: string;
   observed: Array<{ kind: string; command: string }>;
 }
-const engine = require(join(GUARD_DIR, "engine.cjs")) as {
+const engine = require(join(GUARD_DIR, "engine.ts")) as {
   run: (input: string, options?: { rules?: Rule[]; policy?: unknown }) => RunResult;
   TERMINAL_TOOLS: readonly string[];
 };
@@ -35,7 +35,7 @@ type PolicyData = {
   schema: number;
   parse: { onProblem: string; problemDenyText: string; onDynamicProgram: string; dynamicDenyText: string };
 } & Record<string, unknown>;
-const { loadPolicy } = require(join(GUARD_DIR, "policy-schema.cjs")) as { loadPolicy: () => PolicyData };
+const { loadPolicy } = require(join(GUARD_DIR, "policy-schema.ts")) as { loadPolicy: () => PolicyData };
 
 const claude = (command: string, extra: Record<string, unknown> = {}): string =>
   JSON.stringify({ session_id: "s", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, ...extra });
@@ -246,37 +246,55 @@ describe("guard/engine: as a process", () => {
     return { status: r.status, stdout: r.stdout, stderr: r.stderr };
   }
 
-  /** A private copy of the guard directory that a test can break. */
+  /** A private copy of the guard directory that a test can break, laid out as the guard expects: <root>/tools/guard beside the shared resolver. */
   function copyOfGuard(): string {
-    const d = mkdtempSync(join(tmpdir(), "guard-copy-"));
-    dirs.push(d);
+    const root = mkdtempSync(join(tmpdir(), "guard-copy-"));
+    dirs.push(root);
+    writeFileSync(join(root, "package.json"), '{"type":"module"}\n');
+    mkdirSync(join(root, "tools", "lib", "domain"), { recursive: true });
+    cpSync(join(GUARD_DIR, "..", "lib", "domain", "tier-resolve.ts"), join(root, "tools", "lib", "domain", "tier-resolve.ts"));
+    const d = join(root, "tools", "guard");
     cpSync(GUARD_DIR, d, { recursive: true });
     return d;
   }
 
   it("allows a harmless command: exit 0 and no output", () => {
-    const r = runScript(join(GUARD_DIR, "engine.cjs"), claude("ls -la"));
+    const r = runScript(join(GUARD_DIR, "engine.ts"), claude("ls -la"));
     expect(r.status).toBe(0);
     expect(r.stdout).toBe("");
     expect(r.stderr).toBe("");
   });
 
   it("denies an unparseable command with all three channels", () => {
-    const r = runScript(join(GUARD_DIR, "engine.cjs"), copilotShared("echo 'oops"));
+    const r = runScript(join(GUARD_DIR, "engine.ts"), copilotShared("echo 'oops"));
     expect(r.status).toBe(2);
     const reason = JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason as string;
     expect(r.stderr.trimEnd()).toBe(reason);
   });
 
   it("exits 2 on empty input and on garbage", () => {
-    expect(runScript(join(GUARD_DIR, "engine.cjs"), "").status).toBe(2);
-    expect(runScript(join(GUARD_DIR, "engine.cjs"), "\u0000\u0001 not json").status).toBe(2);
+    expect(runScript(join(GUARD_DIR, "engine.ts"), "").status).toBe(2);
+    expect(runScript(join(GUARD_DIR, "engine.ts"), "\u0000\u0001 not json").status).toBe(2);
+  });
+
+  it("a private copy of the guard answers like the original (the copy used by the cases below is faithful)", () => {
+    const d = copyOfGuard();
+    expect(runScript(join(d, "engine.ts"), claude("ls")).status).toBe(0);
+    expect(runScript(join(d, "engine.ts"), claude("git push")).status).toBe(2);
+  });
+
+  it("exits 2, not 1, when the tier module has a syntax error", () => {
+    const d = copyOfGuard();
+    writeFileSync(join(d, "tiers.ts"), "export const = {{{ broken\n");
+    const r = runScript(join(d, "engine.ts"), claude("ls"));
+    expect(r.status).toBe(2);
+    expect(r.stderr).toMatch(/guard error/i);
   });
 
   it("exits 2, not 1, when the policy file is missing", () => {
     const d = copyOfGuard();
     rmSync(join(d, "policy.json"));
-    const r = runScript(join(d, "engine.cjs"), claude("ls"));
+    const r = runScript(join(d, "engine.ts"), claude("ls"));
     expect(r.status).toBe(2);
     expect(r.stderr).toMatch(/guard error/i);
   });
@@ -284,39 +302,31 @@ describe("guard/engine: as a process", () => {
   it("exits 2, not 1, when the policy file is not JSON", () => {
     const d = copyOfGuard();
     writeFileSync(join(d, "policy.json"), "{ not json");
-    expect(runScript(join(d, "engine.cjs"), claude("ls")).status).toBe(2);
+    expect(runScript(join(d, "engine.ts"), claude("ls")).status).toBe(2);
   });
 
   it("exits 2, not 1, when the parser module throws on load", () => {
     const d = copyOfGuard();
-    writeFileSync(join(d, "parse.cjs"), 'throw new Error("parser failed to load");\n');
-    const r = runScript(join(d, "engine.cjs"), claude("ls"));
+    writeFileSync(join(d, "parse.ts"), 'throw new Error("parser failed to load");\n');
+    const r = runScript(join(d, "engine.ts"), claude("ls"));
     expect(r.status).toBe(2);
     expect(r.stderr).toContain("parser failed to load");
   });
 
   it("exits 2, not 1, when the parser module has a syntax error", () => {
     const d = copyOfGuard();
-    writeFileSync(join(d, "parse.cjs"), "module.exports = {{{ broken\n");
-    expect(runScript(join(d, "engine.cjs"), claude("ls")).status).toBe(2);
+    writeFileSync(join(d, "parse.ts"), "module.exports = {{{ broken\n");
+    expect(runScript(join(d, "engine.ts"), claude("ls")).status).toBe(2);
   });
 
   it("answers quickly: process start to verdict stays well under a second", () => {
     const times: number[] = [];
     for (let k = 0; k < 5; k++) {
       const start = Date.now();
-      runScript(join(GUARD_DIR, "engine.cjs"), claude("git status"));
+      runScript(join(GUARD_DIR, "engine.ts"), claude("git status"));
       times.push(Date.now() - start);
     }
     times.sort((a, b) => a - b);
     expect(times[2] as number).toBeLessThan(1000);
-  });
-
-  it("is plain CommonJS with no dependency outside Node and its own folder", () => {
-    for (const f of ["engine.cjs", "parse.cjs", "policy-schema.cjs", "rules-tiers.cjs", "tiers.cjs", "scope.cjs", "heredoc.cjs", "observe.cjs"]) {
-      const src = readFileSync(join(GUARD_DIR, f), "utf8");
-      const required = [...src.matchAll(/require\(\s*["']([^"']+)["']\s*\)/g)].map((m) => m[1] as string);
-      for (const r of required) expect(r.startsWith("node:") || r.startsWith("./"), `${f} requires ${r}`).toBe(true);
-    }
   });
 });

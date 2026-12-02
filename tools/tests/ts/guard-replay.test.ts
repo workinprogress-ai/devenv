@@ -27,7 +27,7 @@ interface Corpus {
   records: Array<{ id: string; source: string; command: string; expect?: string }>;
   counts: { extracted: number; kept: number; duplicates: number; dropped: Record<string, number> };
 }
-const tool = require(join(GUARD_DIR, "replay-corpus.cjs")) as {
+const tool = require(join(GUARD_DIR, "replay-corpus.ts")) as {
   extractCommands: (jsonl: string) => Extracted[];
   scrubCommand: (command: string, words?: string[], repoNames?: string[]) => string;
   scanForSecrets: (text: string, words?: string[], repoNames?: string[]) => Finding[];
@@ -221,7 +221,7 @@ describe("guard/replay-corpus: scrubbing", () => {
   });
 
   it("uses placeholders the shell parser keeps whole, so a scrubbed command parses like the original", () => {
-    const { parseCommand } = require(join(GUARD_DIR, "parse.cjs")) as {
+    const { parseCommand } = require(join(GUARD_DIR, "parse.ts")) as {
       parseCommand: (c: string) => { invocations: Array<{ program: string | null; args: string[]; redirects: string[]; env: Record<string, string> }> };
     };
     const url = tool.scrubCommand("curl https://api.github.com/repos/acme/secret/issues?state=open");
@@ -322,7 +322,7 @@ describe("guard/replay-corpus: building the corpus", () => {
 });
 
 describe("guard/replay-corpus: the command line", () => {
-  const CLI = join(GUARD_DIR, "replay-corpus.cjs");
+  const CLI = join(GUARD_DIR, "replay-corpus.ts");
   const cli = (args: string[]): { status: number | null; stdout: string; stderr: string } => {
     const r = spawnSync("node", [CLI, ...args], { encoding: "utf8" });
     return { status: r.status, stdout: r.stdout, stderr: r.stderr };
@@ -408,7 +408,7 @@ describe("guard/replay-corpus: the command line", () => {
 describe("guard/replay-corpus: the committed corpus", () => {
   const present = existsSync(FIXTURE);
 
-  it.skipIf(present)("is not generated yet: run `node tools/guard/replay-corpus.cjs extract` (a task for the user), review it, set signedOff, commit it", () => {
+  it.skipIf(present)("is not generated yet: run `node tools/guard/replay-corpus.ts extract` (a task for the user), review it, set signedOff, commit it", () => {
     expect(present).toBe(false);
   });
 

@@ -40,6 +40,9 @@ const KEEP_EXACT = new Set([
   // script's sanction for the setup-first-run live chain must survive the
   // scrub or its export would be inert.
   "DEVENV_SETUP_LIVE",
+  // The command guard's tier snapshot, generated once for the run by the global setup
+  // (harness/global-snapshot.ts) so no suite depends on the developer's own snapshot.
+  "DEVENV_TIER_SNAPSHOT",
 ]);
 const KEEP_PREFIXES = ["LC_", "NODE_", "VITEST", "VITE_"];
 
@@ -123,6 +126,9 @@ export function applyHermeticEnv(): void {
   process.env["DEVENV_TEST_FIXTURE_DIR"] = dir;
   process.env["HOME"] = join(dir, "home");
   process.env["DEVENV_ROOT"] = join(dir, "root");
+  // A tool that clones or updates a repo refreshes the command guard's tier snapshot; no test lets
+  // one rewrite the snapshot the whole run shares. A suite that tests the refresh clears this itself.
+  process.env["DEVENV_NO_SNAPSHOT_REFRESH"] = "1";
   process.env["GIT_CONFIG_NOSYSTEM"] = "1";
   process.env["GIT_TERMINAL_PROMPT"] = "0";
   // Only the local file transport: a clone, fetch, push or ls-remote over https or ssh fails.

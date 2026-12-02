@@ -774,3 +774,78 @@ commands:
 // DEVENV_ORG_DESCRIPTORS seam — no test ever writes the tracked org file,
 // so there is nothing to restore and no window in which a parallel worker
 // could read a fixture.)
+
+describe("per-form tiers in the descriptor layers", () => {
+  const FORMS = `
+commands:
+  - name: azlike
+    tier: mutating
+    forms:
+      - form: pipelines
+        tier: prohibited
+        route: "the wrappers"
+        grantable: true
+      - form: account show
+        tier: read-only
+  - name: strict
+    tier: prohibited
+    grantable: false
+`;
+
+  it("a declared form answers, with its route and grantable, and the entry answers for the rest", () => {
+    withOrg(FORMS, () => {
+      expect(resolveTier("azlike", ["pipelines", "list"])).toEqual({
+        tier: "prohibited",
+        source: "org",
+        matched: "azlike",
+        route: "the wrappers",
+        grantable: true,
+        matchedForm: "pipelines",
+      });
+      expect(resolveTier("azlike", ["account", "show"])).toMatchObject({ tier: "read-only", matchedForm: "account show" });
+      expect(resolveTier("azlike", ["vm", "list"])).toEqual({ tier: "mutating", source: "org", matched: "azlike" });
+      expect(resolveTier("strict")).toMatchObject({ tier: "prohibited", grantable: false });
+    });
+  });
+
+  it("an invalid forms or grantable declaration is a reader failure, never a weaker answer", () => {
+    const entry = (body: string): string => `commands:\n  - name: bad\n${body}`;
+    const cases: Array<[string, RegExp]> = [
+      ["    tier: mutating\n    forms:\n      - form: a\n", /the form 'a' has no tier/],
+      ["    tier: mutating\n    forms:\n      - form: a\n        tier: prohibited\n        note: n\n", /unknown key 'note'/],
+      ["    tier: mutating\n    forms: a\n", /forms must be a list/],
+      ["    tier: mutating\n    grantable: true\n", /grantable belongs on prohibited entries and forms only/],
+      ["    tier: read-only\n    grantable: true\n", /grantable belongs on prohibited/],
+      ["    tier: prohibited\n    grantable: yes\n", /grantable must be true or false/],
+      ["    tier: destructive\n    forms:\n      - form: a\n        tier: read-only\n", /never demotes/],
+      ["    tier: mutating\n    forms:\n      - form: a\n        tier: mutating\n        grantable: true\n", /belongs on prohibited forms only/],
+    ];
+    for (const [body, why] of cases) {
+      withOrg(entry(body), () => {
+        expect(() => resolveTier("bad"), body).toThrow(DescriptorReaderError);
+        expect(() => resolveTier("bad"), body).toThrow(why);
+      });
+    }
+  });
+
+  it("the shipped az refuses its provider groups, each routed and grantable", () => {
+    for (const [group, route] of [
+      ["pipelines", "pipelines-* wrappers"],
+      ["repos", "pr-* wrappers"],
+      ["boards", "issue-* / project-* wrappers"],
+    ] as const) {
+      expect(resolveTier("az", [group, "list"])).toMatchObject({ tier: "prohibited", route, grantable: true, matchedForm: group });
+    }
+    expect(resolveTier("az", ["vm", "list"])?.tier).toBe("mutating");
+  });
+
+  it("command-tier prints the refusing form and whether it is grantable", () => {
+    const run = (...a: string[]): string =>
+      spawnSync("node", [join(TOOLS, "ts", "command-tier.ts"), ...a], { encoding: "utf8" }).stdout.trim();
+    expect(run("az", "--", "pipelines", "list")).toBe("prohibited\tcurated\taz\tprohibited → route: pipelines-* wrappers\tform: pipelines\tgrantable");
+    expect(run("git", "--", "push")).toMatch(/\tnot grantable$/);
+    expect(run("gh", "--", "pr", "create")).toMatch(/\tgrantable$/);
+    expect(run("gh", "--", "pr", "view", "1")).toBe("read-only\tcurated\tgh");
+    expect(run("az", "--", "vm", "list")).toBe("mutating\tcurated\taz");
+  });
+});

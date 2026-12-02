@@ -1,50 +1,20 @@
-// guard/tiers: the guard's dependency-free tier resolver over the generated snapshot.
+// guard/tiers: the guard's snapshot loader and the resolver it answers through.
 // Two things are proven here. First, the snapshot loader fails closed: a missing,
-// unreadable or invalid snapshot is a typed error, never an answer. Second, the
-// resolver is the same function as resolveTier in command-descriptors.ts — equal over
-// every declared name, every invocation shape derived from every declared read form,
-// and every invocation in the replay corpus — so the two cannot drift apart unnoticed.
+// unreadable or invalid snapshot is a typed error, never an answer. Second, resolving
+// goes through the one shared resolver (tier-resolve.ts, proven against a recorded
+// baseline in tier-resolve.test.ts), so what is pinned here is what the guard does with
+// the entries a snapshot holds.
 import { describe, expect, it } from "vitest";
-import { createRequire } from "node:module";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveTier as tsResolve } from "../../lib/domain/command-descriptors.ts";
-import { generatedTierSnapshot, type TierSnapshot } from "../../lib/domain/tier-snapshot.ts";
+import * as tiers from "../../guard/tiers.ts";
 
-const require = createRequire(import.meta.url);
 const GUARD_DIR = join(import.meta.dirname, "..", "..", "guard");
-const CORPUS = join(import.meta.dirname, "..", "fixtures", "guard-replay.jsonl");
 
-interface Resolution {
-  tier: string;
-  source: string;
-  matched: string;
-  license?: string[];
-  route?: string;
-  egress?: true;
-}
 interface TierError extends Error {
   kind: string;
 }
-const tiers = require(join(GUARD_DIR, "tiers.cjs")) as {
-  loadSnapshot: (file?: string) => TierSnapshot;
-  validateSnapshot: (snapshot: unknown, file: string) => TierSnapshot;
-  resolve: (snapshot: TierSnapshot, name: string, args: string[]) => Resolution | null;
-  parseReadForm: (form: string) => unknown;
-  DEFAULT_FILE: string;
-  TierSnapshotError: new (kind: string, message: string) => TierError;
-};
-const { parseCommand } = require(join(GUARD_DIR, "parse.cjs")) as {
-  parseCommand: (text: string) => { invocations: Array<{ program: string | null; args: string[] }> };
-};
-
-// A repos root with no manifests: the snapshot never holds the manifest layer, so the
-// TypeScript resolver is compared with that layer switched off.
-const NO_MANIFESTS = mkdtempSync(join(tmpdir(), "guard-tiers-no-manifests-"));
-
-const ts = (name: string, args: string[]): Resolution | null =>
-  tsResolve(name, args, NO_MANIFESTS) as Resolution | null;
 
 function failure(fn: () => unknown): TierError {
   try {
@@ -91,6 +61,34 @@ describe("guard/tiers: loading the snapshot fails closed", () => {
     expect(e.kind).toBe("unreadable");
   });
 
+  it("reads the file DEVENV_TIER_SNAPSHOT names when no file is given, and ignores an empty value", () => {
+    withFile(snapshot({ only: entry }), (file) => {
+      const prev = process.env["DEVENV_TIER_SNAPSHOT"];
+      try {
+        process.env["DEVENV_TIER_SNAPSHOT"] = file;
+        expect(Object.keys(tiers.loadSnapshot().commands)).toEqual(["only"]);
+        // An explicit file always wins over the variable.
+        expect(Object.keys(tiers.loadSnapshot(file).commands)).toEqual(["only"]);
+        // The variable naming a file that is not there is a missing snapshot, never a fallback to another file.
+        process.env["DEVENV_TIER_SNAPSHOT"] = join(tmpdir(), "devenv-no-such-dir", "tiers.json");
+        expect(failure(() => tiers.loadSnapshot()).kind).toBe("missing");
+        // An empty value is the same as unset: the guard's own file answers (or is missing), never the variable's.
+        process.env["DEVENV_TIER_SNAPSHOT"] = "";
+        const viaDefault = ((): unknown => {
+          try {
+            return Object.keys(tiers.loadSnapshot().commands);
+          } catch (e) {
+            return (e as TierError).kind;
+          }
+        })();
+        expect(viaDefault).not.toEqual(["only"]);
+      } finally {
+        if (prev === undefined) delete process.env["DEVENV_TIER_SNAPSHOT"];
+        else process.env["DEVENV_TIER_SNAPSHOT"] = prev;
+      }
+    });
+  });
+
   it("every malformed shape is 'invalid', naming what is wrong", () => {
     const bad: Array<[string, string, RegExp]> = [
       ["not JSON", "{ nope", /not valid JSON/],
@@ -103,11 +101,17 @@ describe("guard/tiers: loading the snapshot fails closed", () => {
       ["entry not an object", snapshot({ x: "read-only" }), /'x' is not an object/],
       ["tier outside the vocabulary", snapshot({ x: { ...entry, tier: "Read-Only" } }), /tier 'Read-Only'/],
       ["no tier", snapshot({ x: { layer: "builtin" } }), /tier 'undefined'/],
-      ["unknown layer", snapshot({ x: { ...entry, layer: "manifest" } }), /layer 'manifest'/],
+      ["unknown layer", snapshot({ x: { ...entry, layer: "bogus" } }), /layer 'bogus'/],
       ["forms not a list", snapshot({ x: { ...entry, "read-only-forms": "log" } }), /read-only-forms is not a list/],
       ["value flags with a number", snapshot({ x: { ...entry, valueFlags: [1] } }), /valueFlags is not a list/],
       ["license not a list", snapshot({ x: { ...entry, "restricted-to": "a" } }), /restricted-to is not a list/],
       ["route not a string", snapshot({ x: { ...entry, route: 1 } }), /route is not a string/],
+      ["grantable not a boolean", snapshot({ x: { ...entry, grantable: "yes" } }), /grantable is not a boolean/],
+      ["forms not a list", snapshot({ x: { ...entry, forms: "a" } }), /invalid forms: forms must be a list/],
+      ["a form with no tier", snapshot({ x: { ...entry, forms: [{ form: "a" }] } }), /the form 'a' has no tier/],
+      ["a form with an unknown key", snapshot({ x: { ...entry, forms: [{ form: "a", tier: "prohibited", note: "n" }] } }), /unknown key 'note'/],
+      ["a form that does not parse", snapshot({ x: { ...entry, forms: [{ form: "--a", tier: "prohibited" }] } }), /must start with a subcommand word/],
+      ["forms on a destructive entry", snapshot({ x: { ...entry, tier: "destructive", forms: [{ form: "a", tier: "read-only" }] } }), /never demotes/],
       ["egress not a boolean", snapshot({ x: { ...entry, egress: "yes" } }), /egress is not a boolean/],
       [
         "a read form that does not parse",
@@ -197,185 +201,5 @@ describe("guard/tiers: resolving", () => {
   it("missing or odd arguments never throw", () => {
     expect(tiers.resolve(snap, "git", undefined as unknown as string[])?.tier).toBe("prohibited");
     expect(tiers.resolve(snap, undefined as unknown as string, [])).toBeNull();
-  });
-});
-
-// ── parity with the TypeScript resolver ──────────────────────────────────────────
-
-/** Invocation shapes for one declared entry: generic ones, and ones derived from each of its read forms. */
-function shapesFor(forms: string[]): string[][] {
-  const shapes: string[][] = [
-    [],
-    ["--dry-run"],
-    ["--help"],
-    ["status"],
-    ["list"],
-    ["log"],
-    ["push"],
-    ["x", "y"],
-    ["-C", "x", "log"],
-    ["-c", "log", "push"],
-    ["-R", "o/r", "issue", "view"],
-    ["--", "push"],
-    ["--dry-run", "x"],
-    ["x", "--dry-run"],
-  ];
-  for (const form of forms) {
-    const words = form.split(" ").filter((w) => w !== "");
-    const literals = words.filter((w) => !w.startsWith("-") && !w.startsWith("[") && w !== "<arg>" && w !== "..." );
-    const required = words.filter((w) => w.startsWith("-"));
-    const optional = words.filter((w) => w.startsWith("[-")).map((w) => w.slice(1, -1));
-    const hasArg = words.includes("<arg>");
-    const hasRest = words.includes("...");
-    if (literals.length === 0) {
-      // A bare flag form (--dry-run): exercised in front of and behind a positional.
-      shapes.push([form], [form, "x"], ["x", form], [form, "--other"]);
-      continue;
-    }
-    const base = [...literals, ...required];
-    const extra = hasArg ? ["a"] : hasRest ? ["a", "b"] : [];
-    shapes.push(
-      [...literals, ...required, ...extra],
-      [...literals, ...extra, ...required],
-      [...literals, ...required, ...extra, "--unlisted"],
-      [...literals, ...required, ...extra, "extra-positional"],
-      [...literals, ...required.slice(1), ...extra],
-      [...literals],
-      [...literals, "--"],
-      [...literals, "--", ...extra],
-      ["-C", "dir", ...base, ...extra],
-      ["-c", "log", ...base, ...extra],
-      [...base, ...extra].map((w, i) => (i === literals.length && w.startsWith("-") ? `${w}=v` : w)),
-    );
-    for (const o of optional) shapes.push([...literals, ...required, o, ...extra], [...literals, ...required, `${o}=v`, ...extra]);
-    if (optional.length > 0) shapes.push([...literals, ...required, ...optional, ...extra]);
-  }
-  return shapes;
-}
-
-interface Difference {
-  name: string;
-  args: string[];
-  ts: Resolution | null;
-  cjs: Resolution | null;
-}
-
-function differences(snapshot: TierSnapshot, invocations: Array<[string, string[]]>): Difference[] {
-  const out: Difference[] = [];
-  for (const [name, args] of invocations) {
-    const a = ts(name, args);
-    const b = tiers.resolve(snapshot, name, args);
-    if (JSON.stringify(a, Object.keys(a ?? {}).sort()) !== JSON.stringify(b, Object.keys(b ?? {}).sort())) {
-      out.push({ name, args, ts: a, cjs: b });
-    }
-  }
-  return out;
-}
-
-const showDifferences = (d: Difference[]): string =>
-  d
-    .slice(0, 10)
-    .map((x) => `${x.name} ${JSON.stringify(x.args)}\n  ts:  ${JSON.stringify(x.ts)}\n  cjs: ${JSON.stringify(x.cjs)}`)
-    .join("\n");
-
-function declaredInvocations(snapshot: TierSnapshot): Array<[string, string[]]> {
-  const out: Array<[string, string[]]> = [];
-  for (const [name, e] of Object.entries(snapshot.commands)) {
-    for (const args of shapesFor(e["read-only-forms"] ?? [])) out.push([name, args]);
-  }
-  for (const name of ["no-such-command", "ls", "constructor", "__proto__", "toString"]) out.push([name, []], [name, ["--dry-run"]]);
-  return out;
-}
-
-describe("guard/tiers: equal to the TypeScript resolver", () => {
-  it("over every declared name and every invocation shape derived from its read forms", () => {
-    const snapshot = tiers.loadSnapshot();
-    const invocations = declaredInvocations(snapshot);
-    expect(invocations.length).toBeGreaterThan(3000);
-    const d = differences(snapshot, invocations);
-    expect(d, showDifferences(d)).toEqual([]);
-  });
-
-  it("over a populated organization layer: org entries win, demote on both grammars, carry egress", () => {
-    const dir = mkdtempSync(join(tmpdir(), "guard-tiers-org-"));
-    const prev = process.env["DEVENV_ORG_DESCRIPTORS"];
-    try {
-      const fixture = join(dir, "org.yaml");
-      writeFileSync(
-        fixture,
-        [
-          "commands:",
-          "  - name: jq",
-          "    tier: mutating",
-          "    read-only-forms: ['--dry-run']",
-          "  - name: kube-pod-scale",
-          "    tier: prohibited",
-          "    route: org-scaler",
-          "    valueFlags: ['--ctx']",
-          "    read-only-forms: ['get', 'config get [--output] ...']",
-          "  - name: git",
-          "    tier: prohibited",
-          "    route: org-git-route",
-          "    egress: true",
-          "    valueFlags: ['-C']",
-          "    read-only-forms: ['status', 'branch --list [-a] ...']",
-          "  - name: cloudctl",
-          "    tier: restricted",
-          "    restricted-to: [devenv-operate]",
-          "    egress: true",
-        ].join("\n"),
-      );
-      process.env["DEVENV_ORG_DESCRIPTORS"] = fixture;
-      const snapshot = generatedTierSnapshot();
-      expect(snapshot.commands["git"]?.layer).toBe("org");
-      expect(snapshot.commands["jq"]?.layer).toBe("org");
-      const loaded = tiers.validateSnapshot(JSON.parse(JSON.stringify(snapshot)), "org fixture");
-      const d = differences(loaded, declaredInvocations(loaded));
-      expect(d, showDifferences(d)).toEqual([]);
-      // Spot checks, so the comparison above is not vacuous.
-      expect(tiers.resolve(loaded, "git", ["status"])?.tier).toBe("read-only");
-      expect(tiers.resolve(loaded, "git", ["log"])).toMatchObject({ tier: "prohibited", route: "org-git-route", egress: true });
-      expect(tiers.resolve(loaded, "jq", ["--dry-run"])?.tier).toBe("read-only");
-      expect(tiers.resolve(loaded, "cloudctl", [])).toMatchObject({ tier: "restricted", license: ["devenv-operate"] });
-    } finally {
-      if (prev === undefined) delete process.env["DEVENV_ORG_DESCRIPTORS"];
-      else process.env["DEVENV_ORG_DESCRIPTORS"] = prev;
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("over every invocation the replay corpus contains", () => {
-    const snapshot = tiers.loadSnapshot();
-    const seen = new Map<string, [string, string[]]>();
-    const lines = readFileSync(CORPUS, "utf8").split("\n").filter((l) => l.trim() !== "");
-    for (const line of lines) {
-      const record = JSON.parse(line) as { command?: string };
-      if (typeof record.command !== "string") continue;
-      for (const inv of parseCommand(record.command).invocations) {
-        if (typeof inv.program !== "string") continue;
-        seen.set(JSON.stringify([inv.program, inv.args]), [inv.program, inv.args]);
-      }
-    }
-    const invocations = [...seen.values()];
-    expect(invocations.length).toBeGreaterThan(2000);
-    // The corpus must reach the grammar being proven: real git reads and writes.
-    expect(invocations.filter(([n]) => n === "git").length).toBeGreaterThan(200);
-    const d = differences(snapshot, invocations);
-    expect(d, showDifferences(d)).toEqual([]);
-  });
-
-  it("the comparison itself detects a difference (it is not vacuous)", () => {
-    const snapshot = JSON.parse(JSON.stringify(tiers.loadSnapshot())) as TierSnapshot;
-    const git = snapshot.commands["git"];
-    if (git === undefined || git["read-only-forms"] === undefined) throw new Error("git entry missing");
-    git["read-only-forms"] = git["read-only-forms"].filter((f) => f !== "log");
-    const d = differences(snapshot, [["git", ["log"]], ["git", ["status"]]]);
-    expect(d.map((x) => x.args)).toEqual([["log"]]);
-    // And a changed tier, route or license is caught the same way.
-    const retiered = JSON.parse(JSON.stringify(tiers.loadSnapshot())) as TierSnapshot;
-    const commit = retiered.commands["repo-commit"];
-    if (commit === undefined) throw new Error("repo-commit entry missing");
-    commit["restricted-to"] = ["someone-else"];
-    expect(differences(retiered, [["repo-commit", []]]).length).toBe(1);
   });
 });
