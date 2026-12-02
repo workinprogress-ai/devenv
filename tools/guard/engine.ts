@@ -25,10 +25,12 @@
 import { readFileSync, realpathSync, writeSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import type { Grant } from "./grants.ts";
 import type { Observation, RuleContext, RuleModule } from "./rule.ts";
 import type { Policy } from "./policy-schema.ts";
 import type { RealPath, Workspace } from "./scope.ts";
 import type { Snapshot } from "./tiers.ts";
+import type * as GrantsModule from "./grants.ts";
 import type * as ObserveModule from "./observe.ts";
 import type * as ParseModule from "./parse.ts";
 import type * as PolicySchemaModule from "./policy-schema.ts";
@@ -54,6 +56,7 @@ export interface RunOptions {
   policy?: Policy;
   tiers?: Snapshot;
   tiersFile?: string;
+  grants?: Grant[];
   workspace?: Workspace | null;
   realpath?: RealPath;
   rules?: RuleModule[];
@@ -85,6 +88,18 @@ function dialectOf(payload: unknown): "snake" | "camel" | null {
   if ("tool_name" in payload || "tool_input" in payload) return "snake";
   if ("toolName" in payload || "toolArgs" in payload) return "camel";
   return null;
+}
+
+/** The user's valid grants right now. A file that cannot be read, or a store that will not load,
+ *  grants nothing and never denies by itself: the command is judged as if no grant existed. */
+function grantsNow(options: RunOptions): Grant[] {
+  if (options.grants !== undefined) return options.grants;
+  try {
+    const store = require("./grants.ts") as typeof GrantsModule;
+    return store.readGrants(store.grantsPath(process.env));
+  } catch {
+    return [];
+  }
 }
 
 /** Judge one parsed payload. Throws on internal failure; run() turns that into a deny. */
@@ -157,7 +172,7 @@ export function decide(payload: unknown, options: RunOptions): Decision {
   const scope = { workspace, startDir: typeof payload["cwd"] === "string" ? payload["cwd"] : undefined, policy: policy.scope, realpath };
 
   const rules = options.rules !== undefined ? options.rules : RULE_MODULES.map((m) => require(m) as RuleModule);
-  const ctx: RuleContext = { policy, command, tiers, scope, observed };
+  const ctx: RuleContext = { policy, command, tiers, grants: grantsNow(options), scope, observed };
   for (const rule of rules) {
     const verdict = rule.evaluate(parsed.invocations, ctx);
     if (verdict !== null && verdict !== undefined) {

@@ -285,6 +285,52 @@ measure how much work depends on it before deciding on anything stricter.
 - **Never part of the verdict.** The hook writes the log after it has answered, and every
   failure in it is swallowed.
 
+## Grants
+
+A prohibited command can be opened for a while, by the **user only**. A grant is a
+situational decision, not a standing property of a skill, so the hook never needs to know
+which skill is calling: it checks the grant file, not the caller.
+
+- **Who grants.** The user, with `guard-grant UNIT [DURATION]` from a terminal
+  ([Tooling-Standards](Tooling-Standards.md) has its output and exit codes). It refuses
+  without a terminal, shows the unit and the duration, and writes only after the unit is typed
+  back. An agent cannot run it: the guard refuses it (below).
+- **Units.** One whole command (`kubectl`), which opens every prohibited use of it, or one
+  declared form (`az pipelines`), which opens only that form. The unit must be `prohibited`
+  and `grantable` in the descriptors, resolved through the shared resolver; `git` is not
+  grantable, and a unit that is not exactly what the descriptors refuse is refused.
+- **Expiry.** Time only, no use count: 30 minutes by default, 4 hours at most.
+  `guard-grant --list` shows what is in force and `guard-grant --revoke UNIT` removes a grant.
+- **Where.** One file per user, `${XDG_STATE_HOME:-~/.local/state}/devenv/guard-grants.json`,
+  beside the observe log, private to the user.
+- **What the engine does.** It reads the file on every call and keeps only grants of one unit
+  with an expiry in the future and within the ceiling; a missing, unreadable or malformed file
+  grants nothing, and never denies anything by itself. A valid grant allows its unit only if
+  the descriptors still mark it grantable, and each granted use is written to the observe log
+  with the kind `granted`. A granted command is allowed, not auto-approved: prohibited commands
+  are never in the auto-approve list, so the host's own approval step still applies.
+- **The deny text** carries one line telling the session not to reproduce a denied command
+  through a script, an alias or an interpreter, and, for a grantable unit, the exact
+  `guard-grant` command to hand the user. For a command that is not grantable it asks the user
+  to run the command themselves.
+
+Three hard-coded invariants protect the mechanism, and they are the only command-specific
+code in the guard (no command, `git` included, is special-cased beyond them):
+
+1. The engine refuses `guard-grant` from every agent call, independent of the descriptors and
+   of any grant. A word that names it (by any file name, with or without a script extension)
+   is refused unless the program only reads or inspects its arguments (`cat`, `rg`, `ls`,
+   `eslint`, ...), so reading its source is fine and copying or launching it is not. Writing
+   the grants file by a redirection, or handing its path to a program that does not only read,
+   is refused the same way.
+2. `guard-grant` refuses without a terminal and an explicit confirmation of unit and duration.
+3. The engine validates every grant it reads and ignores the invalid ones.
+
+**Accepted risk.** A grant is visible to every session of the same user on the machine for its
+lifetime. The 30-minute default, the 4-hour ceiling, `--revoke`, the host's per-call approval
+and the observe log limit it. Binding a grant to one session is the contingency if that proves
+too loose.
+
 ## What the guard is, and is not
 
 The guard prevents accidents: a session that reaches for a raw mutation or a provider CLI
@@ -311,8 +357,13 @@ the suite fails the day one starts to be denied. The families:
   is not carried into the next.
 - **Wrapper list.** The parser unwraps the wrappers it knows. A wrapper it does not know
   runs its payload unseen.
-- **Temporary permission.** The guard cannot give a skill leave to use a prohibited
-  command for a while; a prohibited command is denied whoever asks.
+- **What grants do not cover.** The grant tool is refused when it is a command or a word of
+  one (by any path, through `node`, `env`, `bash -c`, a chain or a heredoc). It is not
+  refused when its name is assembled at run time (`node -e`, a glob), when a script file
+  runs it, or when the grants file is edited through a file-edit tool the guard never
+  sees. What holds then is the tool's own terminal and typed-confirmation gate, and the
+  engine ignoring any grant that is expired, over the ceiling, not of one unit or not
+  grantable.
 - **Host coverage.** Only terminal tool calls are judged. File edits, and anything a host
   exposes through another tool, are out of scope.
 

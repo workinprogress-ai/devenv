@@ -453,6 +453,18 @@ name at lookup time is an explicit "unknown", never a silent default tier.
 
 Consumers: `command-tier NAME` (the universal tier oracle — resolves a command's tier wherever it is declared: devenv's own commands first, then the cloned repos' `.devenv/manifest.yaml` layer, subcommand-aware for multi-verb executables such as `srs`; `command-tier NAME -- ARGS` resolves the effective tier for a concrete invocation; `--list` prints both layers) and `lib/domain/command-descriptors.ts` (`resolveTier`, `commandTier`, `effectiveTier`, `allCommandDescriptors`; it reads and merges the descriptor layers and picks the answering layer) with `lib/domain/tier-resolve.ts` (the one resolver: given the answering entry, its layer and an invocation it returns the tier, route and license; it imports nothing and reads no file, so the command guard resolves through the same function over the tier snapshot, which carries the manifest layer too; in that layer a subcommand is a one-word form and may demote below a destructive or restricted executable) and `lib/domain/repo-manifests.ts` (the manifest reader). Precedence mirrors the devenvrc PATH rule: a repo tool never shadows a devenv tool of the same name. A tier answer changes with what is cloned — correct by construction, since only cloned tools can run. An unmanifested extension command is an explicit unknown (the pattern-judgment lane) and a census-gap signal. The operate skill consumes the oracle through `ops-orient`, which reads both layers and the `[ops]` config to emit the toolbox map. The operate skill's execution-plan lane also consumes the oracle through `tier-gate` (`check` / `delta` / `state` over `lib/domain/tier-gate.ts` + `lib/domain/run-ledger.ts`): its plan-approval gate classifies planned actions against the destructive/restricted/prohibited tiers — one danger vocabulary, no second definition — and diffs a proposed plan against a run ledger's approved set (the re-gate delta: benign edits never re-gate; new dangerous actions and changed args on gated commands do). `tier-gate` is read-only by design; the writing session owns the run-ledger file.
 
+**`guard-grant` output and exit codes.** `guard-grant UNIT [DURATION]` is the user's
+tool for opening one prohibited, grantable command or form of the command guard
+for a bounded time (`30m`, `2h`, `90s`; default thirty minutes, at most four
+hours). It refuses without a terminal and writes only after the unit is typed
+back at the prompt. `--list` shows the grants in force and `--revoke UNIT`
+removes one; neither needs a terminal. A grant success prints `granted: UNIT
+until <time>`. Exit codes: `0` done; `1` refused, nothing written (no terminal,
+not confirmed, the unit is undeclared, not prohibited, not a declared form or not
+grantable); `2` usage (an unknown option, a missing unit, an unreadable duration
+or one over the ceiling). The unit is resolved through the same resolver the guard
+answers through, so a form grant is checked against the same `forms` data.
+
 **`command-tier` output and exit codes.** A resolved command prints
 `tier<TAB>source<TAB>matched`, followed by a `license` or `route` column when the
 tier carries one and a trailing `egress` column when the command carries network
