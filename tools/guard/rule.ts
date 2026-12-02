@@ -3,6 +3,7 @@
 // A rule module exports { name, evaluate(invocations, ctx) }; evaluate returns null to
 // pass or { reason } to deny. Types only: nothing here exists at run time.
 
+import type { Grant } from "./grants.ts";
 import type { Invocation } from "./parse.ts";
 import type { Policy } from "./policy-schema.ts";
 import type { ScopeContext } from "./scope.ts";
@@ -20,6 +21,8 @@ export interface RuleContext {
   policy: Policy;
   command: string;
   tiers: Snapshot;
+  /** The user's valid grants right now; absent means none. */
+  grants?: readonly Grant[];
   scope: ScopeContext;
   observed: Observation[];
 }

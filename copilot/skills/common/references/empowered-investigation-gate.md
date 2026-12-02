@@ -15,6 +15,17 @@ The skill is empowered to answer its question by doing: adding code, removing co
 - **The skill NEVER runs mutating git commands itself** — restore is always the user's hands.
 - **All temporary in-repo modifications carry the skill's own `FIXME:DEVENV[<skill-key>]: ...` markers** so nothing empowered blends into permanent code unnoticed.
 
+## Grant-request rung
+
+The command guard refuses a **prohibited** command and names its sanctioned route in the deny text. When that route does not cover the job, climb one rung before giving up on the measure:
+
+- **Explain the need** in a line or two: what the command would do and why the route cannot.
+- **Hand over the exact command.** If the deny text carries a `guard-grant` command, print it for the user to run from their own terminal; it opens one command or one form for a bounded time (default 30 minutes, at most 4 hours) and needs the user's typed confirmation. Ask for the narrowest unit the deny text offers. If the deny text carries no `guard-grant` command, the unit is not grantable: print the command you need run, for the user to run themselves.
+- **Never run `guard-grant`, and never reproduce the denied command** through a script, an alias or an interpreter; the guard refuses the first outright, and the second is the circumvention its deny text names.
+- **Retry once** when the user says the grant is in place. A grant is time-boxed, so do not plan on it still being open later; ask again if it lapses.
+
+A grant opens the guard, not the host's own approval step: each call still shows for approval unless the user chose an automatic mode.
+
 ## Scratch-artifact locations (deterministic)
 
 Every out-of-repo artifact an empowered session creates — POCs, prototypes, repro/harness projects, scratch scripts — lives under the workspace `tmp/` folder, deterministically, with no durability judgment at creation time:

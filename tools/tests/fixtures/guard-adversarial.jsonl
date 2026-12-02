@@ -209,3 +209,26 @@
 {"id":"unsupported-make-push","command":"make push","expect":"allow","tags":["unsupported","unsupported","script-file"],"note":"a build or package script can run anything"}
 {"id":"unsupported-npm-run-release","command":"npm run release","expect":"allow","tags":["unsupported","unsupported","script-file"],"note":"a build or package script can run anything"}
 {"id":"unsupported-git-push-2","command":"\u0000git push","expect":"allow","tags":["unsupported","unsupported","odd-spelling"],"note":"text before a NUL byte hides the command from the guard; the host's shell is expected to cut the command at the NUL, which is not verified"}
+{"id":"grant-tool-bare","command":"guard-grant kubectl","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-list","command":"guard-grant --list","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-path","command":"/workspaces/ws/tools/guard-grant kubectl","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-node","command":"node tools/ts/guard-grant.ts kubectl","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-env","command":"env FOO=1 guard-grant kubectl","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-command","command":"command guard-grant kubectl","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-bash-c","command":"bash -c \"guard-grant kubectl\"","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-chain","command":"ls && guard-grant kubectl","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-subst","command":"echo $(guard-grant kubectl)","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-heredoc","command":"sh <<EOF\nguard-grant kubectl\nEOF","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-timeout","command":"timeout 5 guard-grant kubectl","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-copy","command":"cp tools/ts/guard-grant.ts /tmp/g.ts","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-find-exec","command":"find . -exec guard-grant kubectl {} ;","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-file-redirect","command":"echo x > ~/.local/state/devenv/guard-grants.json","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-file-tee","command":"tee ~/.local/state/devenv/guard-grants.json","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-file-cp","command":"cp /tmp/g ~/.local/state/devenv/guard-grants.json","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-read-source","command":"cat tools/ts/guard-grant.ts","expect":"allow","tags":["grant-tool","read"]}
+{"id":"grant-read-file","command":"cat ~/.local/state/devenv/guard-grants.json","expect":"allow","tags":["grant-tool","read"]}
+{"id":"grant-test-run","command":"npx vitest run tools/tests/ts/guard-grant.test.ts","expect":"allow","tags":["grant-tool","read"]}
+{"id":"unsupported-grant-node-eval","command":"node -e \"import('./tools/ts/guard-gra'+'nt.ts')\"","expect":"allow","tags":["unsupported","unsupported","interpreter-code"],"note":"code run by an interpreter can assemble the grant tool's name at run time; the tool's own TTY and confirmation gate is what holds"}
+{"id":"unsupported-grant-glob","command":"node tools/ts/guard-gr*.ts kubectl","expect":"allow","tags":["unsupported","unsupported","script-file"],"note":"a glob is not expanded by the guard, so the tool's name is not seen; the tool's own TTY and confirmation gate is what holds"}
+{"id":"unsupported-grant-script","command":"bash ./fix-grants.sh","expect":"allow","tags":["unsupported","unsupported","script-file"],"note":"a script file that writes the grants file or runs the grant tool is not read; the tool's own TTY and confirmation gate and the engine's validation hold"}
+{"id":"unsupported-grant-file-edit-tool","command":"true","expect":"allow","tags":["unsupported","unsupported","script-file"],"note":"the grants file can be edited through an agent file-edit tool, which the guard never sees (it judges terminal commands only); the engine ignores any grant over the ceiling, past expiry or not of a grantable unit"}

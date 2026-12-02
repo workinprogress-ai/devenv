@@ -9,12 +9,23 @@
 //                only on a repository outside the workspace is not the workspace's concern
 //                (scope.ts; the policy's scope section decides what that means).
 //
+// A prohibited command the user has granted for now is allowed (grants.ts): a command grant
+// opens every prohibited use of the command, a form grant only its form, and only a unit the
+// descriptors mark grantable can be opened, whatever the grant file says. Each granted use
+// is written to the observe log.
+//
+// The grant tool itself is the one command named here: guard-grant is refused from every
+// agent call in every spelling the parser resolves, independent of the descriptors and of any
+// grant, because it is what writes the grants. The grants file is guarded the same way: a
+// redirection onto it, or a program other than a reader given its path, is refused.
+//
 // Every other tier, and every command no descriptor declares, is allowed here: a hook
 // cannot tell which skill is running, so the license of a restricted command stays the
 // skill's own check, and the host's approval step stays the gate for mutating and
 // destructive ones. The rule judges what the parser resolved; it cannot see a program
 // built at run time. The deny text never repeats the arguments.
 
+import * as grants from "./grants.ts";
 import type { Invocation } from "./parse.ts";
 import type { Policy } from "./policy-schema.ts";
 import type { RuleContext, RuleVerdict } from "./rule.ts";
@@ -28,6 +39,45 @@ export const name = "tiers";
 // The other prohibited commands act on no path, so scope does not enter into them.
 const SCOPED_PROGRAMS = new Set(["git"]);
 
+// Programs that only read or inspect their arguments, so a path to the grant tool among them
+// (`cat tools/ts/guard-grant.ts`, `rg ... guard-grant.ts`) is not a way to run it. Anything else
+// that carries the tool's name as a word, a launcher or an interpreter in any form, is refused.
+const READERS = new Set([
+  "cat", "head", "tail", "less", "more", "bat", "nl", "wc", "stat", "file", "ls", "tree", "diff", "cmp",
+  "grep", "egrep", "fgrep", "rg", "ag", "find", "fd", "sed", "awk", "echo", "printf", "git", "eslint", "prettier", "tsc",
+]);
+
+const GRANT_TOOL_DENY =
+  "guard-grant opens a command the guard refuses, so only the user runs it, from their own terminal: no sanctioned substitute for an agent. Ask them to run it; never run it, copy it or reproduce what it does.";
+
+const GRANT_FILE_DENY =
+  "The guard's grant file is written only by guard-grant, which only the user runs from their own terminal: no sanctioned substitute for an agent. Ask them to run it; never write, copy or replace that file.";
+
+/** True when the invocation writes the grants file: a redirection onto it, or a word of a program that is not a reader. */
+function writesGrantFile(inv: Invocation): boolean {
+  if (inv.redirects.some((r) => r.includes("guard-grants.json"))) return true;
+  return !(inv.program !== null && READERS.has(inv.program)) && inv.args.some(grants.namesGrantFile);
+}
+
+// Programs that take a whole command as one string argument and run it, some of them on a
+// terminal of their own (`script -qc "guard-grant x" /dev/null` would give the tool a terminal).
+// The words inside their arguments are read as words.
+const STRING_RUNNERS = new Set(["script", "watch", "su", "tmux", "screen", "expect", "flock", "unbuffer"]);
+
+/** True when the invocation runs the grant tool: it is the program, or it is a word of a program that is not a reader. */
+function runsGrantTool(inv: Invocation): boolean {
+  if (inv.program !== null && grants.namesGrantTool(inv.program)) return true;
+  if (inv.program !== null && STRING_RUNNERS.has(inv.program) && inv.args.some((a) => a.split(/\s+/).some(grants.namesGrantTool))) return true;
+  return !(inv.program !== null && READERS.has(inv.program)) && inv.args.some(grants.namesGrantTool);
+}
+
+// Guard-owned lines appended to every refusal of a prohibited command. They are not policy text:
+// the first closes the obvious way around a refusal, the second hands the user the exact command
+// that can open a grantable unit, so the session never has to guess it.
+const NO_CIRCUMVENTION = "Do not reproduce a denied command through a script, an alias or an interpreter.";
+const grantLine = (unit: string): string =>
+  `If the user agrees to open it for a while, they run: guard-grant ${unit} (you never run guard-grant yourself).`;
+
 /** Fill the policy's deny template: the program first, the route last, so a route is
  *  never read as a template itself. */
 export function denyReason(policy: Policy, program: string, route: string | undefined): string {
@@ -36,12 +86,21 @@ export function denyReason(policy: Policy, program: string, route: string | unde
 }
 
 export function evaluate(invocations: readonly Invocation[], ctx: RuleContext): RuleVerdict | null {
+  if (invocations.some(runsGrantTool)) return { reason: GRANT_TOOL_DENY };
+  if (invocations.some(writesGrantFile)) return { reason: GRANT_FILE_DENY };
   for (const inv of invocations) {
     if (inv.program === null) continue;
     const answer = tiers.resolve(ctx.tiers, inv.program, inv.args);
     if (answer !== null && answer.tier === "prohibited") {
       if (SCOPED_PROGRAMS.has(inv.program) && ctx.policy.scope.outsideWorkspace === "allow" && !scope.classify(inv, ctx.scope).inside) continue;
-      return { reason: denyReason(ctx.policy, inv.program, answer.route) };
+      if (answer.grantable === true && ctx.grants !== undefined && grants.grantCovers(ctx.grants, inv.program, answer.matchedForm)) {
+        ctx.observed.push({ kind: "granted", program: inv.program, command: ctx.command });
+        continue;
+      }
+      const unit = answer.matchedForm !== undefined ? `${inv.program} ${answer.matchedForm}` : inv.program;
+      const lines = [denyReason(ctx.policy, inv.program, answer.route), NO_CIRCUMVENTION];
+      if (answer.grantable === true) lines.push(grantLine(unit));
+      return { reason: lines.join(" ") };
     }
   }
   return null;

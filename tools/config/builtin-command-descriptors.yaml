@@ -401,6 +401,9 @@ commands:
   - name: command-tier
     tier: read-only
     note: resolve a command's tier from this file
+  - name: guard-grant
+    tier: mutating
+    note: the user opens one prohibited command or form of the command guard for a bounded time (needs a terminal and a typed confirmation; the guard refuses every agent call to it)
   - name: tier-gate
     tier: read-only
     note: plan-approval gate for operate runs — classify planned actions, re-gate deltas, read run-ledger state (resolves and prints only)

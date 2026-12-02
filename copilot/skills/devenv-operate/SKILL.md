@@ -155,6 +155,8 @@ for short commands, scripts under `tmp/` opened in the editor for long
 sequences, outputs to files, and the explicit recorded user bypass for
 a single incident class — never a standing grant.
 
+When the command guard refuses a prohibited command and its route does not cover the job, follow the shared [grant-request rung](../common/references/empowered-investigation-gate.md#grant-request-rung): explain the need and print the exact `guard-grant` command (or the command itself, when not grantable) for the user to run; never run or work around it.
+
 Privileged surface rules: `kube-pod-exec` / `kube-pod-console` run
 commands *inside* a target — treat the executed command's nature as the
 risk, not the wrapper's tier alone (arbitrary execution in an upper
