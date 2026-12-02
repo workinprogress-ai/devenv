@@ -424,6 +424,26 @@ take positionals with only optional flags. Every form starts with a subcommand
 word; a malformed form makes its entry invalid. The full syntax is in the
 header of `tools/config/curated-command-descriptors.yaml`.
 
+**Per-form tiers.** An entry may carry a `forms:` list when one command needs a
+different answer per subcommand. Each item names a `form` in the grammar above and
+the `tier` of an invocation that matches it; a `prohibited` form also carries its own
+`route:` and an optional `grantable: true`. The most specific matching form answers
+(more literal words first, then a closed form over an open one, then the order
+written); when none matches, the entry's own tier answers. `az` is the shipped
+example: the entry is `mutating`, and its `pipelines`, `repos`, `boards` and `devops`
+forms are `prohibited`, each routed to the wrapper family that covers it, so `az vm list` keeps
+the mutating judgment lane while `az pipelines runs list` is refused with the route.
+`read-only-forms` stays as shorthand for forms with the tier `read-only`; a form never
+inherits a route or `grantable` from its entry. `grantable` is opt-in and sits on a
+`prohibited` entry or form: it records that a grant may open the command, and a
+prohibited command that does not say so is not grantable (`git` says
+`grantable: false` outright). Forms are validated like the rest of the entry: an unknown
+key, a form with no tier, a `route` or `grantable` on a form that is not `prohibited`, a
+form that does not parse, or any forms on a `restricted` or `destructive` entry (those
+never demote) make the entry invalid, so a lookup of it fails instead of answering.
+`command-tier` prints the refusing form and `grantable` or `not grantable` after a
+prohibited answer. The tier snapshot carries `forms` and `grantable`.
+
 Coverage is **enforced** by
 `tools/tests/ts/command-descriptors.test.ts`: every depth-1 executable in
 `tools/` must have a declaration, and every declaration must match a shipped
@@ -431,7 +451,7 @@ executable — an undeclared command is a merge-blocking gap, and an unknown
 name at lookup time is an explicit "unknown", never a silent default tier.
 **Adding a tool? Add its descriptor in the same change.**
 
-Consumers: `command-tier NAME` (the universal tier oracle — resolves a command's tier wherever it is declared: devenv's own commands first, then the cloned repos' `.devenv/manifest.yaml` layer, subcommand-aware for multi-verb executables such as `srs`; `command-tier NAME -- ARGS` resolves the effective tier for a concrete invocation; `--list` prints both layers) and `lib/domain/command-descriptors.ts` (`resolveTier`, `commandTier`, `effectiveTier`, `allCommandDescriptors`) with `lib/domain/repo-manifests.ts` (the manifest reader). Precedence mirrors the devenvrc PATH rule: a repo tool never shadows a devenv tool of the same name. A tier answer changes with what is cloned — correct by construction, since only cloned tools can run. An unmanifested extension command is an explicit unknown (the pattern-judgment lane) and a census-gap signal. The operate skill consumes the oracle through `ops-orient`, which reads both layers and the `[ops]` config to emit the toolbox map. The operate skill's execution-plan lane also consumes the oracle through `tier-gate` (`check` / `delta` / `state` over `lib/domain/tier-gate.ts` + `lib/domain/run-ledger.ts`): its plan-approval gate classifies planned actions against the destructive/restricted/prohibited tiers — one danger vocabulary, no second definition — and diffs a proposed plan against a run ledger's approved set (the re-gate delta: benign edits never re-gate; new dangerous actions and changed args on gated commands do). `tier-gate` is read-only by design; the writing session owns the run-ledger file.
+Consumers: `command-tier NAME` (the universal tier oracle — resolves a command's tier wherever it is declared: devenv's own commands first, then the cloned repos' `.devenv/manifest.yaml` layer, subcommand-aware for multi-verb executables such as `srs`; `command-tier NAME -- ARGS` resolves the effective tier for a concrete invocation; `--list` prints both layers) and `lib/domain/command-descriptors.ts` (`resolveTier`, `commandTier`, `effectiveTier`, `allCommandDescriptors`; it reads and merges the descriptor layers and picks the answering layer) with `lib/domain/tier-resolve.ts` (the one resolver: given the answering entry, its layer and an invocation it returns the tier, route and license; it imports nothing and reads no file, so the command guard resolves through the same function over the tier snapshot, which carries the manifest layer too; in that layer a subcommand is a one-word form and may demote below a destructive or restricted executable) and `lib/domain/repo-manifests.ts` (the manifest reader). Precedence mirrors the devenvrc PATH rule: a repo tool never shadows a devenv tool of the same name. A tier answer changes with what is cloned — correct by construction, since only cloned tools can run. An unmanifested extension command is an explicit unknown (the pattern-judgment lane) and a census-gap signal. The operate skill consumes the oracle through `ops-orient`, which reads both layers and the `[ops]` config to emit the toolbox map. The operate skill's execution-plan lane also consumes the oracle through `tier-gate` (`check` / `delta` / `state` over `lib/domain/tier-gate.ts` + `lib/domain/run-ledger.ts`): its plan-approval gate classifies planned actions against the destructive/restricted/prohibited tiers — one danger vocabulary, no second definition — and diffs a proposed plan against a run ledger's approved set (the re-gate delta: benign edits never re-gate; new dangerous actions and changed args on gated commands do). `tier-gate` is read-only by design; the writing session owns the run-ledger file.
 
 **`command-tier` output and exit codes.** A resolved command prints
 `tier<TAB>source<TAB>matched`, followed by a `license` or `route` column when the

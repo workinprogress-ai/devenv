@@ -3113,17 +3113,33 @@ githook backing scripts, CI-only checkers, lifecycle event entry points.
   descriptor layers, from one source of truth. The outputs are the entries of the registry in
   `lib/domain/descriptor-outputs.ts` (a new generated file is a new entry, not a new tool):
   `autoapprove` (the `chat.tools.terminal.autoApprove` entries in `.devcontainer/devcontainer.json`) and
-  `tier-snapshot` (the command guard's `tools/guard/tiers.json`: the resolved built-in, curated and
-  organization layers — one entry per command name from the layer that answers for it, carrying the
-  tier, route, license, egress mark, read-only forms and value flags; repo manifests are not in it).
-  `node tools/internal/devenv-generate-descriptor-outputs.ts --check` fails when an output drifted and
-  prints the one command to run; `--write` brings the drifted outputs in sync; `--only ID` limits a run
-  to one output. An output that is already in sync is never written (rewriting a watched file prompts a
-  container rebuild even when the bytes are identical), and the carrier's drift is its key set, not its
-  formatting. A descriptor file that cannot be read exits 6. The `devcontainer-json.test.ts` sync tests
-  assert generator ≡ carrier and generator ≡ snapshot. Invoked by a maintainer at
-  descriptor-PR time when the sync test reports drift — contract enforcement for the whole repo,
-  not a fork-replaceable preference, which is exactly why it sits outside the override chain.
+  `tier-snapshot` (the command guard's `tools/guard/tiers.json`: the resolved organization, built-in
+  and curated layers plus the cloned repos' manifest layer — one entry per command name from the layer
+  that answers for it (a manifest never answers for a name a higher layer declares, and a name two repos
+  declare is left out, as `command-tier` answers unknown for it), carrying the tier, route, grantable
+  mark, per-form tiers, license, egress mark, read-only forms and value flags, plus a digest of the
+  descriptor files and manifests it was built from). Cloning or updating a repo (`repo-get`,
+  `repo-create`, `repo-update-all`, `git-update`) refreshes it on exit; `DEVENV_NO_SNAPSHOT_REFRESH=1`
+  turns that off.
+  **Committed versus local outputs:** `autoapprove` is committed and has a drift test. `tier-snapshot`
+  is a **local** output: gitignored, never committed, and generated on each machine by the
+  `guard-snapshot` setup step at bootstrap and by `--write`, so it always matches the descriptor files
+  that machine has. A descriptor change takes effect in the guard after the next bootstrap or
+  `--write`. A plain `--check` skips local outputs (a clean checkout, such as CI, has none); naming
+  one with `--only tier-snapshot` checks it against the descriptor files, which is how a stale
+  snapshot is found. A missing snapshot makes the guard deny every command and name the command that
+  generates it. The guard suites never read the developer's snapshot: the vitest global setup
+  generates one into a temp directory and points `DEVENV_TIER_SNAPSHOT` at it for the run (the guard
+  reads the same variable the generator writes to, when no file is given).
+  `node tools/internal/devenv-generate-descriptor-outputs.ts --check` fails when a committed output
+  drifted and prints the one command to run; `--write` brings the drifted outputs in sync; `--only ID`
+  limits a run to one output. An output that is already in sync is never written (rewriting a watched
+  file prompts a container rebuild even when the bytes are identical), and the carrier's drift is its
+  key set, not its formatting. A descriptor file that cannot be read exits 6. The
+  `devcontainer-json.test.ts` sync tests assert generator ≡ carrier and exercise the snapshot's
+  generation, digest and staleness. Invoked by a maintainer at descriptor-PR time when the sync test
+  reports drift — contract enforcement for the whole repo, not a fork-replaceable preference, which is
+  exactly why it sits outside the override chain.
 - **`commit-action-check`** — commit-message trailer linter (TS body) run by the
   `commit-messages` CI job (`.github/workflows/test.yml`) and the
   `.husky/commit-msg` hook.

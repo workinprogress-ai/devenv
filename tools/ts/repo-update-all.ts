@@ -8,6 +8,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { refreshTierSnapshot } from "../lib/domain/tier-snapshot-refresh.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { logError } from "../lib/core/logging.ts";
@@ -116,7 +117,8 @@ function updateSingleRepo(repoName: string): Promise<number> {
     console.error(`[${repoName}] Starting update...`);
     // pipefail analogue: repo-get's exit status decides, never the sed pipe.
     const get = siblingInvocation("repo-get", []);
-    const child = spawn(get.command, get.args, { cwd: repoPath });
+    // Each repo-get would refresh the tier snapshot; this tool refreshes it once, at the end.
+    const child = spawn(get.command, get.args, { cwd: repoPath, env: { ...process.env, DEVENV_NO_SNAPSHOT_REFRESH: "1" } });
     // Both streams stream live through the [repo] prefixer (clone progress
     // visible; bash's sed-pipe equivalent).
     for (const stream of [child.stdout, child.stderr]) {
@@ -162,5 +164,8 @@ await new Promise<void>((resolveAll) => {
 
 console.error("");
 console.error(`All repositories processed in ${Math.round((Date.now() - startTime) / 1000)}s using ${parallelJobs} parallel jobs.`);
+
+// Repos were cloned or updated: refresh the command guard's tier snapshot once.
+refreshTierSnapshot();
 
 process.exit(exitCode);

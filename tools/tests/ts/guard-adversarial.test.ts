@@ -26,11 +26,11 @@ interface Decision {
   reason?: string;
   rule?: string;
 }
-const engine = require(join(GUARD_DIR, "engine.cjs")) as {
+const engine = require(join(GUARD_DIR, "engine.ts")) as {
   decide: (payload: unknown, options: unknown) => Decision;
   run: (input: string, options: unknown) => { exitCode: number; stdout: string };
 };
-const schema = require(join(GUARD_DIR, "policy-schema.cjs")) as { validateFixtureSet: (l: unknown) => string[] };
+const schema = require(join(GUARD_DIR, "policy-schema.ts")) as { validateFixtureSet: (l: unknown) => string[] };
 
 const fixtures: Fixture[] = readFileSync(FIXTURES, "utf8")
   .split("\n")

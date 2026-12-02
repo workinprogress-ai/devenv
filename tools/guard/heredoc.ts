@@ -1,4 +1,4 @@
-// heredoc.cjs — the command guard's heredoc rule: what reads a heredoc, and whether the
+// heredoc.ts — the command guard's heredoc rule: what reads a heredoc, and whether the
 // guard can see what it will run.
 //
 // A heredoc hands a body of text to the command that reads it, so the question is what
@@ -18,20 +18,21 @@
 // measure how much real work depends on them before deciding anything stricter. `deny`
 // refuses an interpreter heredoc, with instruction-style text; it never refuses a shell or a
 // data heredoc, and `other` is only ever observed. The observation carries the kind and the
-// program; the observe log (observe.cjs) redacts the command before it is written.
-//
-// CommonJS with no dependencies.
-"use strict";
+// program; the observe log (observe.ts) redacts the command before it is written.
 
-const { SHELLS } = require("./parse.cjs");
+import { SHELLS, type Invocation } from "./parse.ts";
+import type { Policy } from "./policy-schema.ts";
+import type { RuleContext, RuleVerdict } from "./rule.ts";
 
-const NAME = "heredoc";
+export type HeredocKind = "data" | "shell" | "interpreter" | "other";
+
+export const name = "heredoc";
 
 // `python3.12`, `node22` and `python3` are one family: compare names without a version suffix.
-const family = (name) => name.replace(/\d+(?:\.\d+)*$/, "");
+const family = (name: string): string => name.replace(/\d+(?:\.\d+)*$/, "");
 
 /** What reads this heredoc: "data" | "shell" | "interpreter" | "other". */
-function consumerKind(program, policy) {
+export function consumerKind(program: string, policy: Policy["heredoc"]): HeredocKind {
   if (SHELLS.has(program)) return "shell";
   if (policy.dataConsumers.includes(program)) return "data";
   const f = family(program);
@@ -40,12 +41,12 @@ function consumerKind(program, policy) {
 }
 
 /** The heredoc an invocation reads, classified; null when it reads none or its program is unknown. */
-function classify(inv, policy) {
+export function classify(inv: Invocation, policy: Policy["heredoc"]): { kind: HeredocKind; program: string } | null {
   if (inv.heredoc === null || inv.heredoc === undefined || inv.program === null) return null;
   return { kind: consumerKind(inv.program, policy), program: inv.program };
 }
 
-function evaluate(invocations, ctx) {
+export function evaluate(invocations: readonly Invocation[], ctx: RuleContext): RuleVerdict | null {
   const policy = ctx.policy.heredoc;
   for (const inv of invocations) {
     const c = classify(inv, policy);
@@ -57,5 +58,3 @@ function evaluate(invocations, ctx) {
   }
   return null;
 }
-
-module.exports = { name: NAME, evaluate, classify, consumerKind };

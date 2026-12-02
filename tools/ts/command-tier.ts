@@ -46,7 +46,9 @@ the effective tier — demoted on provider-declared read-only forms
 (restricted-to: the named skills); prohibited answers may carry the
 route (the sanctioned substitute for the job — the substitution
 chain). Output: tier + provenance + license/route when present, plus a
-trailing "egress" column when the command carries network data flow.
+trailing "egress" column when the command carries network data flow. A
+prohibited answer ends with the declared form that refused it (when a form
+did) and "grantable" or "not grantable".
 Unknown names exit 1 — an unjudged command, never a default tier.
 A layer or entry that cannot be read (unparseable file, invalid entry,
 tier word outside the vocabulary) exits 6 — distinct from unknown, so a
@@ -160,7 +162,12 @@ try {
         ? `\t${resolution.tier} → route: ${resolution.route}`
         : "";
   const egress = resolution.egress === true ? "\tegress" : "";
-  console.log(`${resolution.tier}\t${resolution.source}\t${resolution.matched}${extra}${egress}`);
+  // A refusal also says which declared form refused it and whether a grant may open it.
+  const refusal =
+    resolution.tier === "prohibited"
+      ? `${resolution.matchedForm !== undefined ? `\tform: ${resolution.matchedForm}` : ""}\t${resolution.grantable === true ? "grantable" : "not grantable"}`
+      : "";
+  console.log(`${resolution.tier}\t${resolution.source}\t${resolution.matched}${extra}${egress}${refusal}`);
 } catch (err) {
   console.error(errorMessage(err));
   process.exit(err instanceof DescriptorReaderError ? EXIT_READER_FAILURE : EXIT_GENERAL_ERROR);

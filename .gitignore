@@ -43,6 +43,8 @@ dotnet-install.*
 !/tools/config
 !/tools/fork/
 !/tools/guard/
+# the command guard's tier snapshot is generated on each machine (bootstrap, or the descriptor-outputs generator's --write)
+/tools/guard/tiers.json
 !/tools/git-hooks/
 !/tools/internal/
 !/tools/lib/

@@ -43,21 +43,21 @@ interface LogOptions {
   realpath?: (p: string) => string;
 }
 
-const heredoc = require(join(GUARD_DIR, "heredoc.cjs")) as {
+const heredoc = require(join(GUARD_DIR, "heredoc.ts")) as {
   name: string;
   classify: (inv: Invocation, policy: HeredocPolicy) => { kind: string; program: string } | null;
   consumerKind: (program: string, policy: HeredocPolicy) => string;
 };
-const observe = require(join(GUARD_DIR, "observe.cjs")) as {
+const observe = require(join(GUARD_DIR, "observe.ts")) as {
   writeObservations: (o: Observation[], opts?: LogOptions) => { written: number; skipped: string | null };
   redact: (o: Observation, now: Date) => { t: string; kind: string; program?: string; command: string | null };
   logPath: (env: Record<string, string>, home: string) => string;
   MAX_BYTES: number;
   MAX_SNIPPET: number;
 };
-const engine = require(join(GUARD_DIR, "engine.cjs")) as { run: (input: string, options?: Record<string, unknown>) => RunResult };
-const { parseCommand } = require(join(GUARD_DIR, "parse.cjs")) as { parseCommand: (text: string) => { invocations: Invocation[] } };
-const { loadPolicy } = require(join(GUARD_DIR, "policy-schema.cjs")) as { loadPolicy: () => Policy };
+const engine = require(join(GUARD_DIR, "engine.ts")) as { run: (input: string, options?: Record<string, unknown>) => RunResult };
+const { parseCommand } = require(join(GUARD_DIR, "parse.ts")) as { parseCommand: (text: string) => { invocations: Invocation[] } };
+const { loadPolicy } = require(join(GUARD_DIR, "policy-schema.ts")) as { loadPolicy: () => Policy };
 
 // The hook payload starts a session inside the workspace, so a prohibited git command in these
 // tests lands where the guard denies it.
@@ -162,7 +162,7 @@ describe("guard/heredoc: the policy's stance", () => {
   });
 
   it("the policy validator requires deny text that names the program", () => {
-    const schema = require(join(GUARD_DIR, "policy-schema.cjs")) as { validatePolicy: (p: unknown) => string[] };
+    const schema = require(join(GUARD_DIR, "policy-schema.ts")) as { validatePolicy: (p: unknown) => string[] };
     expect(schema.validatePolicy(loadPolicy())).toEqual([]);
     expect(schema.validatePolicy(policyWith((p) => (p.heredoc.denyText = ""))).join("\n")).toMatch(/heredoc\.denyText: must be a non-blank/);
     expect(schema.validatePolicy(policyWith((p) => (p.heredoc.denyText = "Not allowed."))).join("\n")).toMatch(/must contain \{program\}/);
@@ -316,7 +316,7 @@ describe("guard/observe: the redacted log, outside the repository", () => {
 
 describe("guard/observe: as a hook process", () => {
   const exec = (command: string, env: Record<string, string>): { status: number | null; stdout: string; stderr: string } => {
-    const r = spawnSync("node", [join(GUARD_DIR, "engine.cjs")], { input: claude(command), encoding: "utf8", env: { ...process.env, ...env } });
+    const r = spawnSync("node", [join(GUARD_DIR, "engine.ts")], { input: claude(command), encoding: "utf8", env: { ...process.env, ...env } });
     return { status: r.status, stdout: r.stdout, stderr: r.stderr };
   };
 
@@ -362,7 +362,7 @@ describe("guard/observe: as a hook process", () => {
 describe("guard/heredoc: against the replay corpus", () => {
   const present = existsSync(FIXTURE);
   it.runIf(present)("changes no decision in observe mode, and every heredoc consumer in it is classified", () => {
-    const corpus = require(join(GUARD_DIR, "replay-corpus.cjs")) as {
+    const corpus = require(join(GUARD_DIR, "replay-corpus.ts")) as {
       parseCorpus: (t: string) => { records: Array<{ command: string }> };
     };
     const { records } = corpus.parseCorpus(readFileSync(FIXTURE, "utf8"));

@@ -8,6 +8,7 @@
 // Requirements: Node >= 23.6 (native type-stripping execution)
 
 import { existsSync } from "node:fs";
+import { refreshTierSnapshot } from "../lib/domain/tier-snapshot-refresh.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { readLineStdin } from "../lib/core/stdin-line.ts";
 import { errorMessage } from "../lib/core/logging.ts";
@@ -66,6 +67,11 @@ try {
   console.error(USAGE_TEXT);
   process.exit(EXIT_MISUSE);
 }
+
+// A pull can change a repo's manifest or this workspace's descriptor layers, both of which the
+// command guard's tier snapshot is built from; refresh it however the run ends (a no-op when
+// nothing changed).
+process.on("exit", refreshTierSnapshot);
 
 if (git(["rev-parse", "--is-inside-work-tree"]).status !== 0) {
   fail("Error: This is not a Git repository. Please navigate to a valid Git repo and try again.");

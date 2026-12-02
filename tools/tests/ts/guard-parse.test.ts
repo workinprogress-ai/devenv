@@ -23,7 +23,7 @@ interface Parsed {
   invocations: Invocation[];
   problems: string[];
 }
-const parser = require(join(import.meta.dirname, "..", "..", "guard", "parse.cjs")) as {
+const parser = require(join(import.meta.dirname, "..", "..", "guard", "parse.ts")) as {
   parseCommand: (text: string, options?: { maxDepth?: number }) => Parsed;
   MAX_DEPTH: number;
 };

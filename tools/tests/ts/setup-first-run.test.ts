@@ -74,7 +74,7 @@ describe("setup (bootstrap handoff contract)", () => {
       "node-globals", "dotnet-tools", "repo-deps",
       "credentials", "bash-functions", "env-vars", "tool-symlinks",
       "devenvrc", "bashrc", "git-config", "copilot-instructions",
-      "claude-integration", "knowledge-sync", "engineering-sync",
+      "claude-integration", "guard-snapshot", "knowledge-sync", "engineering-sync",
       "directories", "nuget-sources", "npmrc", "custom-bootstrap", "cleanup",
     ];
     expect(lines).toEqual(expectedOrder);

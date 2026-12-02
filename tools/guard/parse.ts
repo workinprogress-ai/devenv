@@ -1,4 +1,4 @@
-// parse.cjs — a shell-aware command parser for the command guard.
+// parse.ts — a shell-aware command parser for the command guard.
 //
 // parseCommand(text) turns a command string into the ordered list of programs it
 // would run, so a rule can judge `git commit` however it is written: after a
@@ -7,7 +7,7 @@
 // A regular expression cannot do this; on a real command corpus a parser blocked
 // no valid command where a regex blocked several.
 //
-// CommonJS with no dependencies: it runs inside a host's hook process on every
+// No dependencies beyond Node's path module: it runs inside a host's hook process on every
 // terminal command, so it must be fast, and it must never throw or hang whatever
 // it is given. It reads text and returns data; it never runs anything.
 //
@@ -31,12 +31,82 @@
 //
 // Known limits, by design: shell functions and aliases defined elsewhere, `source`d
 // files, and a program name assembled at run time are not resolvable.
-"use strict";
+import { posix } from "node:path";
 
-const posix = require("node:path").posix;
+/** The cd in effect: null (none), { path }, or { unresolvable: true }. */
+export interface Cwd {
+  path?: string;
+  unresolvable?: true;
+}
 
-const MAX_DEPTH = 8;
-const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "ash", "fish", "csh", "tcsh"]);
+export interface Heredoc {
+  delimiter: string;
+  quoted: boolean;
+  body: string;
+}
+
+export interface Invocation {
+  program: string | null;
+  args: string[];
+  env: Record<string, string>;
+  cwd: Cwd | null;
+  wrappers: string[];
+  via: string[];
+  dynamic: boolean;
+  heredoc: Heredoc | null;
+  redirects: string[];
+}
+
+export interface ParseResult {
+  invocations: Invocation[];
+  problems: string[];
+}
+
+interface Sub {
+  text: string;
+  kind: string;
+}
+interface Word {
+  t: "word";
+  value: string;
+  quoted: boolean;
+  dynamic: boolean;
+  glob: boolean;
+  subs: Sub[];
+}
+interface HeredocRef extends Heredoc {
+  strip: boolean;
+}
+type Token =
+  | Word
+  | { t: "op"; v: string }
+  | { t: "redir"; op: string; fd: string }
+  | { t: "heredoc"; ref: HeredocRef; fd: string };
+interface Redir {
+  op: string;
+  fd: string;
+  target: Word | null;
+}
+/** What the builder carries for one command: its environment, wrappers, heredoc and redirections. */
+interface Base {
+  carry: string | null;
+  out: string | null;
+  env: Record<string, string>;
+  wrappers: string[];
+  via: string[];
+  heredoc: HeredocRef | null;
+  redirects: string[];
+}
+interface Ctx {
+  out: ParseResult;
+  maxDepth: number;
+  depth: number;
+  via: string[];
+  cwd: Cwd | null;
+}
+
+export const MAX_DEPTH = 8;
+export const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "ash", "fish", "csh", "tcsh"]);
 // Words that only shape control flow: skipped so the command after them is seen.
 const KEYWORDS = new Set(["if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "esac"]);
 // A segment that starts with these runs no command of its own.
@@ -50,7 +120,7 @@ const SUDO_SHORT_WITH_ARG = new Set(["u", "g", "h", "p", "C", "D", "r", "t", "T"
 // Each returns the index of the closing character, or -1 when it never closes.
 // ---------------------------------------------------------------------------
 
-function findBacktick(text, i) {
+function findBacktick(text: string, i: number): number {
   while (i < text.length) {
     if (text[i] === "\\") i += 2;
     else if (text[i] === "`") return i;
@@ -59,7 +129,7 @@ function findBacktick(text, i) {
   return -1;
 }
 
-function skipDouble(text, i) {
+function skipDouble(text: string, i: number): number {
   while (i < text.length) {
     const c = text[i];
     if (c === "\\") i += 2;
@@ -78,7 +148,7 @@ function skipDouble(text, i) {
 }
 
 /** i is just past an opening "(": return the index of its matching ")". */
-function scanParen(text, i) {
+function scanParen(text: string, i: number): number {
   let depth = 1;
   while (i < text.length) {
     const c = text[i];
@@ -107,7 +177,7 @@ function scanParen(text, i) {
 }
 
 /** i is just past "${": return the index of its matching "}". */
-function scanBrace(text, i) {
+function scanBrace(text: string, i: number): number {
   let depth = 1;
   while (i < text.length) {
     const c = text[i];
@@ -128,12 +198,12 @@ function scanBrace(text, i) {
 // Tokenizer
 // ---------------------------------------------------------------------------
 
-function newWord() {
+function newWord(): Word {
   return { t: "word", value: "", quoted: false, dynamic: false, glob: false, subs: [] };
 }
 
 /** text[i] === "$": append the expansion to word w; return the next index. */
-function dollar(text, i, w, problems) {
+function dollar(text: string, i: number, w: Word, problems: string[]): number {
   const nx = text[i + 1];
   if (nx === "(") {
     const arithmetic = text[i + 2] === "(";
@@ -165,7 +235,7 @@ function dollar(text, i, w, problems) {
 }
 
 /** text[i] === "`": append the backtick substitution to word w; return the next index. */
-function backtick(text, i, w, problems) {
+function backtick(text: string, i: number, w: Word, problems: string[]): number {
   const end = findBacktick(text, i + 1);
   w.dynamic = true;
   if (end === -1) {
@@ -180,10 +250,10 @@ function backtick(text, i, w, problems) {
 }
 
 /** Read a heredoc delimiter word starting at i: { value, quoted, end }. */
-function readDelimiter(text, i) {
+function readDelimiter(text: string, i: number): { value: string; quoted: boolean; end: number } {
   let value = "";
   let quoted = false;
-  while (i < text.length && !/[\s;|&()<>]/.test(text[i])) {
+  while (i < text.length && !/[\s;|&()<>]/.test(text[i] as string)) {
     const c = text[i];
     if (c === "'" || c === '"') {
       quoted = true;
@@ -207,7 +277,7 @@ function readDelimiter(text, i) {
 }
 
 /** Consume the bodies of the heredocs opened on the line that just ended. */
-function readHeredocBodies(text, i, pending, problems) {
+function readHeredocBodies(text: string, i: number, pending: HeredocRef[], problems: string[]): number {
   for (const ref of pending) {
     let body = "";
     let closed = false;
@@ -231,17 +301,17 @@ function readHeredocBodies(text, i, pending, problems) {
   return i;
 }
 
-function tokenize(text, problems) {
-  const tokens = [];
-  const pending = [];
+function tokenize(text: string, problems: string[]): Token[] {
+  const tokens: Token[] = [];
+  const pending: HeredocRef[] = [];
   const n = text.length;
-  let cur = null;
+  let cur: Word | null = null;
   let i = 0;
   const flush = () => {
     if (cur !== null) tokens.push(cur);
     cur = null;
   };
-  const op = (v) => tokens.push({ t: "op", v });
+  const op = (v: string): void => void tokens.push({ t: "op", v });
 
   while (i < n) {
     const c = text[i];
@@ -456,15 +526,15 @@ function tokenize(text, problems) {
 // Builder: tokens -> invocations
 // ---------------------------------------------------------------------------
 
-const isAssignment = (w) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(w.value);
+const isAssignment = (w: Word): boolean => /^[A-Za-z_][A-Za-z0-9_]*=/.test(w.value);
 
-function setEnv(env, w) {
+function setEnv(env: Record<string, string>, w: Word): void {
   const eq = w.value.indexOf("=");
   const key = w.value.slice(0, eq);
   if (key !== "__proto__") env[key] = w.value.slice(eq + 1);
 }
 
-function recurse(text, via, ctx) {
+function recurse(text: string, via: string, ctx: Ctx): void {
   if (ctx.depth + 1 > ctx.maxDepth) {
     const msg = `nesting deeper than ${ctx.maxDepth} levels: depth limit reached`;
     if (!ctx.out.problems.includes(msg)) ctx.out.problems.push(msg);
@@ -473,12 +543,12 @@ function recurse(text, via, ctx) {
   parseInto(text, { out: ctx.out, maxDepth: ctx.maxDepth, depth: ctx.depth + 1, via: ctx.via.concat([via]), cwd: ctx.cwd });
 }
 
-function scanSubs(w, ctx) {
+function scanSubs(w: Word, ctx: Ctx): void {
   for (const s of w.subs) recurse(s.text, s.kind, ctx);
 }
 
 /** Substitutions an unquoted heredoc body would run when the shell expands it. */
-function bodySubstitutions(body) {
+function bodySubstitutions(body: string): string[] {
   const found = [];
   let i = 0;
   while (i < body.length) {
@@ -505,12 +575,13 @@ function bodySubstitutions(body) {
   return found;
 }
 
-const baseName = (v) => v.slice(v.lastIndexOf("/") + 1);
+const baseName = (v: string): string => v.slice(v.lastIndexOf("/") + 1);
 
 /** Skip the options of a wrapper program; return the index of its command, or null for a lookup. */
-function skipWrapper(name, words, i, base, ctx) {
+function skipWrapper(name: string, words: Word[], i: number, base: Base, ctx: Ctx): number | null {
   let j = i + 1;
-  const v = (k) => words[k].value;
+  const w = (k: number): Word => words[k] as Word;
+  const v = (k: number): string => w(k).value;
   if (name === "command") {
     let query = false;
     while (j < words.length && /^-/.test(v(j))) {
@@ -524,15 +595,16 @@ function skipWrapper(name, words, i, base, ctx) {
       const t = v(j);
       if (t === "--") return j + 1;
       if (t === "-S" || t === "--split-string") {
-        if (words[j + 1] !== undefined) recurse(words[j + 1].value, "env-S", ctx);
+        const splitArg = words[j + 1];
+        if (splitArg !== undefined) recurse(splitArg.value, "env-S", ctx);
         return words.length;
       }
       if (t.startsWith("--split-string=") || (t.startsWith("-S") && t.length > 2)) {
         recurse(t.startsWith("--") ? t.slice("--split-string=".length) : t.slice(2), "env-S", ctx);
         return words.length;
       }
-      if (isAssignment(words[j])) {
-        setEnv(base.env, words[j]);
+      if (isAssignment(w(j))) {
+        setEnv(base.env, w(j));
         j++;
       } else if (/^-[uC]$/.test(t)) j += 2;
       else if (t.startsWith("-") && t.length > 1) j++;
@@ -544,13 +616,13 @@ function skipWrapper(name, words, i, base, ctx) {
     while (j < words.length) {
       const t = v(j);
       if (t === "--") return j + 1;
-      if (isAssignment(words[j])) {
-        setEnv(base.env, words[j]);
+      if (isAssignment(w(j))) {
+        setEnv(base.env, w(j));
         j++;
         continue;
       }
       if (!t.startsWith("-") || t === "-") break;
-      j += t.length === 2 && SUDO_SHORT_WITH_ARG.has(t[1]) ? 2 : 1;
+      j += t.length === 2 && SUDO_SHORT_WITH_ARG.has(t[1] as string) ? 2 : 1;
     }
     return j;
   }
@@ -571,7 +643,7 @@ function skipWrapper(name, words, i, base, ctx) {
       const t = v(j);
       if (t === "--") return j + 1;
       if (t.startsWith("--")) j += t.includes("=") || !XARGS_LONG_WITH_ARG.has(t) ? 1 : 2;
-      else j += t.length === 2 && XARGS_SHORT_WITH_ARG.has(t[1]) ? 2 : 1;
+      else j += t.length === 2 && XARGS_SHORT_WITH_ARG.has(t[1] as string) ? 2 : 1;
     }
     return j;
   }
@@ -582,7 +654,7 @@ function skipWrapper(name, words, i, base, ctx) {
 
 const WRAPPERS = new Set(["command", "builtin", "exec", "env", "sudo", "doas", "nohup", "setsid", "time", "timeout", "nice", "ionice", "stdbuf", "xargs"]);
 
-function record(ctx, base, program, dynamic, args) {
+function record(ctx: Ctx, base: Base, program: string | null, dynamic: boolean, args: string[]): void {
   ctx.out.invocations.push({
     program,
     args,
@@ -596,9 +668,9 @@ function record(ctx, base, program, dynamic, args) {
   });
 }
 
-function afterCd(args, ctx) {
+function afterCd(args: Word[], ctx: Ctx): void {
   let j = 0;
-  while (j < args.length && !args[j].dynamic && /^(?:--|-[PLe@]+)$/.test(args[j].value)) j++;
+  while (j < args.length && !(args[j] as Word).dynamic && /^(?:--|-[PLe@]+)$/.test((args[j] as Word).value)) j++;
   const t = args[j];
   if (t === undefined || t.dynamic || t.glob || t.value === "-" || t.value.startsWith("~")) {
     ctx.cwd = { unresolvable: true };
@@ -614,11 +686,11 @@ function afterCd(args, ctx) {
 }
 
 /** Find the script argument of `bash -c`: the first non-flag word after a flag cluster containing c. */
-function shellScript(args) {
+function shellScript(args: Word[]): Word | null {
   let wantsScript = false;
   for (let j = 0; j < args.length; j++) {
-    const a = args[j];
-    if (a.value === "--") return wantsScript && args[j + 1] ? args[j + 1] : null;
+    const a = args[j] as Word;
+    if (a.value === "--") return wantsScript && args[j + 1] ? (args[j + 1] ?? null) : null;
     if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(a.value)) wantsScript = true;
     else if (a.value === "-o" || a.value === "-O") j++;
     else if (/^[-+]/.test(a.value)) continue;
@@ -627,10 +699,10 @@ function shellScript(args) {
   return null;
 }
 
-function resolveWords(words, ctx, base) {
+function resolveWords(words: Word[], ctx: Ctx, base: Base): void {
   let i = 0;
   while (i < words.length) {
-    const w = words[i];
+    const w = words[i] as Word;
     const name = baseName(w.value);
     if (!w.dynamic && !w.quoted && KEYWORDS.has(w.value)) {
       i++;
@@ -647,7 +719,7 @@ function resolveWords(words, ctx, base) {
   }
   if (i >= words.length) return;
 
-  const w = words[i];
+  const w = words[i] as Word;
   const rest = words.slice(i + 1);
   const args = rest.map((x) => x.value);
   const glob = w.glob && !/^\[\[?$/.test(w.value);
@@ -674,9 +746,9 @@ function resolveWords(words, ctx, base) {
     }
   } else if (program === "find") {
     for (let j = 0; j < rest.length; j++) {
-      if (!/^-(?:exec|execdir|ok|okdir)$/.test(rest[j].value)) continue;
+      if (!/^-(?:exec|execdir|ok|okdir)$/.test((rest[j] as Word).value)) continue;
       let k = j + 1;
-      while (k < rest.length && rest[k].value !== ";" && rest[k].value !== "+") k++;
+      while (k < rest.length && (rest[k] as Word).value !== ";" && (rest[k] as Word).value !== "+") k++;
       const inner = rest.slice(j + 1, k);
       if (inner.length > 0) {
         resolveWords(inner, ctx, { carry: null, out: null, env: {}, wrappers: [], via: ctx.via.concat(["find-exec"]), heredoc: null, redirects: [] });
@@ -686,7 +758,7 @@ function resolveWords(words, ctx, base) {
   }
 }
 
-function emit(words, redirs, heredocRef, ctx, carry) {
+function emit(words: Word[], redirs: Redir[], heredocRef: HeredocRef | null, ctx: Ctx, carry: string | null): string | null {
   const base = {
     carry,
     out: null,
@@ -697,14 +769,14 @@ function emit(words, redirs, heredocRef, ctx, carry) {
     redirects: redirs.map((r) => `${r.fd}${r.op}${r.target === null ? "" : r.target.value}`),
   };
   let i = 0;
-  while (i < words.length && isAssignment(words[i])) {
-    setEnv(base.env, words[i]);
-    scanSubs(words[i], ctx);
+  while (i < words.length && isAssignment(words[i] as Word)) {
+    setEnv(base.env, words[i] as Word);
+    scanSubs(words[i] as Word, ctx);
     i++;
   }
   const rest = words.slice(i);
   if (rest.length === 0) return null;
-  const head = rest[0];
+  const head = rest[0] as Word;
   if (!head.dynamic && !head.quoted && SKIP_SEGMENT.has(head.value)) {
     for (const w of rest) scanSubs(w, ctx);
     return null;
@@ -717,14 +789,14 @@ function emit(words, redirs, heredocRef, ctx, carry) {
   return base.out;
 }
 
-function build(tokens, ctx) {
-  let words = [];
-  let redirs = [];
-  let heredocRef = null;
+function build(tokens: Token[], ctx: Ctx): void {
+  let words: Word[] = [];
+  let redirs: Redir[] = [];
+  let heredocRef: HeredocRef | null = null;
   let expectTarget = false;
-  let carry = null;
-  let lastOut = null;
-  const scopes = [];
+  let carry: string | null = null;
+  let lastOut: string | null = null;
+  const scopes: (Cwd | null)[] = [];
   const end = () => {
     lastOut = words.length > 0 || redirs.length > 0 || heredocRef !== null ? emit(words, redirs, heredocRef, ctx, carry) : null;
     words = [];
@@ -735,7 +807,7 @@ function build(tokens, ctx) {
   for (const t of tokens) {
     if (t.t === "word") {
       if (expectTarget) {
-        redirs[redirs.length - 1].target = t;
+        (redirs[redirs.length - 1] as Redir).target = t;
         expectTarget = false;
         scanSubs(t, ctx);
       } else words.push(t);
@@ -752,7 +824,7 @@ function build(tokens, ctx) {
     } else if (t.v === ")") {
       end();
       carry = null;
-      if (scopes.length > 0) ctx.cwd = scopes.pop();
+      if (scopes.length > 0) ctx.cwd = scopes.pop() as Cwd | null;
     } else {
       end();
       carry = t.v === "|" || t.v === "|&" ? lastOut : null;
@@ -761,20 +833,18 @@ function build(tokens, ctx) {
   end();
 }
 
-function parseInto(text, ctx) {
+function parseInto(text: string, ctx: Ctx): void {
   build(tokenize(text, ctx.out.problems), ctx);
 }
 
-function parseCommand(text, options) {
-  const out = { invocations: [], problems: [] };
+export function parseCommand(text: string, options?: { maxDepth?: number } | null): ParseResult {
+  const out: ParseResult = { invocations: [], problems: [] };
   if (typeof text !== "string") return out;
-  const maxDepth = options !== undefined && options !== null && Number.isInteger(options.maxDepth) ? options.maxDepth : MAX_DEPTH;
+  const maxDepth = options !== undefined && options !== null && typeof options.maxDepth === "number" && Number.isInteger(options.maxDepth) ? options.maxDepth : MAX_DEPTH;
   try {
     parseInto(text, { out, maxDepth, depth: 0, via: [], cwd: null });
   } catch (e) {
-    out.problems.push(`internal parser error: ${e && e.message ? e.message : String(e)}`);
+    out.problems.push(`internal parser error: ${(e as { message?: string } | null)?.message ? (e as { message: string }).message : String(e)}`);
   }
   return out;
 }
-
-module.exports = { parseCommand, MAX_DEPTH, SHELLS };

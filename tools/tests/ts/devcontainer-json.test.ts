@@ -129,6 +129,29 @@ describe("devcontainer.json", () => {
     expect(generatedAutoApprove()).not.toContain("wget");
   });
 
+  it("no prohibited command or form enters the autoApprove carrier", () => {
+    // What keeps a granted call visible: a grant allows a prohibited command, it does not
+    // auto-approve it, so the host's approval step still shows each call. That holds only while
+    // no prohibited entry or form is a carrier key, exactly or as a prefix, or matched by a
+    // carrier regex.
+    const keys = expectedCarrierKeys();
+    const samples: string[] = [];
+    for (const d of [...allCommandDescriptors(), ...curatedDescriptors(), ...orgDescriptors()]) {
+      if (d.tier === "prohibited") samples.push(d.name);
+      for (const f of d.forms ?? []) {
+        if (f.tier === "prohibited") samples.push(`${d.name} ${f.form.split(" ").filter((w) => !w.startsWith("<") && w !== "...").join(" ")}`);
+      }
+    }
+    expect(samples).toContain("az pipelines");
+    expect(samples).toContain("git");
+    for (const sample of samples) {
+      for (const key of keys) {
+        const hit = key.startsWith("/") ? new RegExp(key.slice(1, key.lastIndexOf("/"))).test(sample) : sample === key || sample.startsWith(`${key} `);
+        expect(hit, `'${sample}' must not be covered by the carrier key ${key}`).toBe(false);
+      }
+    }
+  });
+
   it("the generated auto-approve set follows org overrides in both directions", () => {
     // The org layer feeds the generator as full replacements: an org-only
     // read-only entry joins the set, and an org override that tightens a
@@ -182,14 +205,64 @@ describe("devcontainer.json", () => {
       }
     }
 
-    const check = (env: Record<string, string>) => gen(["--check"], env);
+    // The snapshot is a local output, so a check has to name it.
+    const check = (env: Record<string, string>) => gen(["--check", "--only", "tier-snapshot"], env);
 
-    it("the committed snapshot equals what the generator derives (drift test)", () => {
-      // The one command to run on a failure is the generator's --write.
-      expect(readFileSync(SNAPSHOT, "utf8")).toBe(tierSnapshotText());
+    it("is a local output: gitignored after the guard directory is re-included, and the carrier is not", () => {
+      const lines = readFileSync(join(ROOT, ".gitignore"), "utf8").split("\n");
+      const reinclude = lines.indexOf("!/tools/guard/");
+      const ignore = lines.indexOf("/tools/guard/tiers.json");
+      expect(reinclude).toBeGreaterThanOrEqual(0);
+      expect(ignore).toBeGreaterThan(reinclude);
+      const localById = Object.fromEntries(DESCRIPTOR_OUTPUTS.map((o) => [o.id, o.local === true]));
+      expect(localById).toEqual({ autoapprove: false, "tier-snapshot": true });
     });
 
-    it("holds one entry per declared name, from the layer that answers for it, and no manifest entries", () => {
+    it("the snapshot this run uses is the generator's own output", () => {
+      // The vitest global setup generated it into a temp directory; no suite reads the developer's file.
+      const used = process.env["DEVENV_TIER_SNAPSHOT"] ?? "";
+      expect(used).not.toBe("");
+      expect(used).not.toBe(SNAPSHOT);
+      expect(readFileSync(used, "utf8")).toBe(tierSnapshotText());
+    });
+
+    it("records a digest of the descriptor layer files, which changes when a layer file changes", () => {
+      const digest = generatedTierSnapshot().sourceDigest;
+      expect(digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+      expect(generatedTierSnapshot().sourceDigest).toBe(digest);
+      const scratch = mkdtempSync(join(tmpdir(), "org-digest-"));
+      try {
+        const fixture = join(scratch, "org.yaml");
+        writeFileSync(fixture, "commands: []\n");
+        withEnv({ DEVENV_ORG_DESCRIPTORS: fixture }, () => {
+          const blank = generatedTierSnapshot().sourceDigest;
+          writeFileSync(fixture, "# a comment changes no tier\ncommands: []\n");
+          expect(generatedTierSnapshot().sourceDigest).not.toBe(blank);
+        });
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    });
+
+    it("a snapshot built before a layer file changed is stale even when no tier moved", () => {
+      const scratch = mkdtempSync(join(tmpdir(), "tier-snapshot-stale-"));
+      try {
+        const fixture = join(scratch, "org.yaml");
+        const file = join(scratch, "tiers.json");
+        writeFileSync(fixture, "commands: []\n");
+        const env = { DEVENV_ORG_DESCRIPTORS: fixture, DEVENV_TIER_SNAPSHOT: file };
+        expect(gen(["--write", "--only", "tier-snapshot"], env).status).toBe(0);
+        expect(gen(["--check", "--only", "tier-snapshot"], env).status).toBe(0);
+        writeFileSync(fixture, "# comment only\ncommands: []\n");
+        const stale = gen(["--check", "--only", "tier-snapshot"], env);
+        expect(stale.status).toBe(1);
+        expect(stale.out).toContain("stale against the descriptor files");
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    });
+
+    it("holds one entry per declared name, from the layer that answers for it (no manifests are cloned in the test workspace)", () => {
       const names = new Set([
         ...orgDescriptors().map((d) => d.name),
         ...allCommandDescriptors().map((d) => d.name),
@@ -256,12 +329,12 @@ describe("devcontainer.json", () => {
         writeFileSync(stale, tierSnapshotText().replace('"tier": "prohibited"', '"tier": "read-only"'));
         const drifted = check({ DEVENV_TIER_SNAPSHOT: stale });
         expect(drifted.status).toBe(1);
-        expect(drifted.out).toContain("[tier-snapshot] the tier snapshot is missing or stale");
+        expect(drifted.out).toContain("[tier-snapshot] the tier snapshot is missing, or stale against the descriptor files");
         expect(drifted.out).toContain("node tools/internal/devenv-generate-descriptor-outputs.ts --write");
 
         const missing = check({ DEVENV_TIER_SNAPSHOT: join(scratch, "absent.json") });
         expect(missing.status).toBe(1);
-        expect(missing.out).toContain("the tier snapshot is missing or stale");
+        expect(missing.out).toContain("the tier snapshot is missing, or stale against the descriptor files");
       } finally {
         rmSync(scratch, { recursive: true, force: true });
       }
@@ -357,14 +430,51 @@ describe("devcontainer.json", () => {
         const stale = join(scratch, "stale.json");
         writeFileSync(stale, "{}\n");
         const env = { DEVENV_TIER_SNAPSHOT: stale };
+        // A plain --check skips the local snapshot: a clean checkout has none.
         const all = gen(["--check"], env);
-        expect(all.status).toBe(1);
+        expect(all.status, all.out).toBe(0);
+        expect(all.out).toContain("skipped local: tier-snapshot");
         const snapshotOnly = gen(["--check", "--only", "tier-snapshot"], env);
         expect(snapshotOnly.status).toBe(1);
         expect(snapshotOnly.out).toContain("--write --only tier-snapshot");
         const carrierOnly = gen(["--check", "--only", "autoapprove"], env);
         expect(carrierOnly.status, carrierOnly.out).toBe(0);
         expect(carrierOnly.out).not.toContain("tier-snapshot");
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    });
+
+    it("a plain --check passes on a checkout with no snapshot at all", () => {
+      const r = gen(["--check"], { DEVENV_TIER_SNAPSHOT: join(tmpdir(), "devenv-no-such-dir", "tiers.json") });
+      expect(r.status, r.out).toBe(0);
+      expect(r.out).toContain("skipped local: tier-snapshot");
+    });
+
+    it("the guard-snapshot setup step writes the snapshot, leaves a current one alone, and stops on an unreadable layer", () => {
+      const scratch = mkdtempSync(join(tmpdir(), "guard-snapshot-step-"));
+      try {
+        const file = join(scratch, "tiers.json");
+        const step = (env: Record<string, string>) =>
+          spawnSync("node", [join(ROOT, "tools", "ts", "setup-steps", "guard-snapshot.ts")], {
+            encoding: "utf8",
+            env: { ...process.env, DEVENV_TIER_SNAPSHOT: file, ...env },
+          });
+        const first = step({});
+        expect(first.status, first.stderr).toBe(0);
+        expect(first.stdout).toContain("guard-snapshot: wrote tools/guard/tiers.json");
+        expect(readFileSync(file, "utf8")).toBe(tierSnapshotText());
+        utimesSync(file, 1000, 1000);
+        const second = step({});
+        expect(second.status).toBe(0);
+        expect(second.stdout).toContain("unchanged");
+        expect(statSync(file).mtimeMs).toBe(1000 * 1000);
+        const broken = join(scratch, "org.yaml");
+        writeFileSync(broken, "commands: [ not yaml");
+        const bad = step({ DEVENV_ORG_DESCRIPTORS: broken });
+        expect(bad.status).toBe(1);
+        expect(bad.stderr).toContain("a descriptor layer cannot be read");
+        expect(statSync(file).mtimeMs).toBe(1000 * 1000);
       } finally {
         rmSync(scratch, { recursive: true, force: true });
       }

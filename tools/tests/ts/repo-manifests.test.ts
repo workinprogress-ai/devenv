@@ -302,7 +302,7 @@ executables:
 
   it("devenv read-only-forms demotion survives into the oracle", () => {
     const r = resolveTier("issue-create-batch", ["--dry-run"], scratch);
-    expect(r).toEqual({ tier: "read-only", source: "builtin", matched: "issue-create-batch" });
+    expect(r).toEqual({ tier: "read-only", source: "builtin", matched: "issue-create-batch", matchedForm: "--dry-run" });
   });
 
   it("resolveTier answers across both layers with provenance", () => {

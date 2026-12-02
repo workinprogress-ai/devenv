@@ -13,6 +13,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { refreshTierSnapshot } from "../lib/domain/tier-snapshot-refresh.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { gitCapture, gitCheck } from "../lib/core/git.ts";
@@ -221,6 +222,10 @@ try {
   logError(errorMessage(err));
   usage();
 }
+
+// A clone or an update can change a repo's manifest, which the command guard's tier snapshot
+// carries; refresh it however the run ends (a no-op when nothing changed).
+process.on("exit", refreshTierSnapshot);
 
 // Workspace, org identity and provider auth gates (same order as the bash
 // script's flow), after argument parsing so help and misuse stay offline.
