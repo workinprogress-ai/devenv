@@ -3109,10 +3109,19 @@ githook backing scripts, CI-only checkers, lifecycle event entry points.
 
 - **`prepare-commit-msg`** — hook shim (TS body `prepare-commit-msg.ts`) backing the `.husky/prepare-commit-msg`
   githook; generates `Change-Id` trailers used by fork export/sync twin detection.
-- **`devenv-generate-autoapprove`** — regenerates the `chat.tools.terminal.autoApprove` entries
-  in `.devcontainer/devcontainer.json` from the caution-vocabulary descriptor layers
-  (`node tools/internal/devenv-generate-autoapprove.ts --check` compares, `--write` regenerates; the
-  `devcontainer-json.test.ts` sync test asserts generator ≡ carrier). Invoked by a maintainer at
+- **`devenv-generate-descriptor-outputs`** — regenerates every file derived from the caution-vocabulary
+  descriptor layers, from one source of truth. The outputs are the entries of the registry in
+  `lib/domain/descriptor-outputs.ts` (a new generated file is a new entry, not a new tool):
+  `autoapprove` (the `chat.tools.terminal.autoApprove` entries in `.devcontainer/devcontainer.json`) and
+  `tier-snapshot` (the command guard's `tools/guard/tiers.json`: the resolved built-in, curated and
+  organization layers — one entry per command name from the layer that answers for it, carrying the
+  tier, route, license, egress mark, read-only forms and value flags; repo manifests are not in it).
+  `node tools/internal/devenv-generate-descriptor-outputs.ts --check` fails when an output drifted and
+  prints the one command to run; `--write` brings the drifted outputs in sync; `--only ID` limits a run
+  to one output. An output that is already in sync is never written (rewriting a watched file prompts a
+  container rebuild even when the bytes are identical), and the carrier's drift is its key set, not its
+  formatting. A descriptor file that cannot be read exits 6. The `devcontainer-json.test.ts` sync tests
+  assert generator ≡ carrier and generator ≡ snapshot. Invoked by a maintainer at
   descriptor-PR time when the sync test reports drift — contract enforcement for the whole repo,
   not a fork-replaceable preference, which is exactly why it sits outside the override chain.
 - **`commit-action-check`** — commit-message trailer linter (TS body) run by the

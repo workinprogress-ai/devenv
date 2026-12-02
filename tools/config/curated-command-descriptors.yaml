@@ -24,14 +24,77 @@
 # substitute for the job; egress: true marks network data flow (the
 # generator never auto-allows egress-bearing entries — judgment lane).
 
+# read-only-forms grammar (prohibited entries — the read grammar is open while
+# the command is closed). A form is the words after the command name:
+#   literal words   the leading subcommand words        "stash list", "issue view"
+#   -x              a required flag                     "config --get ..."
+#   [-x]            an optional flag                    "remote [-v]"
+#   <arg>           exactly one further positional      "symbolic-ref [--short] <arg>"
+#   ...             any number of further positionals (last word)
+# A form with only literal words is OPEN: it demotes whatever follows. A form
+# with any flag, <arg> or ... is CLOSED: every flag after the subcommand must
+# be one it lists, every required flag must be present, and extra positionals
+# are accepted only as the form says. Use a closed form for any subcommand that
+# can also write — a flag or a position that changes what the command does is
+# never admitted by omission (git branch NAME creates, git remote -v add x y
+# mutates, a bare git apply applies stdin). Where a positional can change the
+# mode of the command (git branch NAME), the form carries a required flag that
+# proves the read mode; where it cannot (git archive HEAD, git config KEY), the
+# form may take positionals with only optional flags.
+
 commands:
   # --- raw git: the read grammar auto-allows; mutations route to the sanctioned lanes ---
   - name: git
     tier: prohibited
     route: "repo-commit (commit-class jobs); the no-mutating-git rule governs the rest"
     note: raw git mutations are the workspace's strike class for agents
-    read-only-forms: ["log", "diff", "status", "show", "blame", "ls-files", "rev-parse", "merge-base"]
-    valueFlags: ["-C", "--git-dir", "--work-tree"]
+    read-only-forms:
+      # open forms: the subcommand never writes whatever follows it
+      - "log"
+      - "diff"
+      - "status"
+      - "show"
+      - "blame"
+      - "ls-files"
+      - "rev-parse"
+      - "merge-base"
+      - "ls-tree"
+      - "check-ignore"
+      - "rev-list"
+      - "cat-file"
+      - "for-each-ref"
+      - "ls-remote"
+      - "grep"
+      - "range-diff"
+      - "cherry"
+      - "remote get-url"
+      - "stash list"
+      - "worktree list"
+      - "reflog show"
+      # closed forms: the same subcommand can write, so the flags and positionals
+      # that make the call a read are spelled out
+      - "config --get [--global] [--local] [--system] [--worktree] ..."
+      - "config [--global] [--local] [--system] [--worktree] <arg>"
+      - "clean -n [-d] [-x] [-X] [-q] ..."
+      - "clean --dry-run [-d] [-x] [-X] [-q] ..."
+      - "apply --check [-v] [--cached] [--index] ..."
+      - "remote [-v]"
+      - "branch --show-current"
+      - "branch [-a] [-r] [-v]"
+      - "branch --list [-a] [-r] [-v] [--format] [--contains] [--merged] [--no-merged] ..."
+      - "branch --contains [-a] [-r] [-v] [--format] [--list] [--merged] [--no-merged] ..."
+      - "tag [-l] [--list]"
+      - "tag -l [--sort] [--contains] [--points-at] [--format] ..."
+      - "tag --list [--sort] [--contains] [--points-at] [--format] ..."
+      - "tag --sort [-l] [--list]"
+      - "tag --contains [-l] [--list] [--sort] [--points-at] [--format] ..."
+      - "tag --points-at [-l] [--list] [--sort] [--contains] [--format] ..."
+      - "hash-object [--stdin] [--path] [--no-filters] [--literally] [-t] ..."
+      - "archive [--format] [--prefix] [--list] [-v] [--worktree-attributes] ..."
+      - "symbolic-ref [--short] [-q] <arg>"
+    # every global option git takes a separate value for: left out, its value
+    # would be read as the subcommand (`git -c log push` would resolve as `log`)
+    valueFlags: ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"]
     # the read grammar above is matched by the first non-flag arg (subcommand
     # shape, skipping declared valueFlags' values); the mutating grammar is the
     # prohibited ceiling with the route
@@ -45,6 +108,8 @@ commands:
     # merge, create, delete are NOT (the object families are mixed). gh api
     # is omitted entirely — it is method-shaped (GET/POST/…), not verb-safe.
     read-only-forms: ["issue view", "issue list", "pr view", "pr list", "pr diff", "pr checks", "repo view", "release list", "release view"]
+    # -R/--repo takes a separate value that must not be read as a verb word
+    valueFlags: ["-R", "--repo"]
   # --- raw kubectl: read verbs stay open; mutating verbs route to the guarded family ---
   - name: kubectl
     tier: prohibited
@@ -55,6 +120,15 @@ commands:
     # grammar is single verbs only, matched at subcommand grain.
     read-only-forms: ["get", "describe", "logs", "top", "events"]
     valueFlags: ["-n", "--namespace", "--context", "-c", "--container", "-l", "--selector", "--field-selector"]
+  # --- Azure CLI: judgment lane until per-group routing exists ---
+  #     Forks use it, so it is declared. Its devops, repos, boards and pipelines groups are the
+  #     provider surface the wrapper family covers (pipelines-*, pr-*, issue-*, project-*), but a
+  #     prohibited tier would also deny the cloud groups (vm, aks, account ...) that are none of
+  #     the wrappers' business. Redirecting only those groups needs a tier and a route per
+  #     subcommand form, which the descriptor schema cannot express yet.
+  - name: az
+    tier: mutating
+    note: Azure CLI; the devops/repos/boards/pipelines groups belong to the provider wrappers — per-group routing waits for per-form tiers; judgment lane until then
   # --- network fetch pair: read-only state-wise, egress-marked, judgment lane ---
   - name: curl
     tier: read-only

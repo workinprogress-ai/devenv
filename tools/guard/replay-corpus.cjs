@@ -74,10 +74,12 @@ function extractCommands(text) {
 // Scrubbing
 // ---------------------------------------------------------------------------
 
-// Hosts that stay readable: the policy's API hosts (the rule under test depends on
-// them) and a few public ones. Everything else becomes host.invalid.
+// Hosts that stay readable: well-known public ones, including the git hosts' API hosts,
+// so a scrubbed command still shows which service it talked to. Everything else becomes
+// host.invalid.
 const PUBLIC_HOSTS = [
   "github.com", "raw.githubusercontent.com", "objects.githubusercontent.com", "codeload.github.com",
+  "api.github.com", "gitlab.com", "dev.azure.com", "visualstudio.com", "api.bitbucket.org",
   "registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "nodejs.org", "example.com", "example.org",
   "localhost", "127.0.0.1",
 ];
@@ -89,11 +91,6 @@ const MIXED_CASE_TOKEN = /\b(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])(?=[A-
 const LONG_HEX = /\b[0-9a-f]{32,}\b/g;
 const SHELL_WORD = /(?:^|[\s|;&(`])(?:ba|z|da|k)?sh(?=[\s|;&)]|$)/;
 const SHELL_C = /(?:^|[\s;&|(])(?:ba|z|da|k)?sh(?:\s+-\w+)*\s+-\w*c\s*$/;
-
-function keptHosts() {
-  const policy = JSON.parse(fs.readFileSync(path.join(__dirname, "policy.json"), "utf8"));
-  return PUBLIC_HOSTS.concat(policy.provider.apiHosts.map((h) => h.host));
-}
 
 function mapHost(host, kept) {
   const h = host.toLowerCase();
@@ -236,7 +233,7 @@ function repoPatterns(repoNames) {
 }
 
 function scrubCommand(command, words, repoNames) {
-  const kept = keptHosts();
+  const kept = PUBLIC_HOSTS;
   let s = scrubHeredocs(String(command));
   for (const re of wordPatterns(words)) s = s.replace(re, "__S__");
   for (const re of repoPatterns(repoNames)) s = s.replace(re, "__REPO__");
@@ -385,11 +382,24 @@ function parseCorpus(jsonl) {
   return { meta, records };
 }
 
-/** True when the engine denies the command. */
-function decide(command) {
+// The scrub writes every workspace path as /workspaces/ws, so a scrubbed command is judged as if
+// that were the workspace: a fixed root, no file system to consult, a session started at the root.
+const REPLAY_ROOT = "/workspaces/ws";
+
+function judge(command, extra, options) {
   const { run } = require("./engine.cjs");
-  const payload = JSON.stringify({ session_id: "replay", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command } });
-  return run(payload).exitCode === 2;
+  const payload = JSON.stringify(Object.assign({ session_id: "replay", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command } }, extra));
+  return run(payload, options).exitCode === 2;
+}
+
+/** True when the engine denies a scrubbed command, judged in the scrubbed workspace. */
+function decide(command) {
+  return judge(command, { cwd: REPLAY_ROOT }, { workspace: { root: REPLAY_ROOT, realRoot: REPLAY_ROOT }, realpath: (p) => p });
+}
+
+/** True when the engine denies a raw command, judged in the workspace this tool runs in. */
+function decideRaw(command) {
+  return judge(command, {}, undefined);
 }
 
 // ---------------------------------------------------------------------------
@@ -537,7 +547,7 @@ function main(argv) {
     const scrubbed = scrubCommand(item.command, words, repoNames);
     if (seen.has(scrubbed)) continue;
     seen.add(scrubbed);
-    const raw = decide(item.command);
+    const raw = decideRaw(item.command);
     const clean = decide(scrubbed);
     if (raw) rawDenied++;
     if (raw !== clean) differs.push({ scrubbed, raw, clean });
@@ -550,6 +560,6 @@ function main(argv) {
   return differs.length === 0 ? 0 : 1;
 }
 
-module.exports = { extractCommands, scrubCommand, repoNamesFrom, scanForSecrets, buildCorpus, serializeCorpus, parseCorpus, decide };
+module.exports = { extractCommands, scrubCommand, repoNamesFrom, scanForSecrets, buildCorpus, serializeCorpus, parseCorpus, decide, decideRaw };
 
 if (require.main === module) process.exit(main(process.argv.slice(2)));

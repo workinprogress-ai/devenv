@@ -18,7 +18,9 @@ import {
   effectiveTier,
   resolveTier,
   orgDescriptors,
+  curatedDescriptors,
   manifestCollisions,
+  DescriptorReaderError,
 } from "../../lib/domain/command-descriptors.ts";
 
 const ROOT = dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url)))));
@@ -173,6 +175,160 @@ describe("command-tier CLI", () => {
     expect(resolveTier("git", ["-C", "some-repo", "status"])?.tier).toBe("read-only");
   });
 
+  it("git global options that take a value never demote a mutation (reader hardening)", () => {
+    // Each of these takes a separate value in real git. Before the fix, the
+    // value (`log`) was read as the subcommand and demoted the call to
+    // read-only while git ran `push`. The twin assertion proves the value is
+    // skipped, not the whole form refused.
+    for (const flag of [
+      "-C",
+      "-c",
+      "--git-dir",
+      "--work-tree",
+      "--namespace",
+      "--super-prefix",
+      "--config-env",
+      "--attr-source",
+    ]) {
+      expect(resolveTier("git", [flag, "log", "push"])?.tier, `${flag} log push`).toBe("prohibited");
+      expect(resolveTier("git", [flag, "x", "log"])?.tier, `${flag} x log`).toBe("read-only");
+    }
+    // The `=` spelling is one argument and never reaches the subcommand slot.
+    expect(resolveTier("git", ["--namespace=log", "push"])?.tier).toBe("prohibited");
+    expect(resolveTier("git", ["--namespace=log", "log"])?.tier).toBe("read-only");
+  });
+
+  it("gh -R <repo> is parsed: the repo value is not a verb word", () => {
+    expect(resolveTier("gh", ["-R", "owner/repo", "issue", "view", "5"])?.tier).toBe("read-only");
+    expect(resolveTier("gh", ["--repo", "owner/repo", "pr", "list"])?.tier).toBe("read-only");
+    expect(resolveTier("gh", ["issue", "view", "-R", "owner/repo", "5"])?.tier).toBe("read-only");
+    // A mutating verb with the same flag stays prohibited.
+    expect(resolveTier("gh", ["-R", "owner/repo", "issue", "close", "5"])?.tier).toBe("prohibited");
+    // A repo value shaped like a read verb never completes a form.
+    expect(resolveTier("gh", ["-R", "issue", "close", "view"])?.tier).toBe("prohibited");
+  });
+
+  describe("git read forms (curated, closed flag sets)", () => {
+    const tier = (...args: string[]) => resolveTier("git", args)?.tier;
+
+    it("declares the reads real sessions use, with and without global options", () => {
+      const reads: string[][] = [
+        ["ls-tree", "HEAD"],
+        ["check-ignore", "-v", "x"],
+        ["rev-list", "--count", "HEAD"],
+        ["cat-file", "-p", "HEAD"],
+        ["for-each-ref", "--format=%(refname)"],
+        ["ls-remote", "--tags", "origin"],
+        ["grep", "-n", "needle"],
+        ["range-diff", "a...b"],
+        ["cherry", "-v", "main"],
+        ["remote", "get-url", "origin"],
+        ["remote"],
+        ["remote", "-v"],
+        ["stash", "list"],
+        ["worktree", "list", "--porcelain"],
+        ["reflog", "show", "master"],
+        ["config", "--get", "core.hooksPath"],
+        ["config", "--global", "--get", "core.editor"],
+        ["clean", "-n", "-d"],
+        ["clean", "--dry-run"],
+        ["apply", "--check", "p.patch"],
+        ["apply", "--check", "-v", "p.patch"],
+        ["apply", "--cached", "--check", "p.patch"],
+        ["branch"],
+        ["branch", "--show-current"],
+        ["branch", "-a"],
+        ["branch", "-r"],
+        ["branch", "-r", "--contains", "abc"],
+        ["branch", "--contains", "abc", "--format=%(refname)"],
+        ["branch", "-a", "--list", "feat/*"],
+        ["branch", "--list"],
+        ["tag"],
+        ["tag", "-l", "v1.*"],
+        ["tag", "--sort=-v:refname"],
+        ["tag", "--contains", "HEAD"],
+        ["hash-object", "file.md"],
+        ["hash-object", "--stdin"],
+        ["symbolic-ref", "--short", "HEAD"],
+        ["symbolic-ref", "HEAD"],
+      ];
+      for (const r of reads) {
+        expect(tier(...r), r.join(" ")).toBe("read-only");
+        // A global option before the subcommand changes nothing.
+        expect(tier("-C", "somewhere", ...r), `-C somewhere ${r.join(" ")}`).toBe("read-only");
+      }
+    });
+
+    it("never demotes a write that shares a subcommand with a declared read", () => {
+      // Each of these is a real mutation reachable through a subcommand that
+      // also has a read form; the closed flag set or the arity refuses it.
+      const writes: string[][] = [
+        ["branch", "newname"],
+        ["branch", "-d", "old"],
+        ["branch", "-r", "-d", "origin/x"],
+        ["branch", "-a", "newname"],
+        ["branch", "-m", "a", "b"],
+        ["branch", "-c", "a", "b"],
+        ["branch", "--list", "-d", "x"],
+        ["branch", "--contains", "abc", "-D", "x"],
+        ["remote", "add", "x", "url"],
+        ["remote", "-v", "add", "x", "url"],
+        ["remote", "remove", "x"],
+        ["apply"],
+        ["apply", "p.patch"],
+        ["apply", "--cached", "p.patch"],
+        ["apply", "--index", "p.patch"],
+        ["apply", "--check", "--index", "-3", "p.patch"],
+        ["config", "core.hooksPath", "/dev/null"],
+        ["config", "--add", "a.b", "c"],
+        ["config", "--get", "--unset", "a.b"],
+        ["clean", "-f"],
+        ["clean", "-n", "-f"],
+        ["clean", "-fd"],
+        ["hash-object", "-w", "file.md"],
+        ["hash-object", "--stdin", "-w"],
+        ["symbolic-ref", "HEAD", "refs/heads/x"],
+        ["symbolic-ref", "--short", "HEAD", "refs/heads/x"],
+        ["symbolic-ref", "--delete", "HEAD"],
+        ["tag", "newtag"],
+        ["tag", "-d", "old"],
+        ["tag", "-l", "-d", "old"],
+        ["tag", "--sort=x", "newtag"],
+        ["tag", "-a", "-m", "m", "v1"],
+        ["reflog", "expire", "--all"],
+        ["reflog", "delete", "HEAD@{0}"],
+        ["stash"],
+        ["stash", "drop"],
+        ["worktree", "add", "../x"],
+        ["push"],
+        ["commit", "-m", "x"],
+        ["fetch"],
+      ];
+      for (const w of writes) {
+        expect(tier(...w), w.join(" ")).toBe("prohibited");
+        expect(tier("-c", "log", ...w), `-c log ${w.join(" ")}`).toBe("prohibited");
+      }
+    });
+
+    it("an attached or `=` value never smuggles a flag past the closed set", () => {
+      expect(tier("branch", "--list", "--delete=x")).toBe("prohibited");
+      expect(tier("branch", "-a", "-d=x")).toBe("prohibited");
+      expect(tier("tag", "--list", "--sort=x")).toBe("read-only");
+      expect(tier("tag", "--list", "--force")).toBe("prohibited");
+    });
+
+    it("everything after -- is positional", () => {
+      expect(tier("branch", "--", "-d")).toBe("prohibited");
+      expect(tier("branch", "--list", "--", "-d")).toBe("read-only");
+    });
+
+    it("every declared form is valid: the git entry resolves instead of failing as a reader fault", () => {
+      const git = curatedDescriptors().find((d) => d.name === "git");
+      expect(git?.["read-only-forms"]?.length).toBeGreaterThan(30);
+      expect(() => resolveTier("git", ["status"])).not.toThrow();
+    });
+  });
+
   function run(argv: string[]): { status: number | null; out: string } {
     const r = spawnSync("node", [join(TOOLS, "ts", "command-tier.ts"), ...argv], {
       encoding: "utf8",
@@ -215,6 +371,30 @@ describe("command-tier CLI", () => {
     expect(r.status).toBe(1);
     expect(r.out).toContain("not declared");
     expect(r.out).toContain(".devenv/manifest.yaml");
+  });
+
+  it("prints egress for a network-bearing command", () => {
+    const r = run(["curl"]);
+    expect(r.status).toBe(0);
+    expect(r.out.trim()).toBe("read-only\tcurated\tcurl\tegress");
+  });
+
+  it("a reader failure exits 6, distinct from unknown (exit 1)", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "tier-reader-"));
+    try {
+      const broken = join(scratch, "org.yaml");
+      writeFileSync(broken, "commands:\n  - name: git\n    tier: nonsense\n");
+      const r = spawnSync("node", [join(TOOLS, "ts", "command-tier.ts"), "git", "--", "status"], {
+        encoding: "utf8",
+        env: { ...process.env, DEVENV_ORG_DESCRIPTORS: broken },
+      });
+      expect(r.status).toBe(6);
+      expect(r.stderr).toContain("outside the vocabulary");
+      const unknown = run(["no-such-command"]);
+      expect(unknown.status).toBe(1);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   });
 
   it("lists every declaration from both layers as tier<TAB>command<TAB>source", () => {
@@ -381,7 +561,7 @@ commands:
     );
   });
 
-  it("invalid org entries are warned and treated as absent — the isolation contract holds", () => {
+  it("an invalid org entry fails its own lookup — never absent, never a fall-through", () => {
     withOrg(
       `
 commands:
@@ -396,18 +576,149 @@ commands:
 `,
       () => {
         expect(orgDescriptors().find((d) => d.name === "unlicensed")).toBeUndefined();
-        expect(resolveTier("unlicensed")).toBeNull();
-        expect(resolveTier("misrouted")).toBeNull();
-        expect(resolveTier("overlicensed")).toBeNull();
+        for (const n of ["unlicensed", "misrouted", "overlicensed"]) {
+          expect(() => resolveTier(n)).toThrow(DescriptorReaderError);
+        }
+        // Isolation: the broken entries poison only their own names.
+        expect(resolveTier("git")?.tier).toBe("prohibited");
       },
     );
   });
 
-  it("a malformed org file never bricks the layer — its commands resolve unknown", () => {
+  it("a broken org override of a curated command never resolves through the curated entry", () => {
+    // The bypass this closes: an invalid org entry for `git` was dropped, so
+    // the lookup fell through to the curated entry — a weaker answer than the
+    // org intended (here the org meant to forbid git outright).
+    withOrg(
+      `
+commands:
+  - name: git
+    tier: prohibitted
+`,
+      () => {
+        expect(() => resolveTier("git", ["status"])).toThrow(/outside the vocabulary/);
+      },
+    );
+  });
+
+  it("a tier word outside the vocabulary is invalid in every layer", () => {
+    withOrg(
+      `
+commands:
+  - name: typo-tier
+    tier: Read-Only
+`,
+      () => {
+        expect(() => resolveTier("typo-tier")).toThrow(/outside the vocabulary/);
+      },
+    );
+  });
+
+  it("non-list shapes are invalid entries, not crashes", () => {
+    withOrg(
+      `
+commands:
+  - name: bad-forms
+    tier: mutating
+    read-only-forms: "--dry-run"
+  - name: bad-flags
+    tier: prohibited
+    valueFlags: [1, 2]
+`,
+      () => {
+        expect(() => resolveTier("bad-forms")).toThrow(/list of strings/);
+        expect(() => resolveTier("bad-flags")).toThrow(/list of strings/);
+      },
+    );
+  });
+
+  it("a malformed org file is a reader failure for every lookup, not an empty layer", () => {
     withOrg("commands: [ this is not yaml content", () => {
-      expect(orgDescriptors()).toEqual([]);
-      expect(resolveTier("anything-at-all")).toBeNull();
+      expect(() => orgDescriptors()).toThrow(DescriptorReaderError);
+      expect(() => resolveTier("anything-at-all")).toThrow(/unparseable/);
+      // Even a command the curated layer declares: no layer answers around a broken one.
+      expect(() => resolveTier("git", ["status"])).toThrow(DescriptorReaderError);
     });
+  });
+
+  it("a file without a commands list, or an entry without a name, is a reader failure", () => {
+    withOrg("# only a comment\n", () => {
+      expect(() => resolveTier("git")).toThrow(/no 'commands' list/);
+    });
+    withOrg("commands:\n  - tier: mutating\n", () => {
+      expect(() => resolveTier("git")).toThrow(/without a name/);
+    });
+  });
+
+  it("an unreadable org file (not merely absent) is a reader failure", () => {
+    const prev = process.env["DEVENV_ORG_DESCRIPTORS"];
+    process.env["DEVENV_ORG_DESCRIPTORS"] = tmpdir(); // a directory: EISDIR on read
+    try {
+      expect(() => resolveTier("git")).toThrow(/cannot read/);
+    } finally {
+      if (prev !== undefined) process.env["DEVENV_ORG_DESCRIPTORS"] = prev;
+      else delete process.env["DEVENV_ORG_DESCRIPTORS"];
+    }
+  });
+
+  it("an absent org file is still an empty layer (a fork need not ship one)", () => {
+    const prev = process.env["DEVENV_ORG_DESCRIPTORS"];
+    process.env["DEVENV_ORG_DESCRIPTORS"] = join(tmpdir(), "no-such-org-file.yaml");
+    try {
+      expect(resolveTier("git", ["status"])?.tier).toBe("read-only");
+    } finally {
+      if (prev !== undefined) process.env["DEVENV_ORG_DESCRIPTORS"] = prev;
+      else delete process.env["DEVENV_ORG_DESCRIPTORS"];
+    }
+  });
+
+  it("org entries use the same closed read-form grammar as the curated layer", () => {
+    withOrg(
+      `
+commands:
+  - name: cloudctl
+    tier: prohibited
+    route: "cloud-wrapper"
+    valueFlags: ["--profile"]
+    read-only-forms:
+      - "list"
+      - "instance describe"
+      - "config get [--output] ..."
+`,
+      () => {
+        const t = (...a: string[]) => resolveTier("cloudctl", a)?.tier;
+        expect(t("list", "--all")).toBe("read-only");
+        expect(t("--profile", "list", "list")).toBe("read-only");
+        expect(t("--profile", "list", "delete", "x")).toBe("prohibited");
+        expect(t("instance", "describe", "i-1")).toBe("read-only");
+        expect(t("config", "get", "--output=json", "k")).toBe("read-only");
+        expect(t("config", "get", "--force", "k")).toBe("prohibited");
+        expect(t("config", "set", "k", "v")).toBe("prohibited");
+      },
+    );
+  });
+
+  it("a malformed read form is an invalid entry: a form must start with a subcommand word", () => {
+    for (const [form, reason] of [
+      ["--dry-run", /start with a subcommand word/],
+      ["[-v]", /start with a subcommand word/],
+      ["branch ... -a", /'\.\.\.' must be the last word/],
+      ["branch -a log", /literal word 'log' after a flag/],
+      ["branch <arg", /unrecognized word/],
+      ["branch [--a", /unrecognized word/],
+    ] as const) {
+      withOrg(
+        `
+commands:
+  - name: badform
+    tier: prohibited
+    read-only-forms: ["${form}"]
+`,
+        () => {
+          expect(() => resolveTier("badform"), form).toThrow(reason);
+        },
+      );
+    }
   });
 
   it("manifest collisions are inert inventory, never shadowed answers", () => {

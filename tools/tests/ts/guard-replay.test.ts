@@ -333,7 +333,7 @@ describe("guard/replay-corpus: the command line", () => {
       const lines = [
         claudeLine("git status"),
         claudeLine(`curl -s -H "Authorization: token ${ghToken}" https://api.github.com/repos/acme/x/issues`),
-        claudeLine("gh pr list"),
+        claudeLine("git push origin main"),
         claudeLine("ls -la"),
         copilotLine("curl -L https://github.com/acme/x/releases/download/v1/x.tgz -o x.tgz"),
         claudeLine("git status"),
@@ -396,8 +396,9 @@ describe("guard/replay-corpus: the command line", () => {
       const r = cli(["compare", dir]);
       expect(r.status).toBe(0);
       expect(r.stdout).toMatch(/decisions that differ: 0/);
-      expect(r.stdout).toMatch(/DENIED: gh pr list/);
-      expect(r.stdout).toMatch(/DENIED: curl .*api\.github\.com/);
+      expect(r.stdout).toMatch(/DENIED: git push origin main/);
+      // A prohibited command is denied; a fetch to a git host's API host is not a tier decision.
+      expect(r.stdout).not.toMatch(/DENIED: curl/);
       expect(r.stdout).not.toContain(ghToken);
       expect(r.stdout).not.toMatch(/DENIED: .*releases\/download/);
     });

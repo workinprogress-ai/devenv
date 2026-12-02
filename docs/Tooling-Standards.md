@@ -405,6 +405,25 @@ executable — `kube-pod-restart` and `kube-pod-delete` are separate tools);
 where a tool genuinely carries subcommands (the `srs` CLI), the tool repo's
 manifest declares per-subcommand.
 
+**The read grammar of a prohibited command.** A curated or org entry whose
+tier is `prohibited` keeps the command closed and opens its reads through
+`read-only-forms`, matched against the arguments after the command name. A
+form is a sequence of words: literal subcommand words (`stash list`,
+`issue view`), required flags (`--get`), optional flags in brackets (`[-v]`),
+`<arg>` for exactly one further positional, and a final `...` for any number
+of them. A form made only of literal words is **open**: those words demote
+whatever follows. Any other form is **closed**: every flag after the
+subcommand must be one the form lists, every required flag must be present,
+and further positionals are accepted only as the form says. Use a closed form
+whenever the subcommand can also write — `git branch NAME` creates,
+`git remote -v add x y` mutates, a bare `git apply` applies standard input —
+so a flag or a position that changes what the command does is never admitted
+by omission. Where a positional can change the mode of the command, the form
+carries a required flag that proves the read mode; where it cannot, the form may
+take positionals with only optional flags. Every form starts with a subcommand
+word; a malformed form makes its entry invalid. The full syntax is in the
+header of `tools/config/curated-command-descriptors.yaml`.
+
 Coverage is **enforced** by
 `tools/tests/ts/command-descriptors.test.ts`: every depth-1 executable in
 `tools/` must have a declaration, and every declaration must match a shipped
@@ -413,6 +432,21 @@ name at lookup time is an explicit "unknown", never a silent default tier.
 **Adding a tool? Add its descriptor in the same change.**
 
 Consumers: `command-tier NAME` (the universal tier oracle — resolves a command's tier wherever it is declared: devenv's own commands first, then the cloned repos' `.devenv/manifest.yaml` layer, subcommand-aware for multi-verb executables such as `srs`; `command-tier NAME -- ARGS` resolves the effective tier for a concrete invocation; `--list` prints both layers) and `lib/domain/command-descriptors.ts` (`resolveTier`, `commandTier`, `effectiveTier`, `allCommandDescriptors`) with `lib/domain/repo-manifests.ts` (the manifest reader). Precedence mirrors the devenvrc PATH rule: a repo tool never shadows a devenv tool of the same name. A tier answer changes with what is cloned — correct by construction, since only cloned tools can run. An unmanifested extension command is an explicit unknown (the pattern-judgment lane) and a census-gap signal. The operate skill consumes the oracle through `ops-orient`, which reads both layers and the `[ops]` config to emit the toolbox map. The operate skill's execution-plan lane also consumes the oracle through `tier-gate` (`check` / `delta` / `state` over `lib/domain/tier-gate.ts` + `lib/domain/run-ledger.ts`): its plan-approval gate classifies planned actions against the destructive/restricted/prohibited tiers — one danger vocabulary, no second definition — and diffs a proposed plan against a run ledger's approved set (the re-gate delta: benign edits never re-gate; new dangerous actions and changed args on gated commands do). `tier-gate` is read-only by design; the writing session owns the run-ledger file.
+
+**`command-tier` output and exit codes.** A resolved command prints
+`tier<TAB>source<TAB>matched`, followed by a `license` or `route` column when the
+tier carries one and a trailing `egress` column when the command carries network
+data flow. Exit codes: `0` resolved; `1` undeclared (the pattern-judgment lane,
+never a default tier); `2` misuse; `6` a declaration layer or entry could not be
+read. The `6` case is distinct from `1` on purpose: an unparseable file, an entry
+whose tier word is outside the vocabulary, or an entry with a malformed field is a
+reader fault, and a lookup never falls through a broken layer to a lower one (a
+broken org override of `git` must not resolve through the curated entry). A broken
+entry fails only its own name; a broken file fails every lookup that reaches it.
+An absent org file is an empty layer, not a failure. A read-only form match skips
+the value of every declared `valueFlags` entry, so a flag's value never reads as
+the subcommand (`git -c log push` is `push`; `gh -R owner/repo issue view` is
+`issue view`).
 
 **How the layers fit together, end to end:** the four declaration layers
 feed the command surfaces — `command-tier` (any session: "what tier is

@@ -13,7 +13,9 @@
 // failure — bad input, a bad policy, a rule that throws, a module that will not load
 // — is therefore a deny with exit 2 and an explanation. Only `fs` is required at
 // load time; everything else loads inside the guarded path, so a broken sibling
-// file is caught like any other error.
+// file is caught like any other error. What the guard let through without being able to
+// judge it (a program built at run time, a heredoc it cannot read) is appended to the observe
+// log after the answer is written (observe.cjs); the log can never change the answer.
 //
 // CommonJS with no dependencies: it runs in a hook process on every terminal command.
 "use strict";
@@ -30,7 +32,7 @@ const EXIT_DENY = 2;
 // Rule modules register here, in order; the first to deny wins. A rule module
 // exports { name, evaluate(invocations, ctx) } and returns null to pass or
 // { reason } to deny.
-const RULE_MODULES = ["./rules-provider.cjs"];
+const RULE_MODULES = ["./rules-tiers.cjs", "./heredoc.cjs"];
 
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 const messageOf = (e) => {
@@ -86,6 +88,22 @@ function decide(payload, options) {
     return denyDecision(`The guard policy is invalid (${policyErrors[0]}), so commands are not allowed until it is repaired.`, "engine", observed);
   }
 
+  // The tier snapshot is the guard's only source of command classification. One that
+  // is missing, unreadable or invalid cannot be trusted, so nothing is allowed until it
+  // is regenerated; the text is for the person who can repair it.
+  const tiersModule = require("./tiers.cjs");
+  let tiers;
+  try {
+    tiers = options.tiers !== undefined ? options.tiers : tiersModule.loadSnapshot(options.tiersFile);
+  } catch (e) {
+    if (!(e instanceof tiersModule.TierSnapshotError)) throw e;
+    return denyDecision(
+      `The command tier snapshot cannot be used (${e.kind}: ${messageOf(e)}), so commands are not allowed until it is repaired. Tell the user: run \`node tools/internal/devenv-generate-descriptor-outputs.ts --write\` from the workspace.`,
+      "tiers",
+      observed,
+    );
+  }
+
   const parsed = parseCommand(command);
   if (parsed.problems.length > 0 && policy.parse.onProblem === "deny") {
     return denyDecision(`${policy.parse.problemDenyText} (${parsed.problems[0]})`, "parse", observed);
@@ -94,15 +112,23 @@ function decide(payload, options) {
     if (inv.dynamic) observed.push({ kind: "dynamic-program", command });
   }
 
+  // Where a git command lands is judged against the workspace, whose root is derived from
+  // where this guard lives. `options.workspace` and `options.realpath` are the test and
+  // replay seam: a fixed root and a file system that need not exist.
+  const scopeModule = require("./scope.cjs");
+  const realpath = options.realpath !== undefined ? options.realpath : fs.realpathSync;
+  const workspace = options.workspace !== undefined ? options.workspace : scopeModule.deriveWorkspaceRoot(__dirname, realpath);
+  const scope = { workspace, startDir: typeof payload.cwd === "string" ? payload.cwd : undefined, policy: policy.scope, realpath };
+
   const rules = options.rules !== undefined ? options.rules : RULE_MODULES.map((m) => require(m));
   for (const rule of rules) {
-    const verdict = rule.evaluate(parsed.invocations, { policy, command });
+    const verdict = rule.evaluate(parsed.invocations, { policy, command, tiers, scope, observed });
     if (verdict !== null && verdict !== undefined) {
       return denyDecision(verdict.reason, rule.name || "rule", observed);
     }
   }
 
-  if (observed.length > 0 && policy.parse.onDynamicProgram === "deny") {
+  if (observed.some((o) => o.kind === "dynamic-program") && policy.parse.onDynamicProgram === "deny") {
     return denyDecision(policy.parse.dynamicDenyText, "parse", observed);
   }
   return { action: "allow", observed };
@@ -171,6 +197,13 @@ function main() {
     write(1, r.stdout);
     write(2, r.stderr);
     code = r.exitCode;
+    // The observe log is best effort and never touches the verdict: it runs after the answer is
+    // written, and every failure inside it is swallowed.
+    try {
+      require("./observe.cjs").writeObservations(r.observed);
+    } catch {
+      // Nothing to report: a log that cannot be written changes nothing the host sees.
+    }
   } catch (e) {
     emergency(e);
   }

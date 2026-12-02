@@ -46,6 +46,9 @@ The engine reads one JSON object from standard input.
   other tool is allowed without inspection; file access is out of scope for this guard.
 - **Subagents.** The agent fields in the table above are read for attribution only. A
   subagent's terminal calls are judged exactly like the parent's.
+- **Working directory.** A `cwd` field, when the payload has one, is the directory the
+  session started in. Relative paths in a command are read against it (see Where a git
+  command lands); without it they cannot be resolved.
 
 ## Output
 
@@ -83,22 +86,38 @@ model follows it. It never contains a stack trace.
 
 The hook script is a CommonJS file with a `.cjs` extension: the workspace `package.json`
 declares `"type": "module"`, and hosts run the script directly. A single script serves
-every host; there is no per-host copy.
+every host; there is no per-host copy. Every module sits in `tools/guard/`, has no
+dependency outside Node, and loads inside the guarded path, so a broken sibling is a deny
+like any other failure:
+
+| File | Job |
+|---|---|
+| `engine.cjs` | the hook entry point: payload, verdict, output, exit code |
+| `parse.cjs` | the shell-aware command parser |
+| `tiers.cjs`, `tiers.json` | the tier resolver and the generated snapshot it reads |
+| `rules-tiers.cjs` | the tier rule: a prohibited command is denied with its route |
+| `scope.cjs` | which repository a git command acts on, and whether it is the workspace's |
+| `heredoc.cjs` | what reads a heredoc, and the policy's stance toward the ones it cannot read |
+| `observe.cjs` | the redacted observe log |
+| `policy.json`, `policy-schema.cjs` | the guard's own rulings, and their validator |
+| `replay-corpus.cjs` | the scrub, and the corpus runner |
 
 ## Policy data
 
-Everything the guard decides on lives in one data file, `tools/guard/policy.json`, and
-is validated when it loads (`tools/guard/policy-schema.cjs`). The engine and the rule
-modules hold no lists of their own. The sections are:
+The guard's own rulings live in one data file, `tools/guard/policy.json`, validated when
+it loads (`tools/guard/policy-schema.cjs`). It holds **no list of commands**: what a
+command is, and whether it is refused, comes from the tier snapshot (below). A section the
+schema does not know, such as a leftover `provider` or `git`, is refused, because it would
+otherwise be silently ignored. The sections are:
 
-- **provider**: the provider CLIs and API hosts to refuse, and the deny text.
-- **git**: the read-only git allowlist (subcommand plus any required flags) and the git
-  options that take a value, and the deny text.
+- **tiers**: the deny wording, as templates. `denyText` carries `{program}` and `{route}`;
+  `denyTextNoRoute` carries `{program}` for a prohibited command with no sanctioned
+  substitute. The descriptor supplies the route; the guard owns the words around it.
 - **parse**: what to do with a command the parser cannot read (`onProblem`, `deny` by
   default) and with a program name built at run time (`onDynamicProgram`, `allow` by
   default, so ordinary shell loops keep working).
-- **scope** and **heredoc**: where the git rules apply and how heredocs are classified.
-  These are read by the later git rules.
+- **scope**: where a git rule applies (see Where a git command lands).
+- **heredoc**: the stance toward heredocs the guard cannot read (see Heredocs).
 
 A malformed policy file is a deny, not a silent default (see Failure behavior).
 
@@ -111,56 +130,176 @@ subshells, command substitutions, `bash -c` and `eval`, wrappers such as `env`, 
 tracks `cd` so a rule can tell which directory a command runs in. Nesting is limited to
 eight levels; deeper than that is a parse problem and follows `onProblem`.
 
-## The provider rule
+## Command tiers
 
-Forks of this workspace use different git hosts, so a session may not talk to any host
-directly. The workspace wrappers (`issue-*`, `pr-*`, `project-*`, `pipelines-*`,
-`release-list`) are the supported path, and they keep repo targeting and authentication
-in one place.
+The guard classifies a command from the workspace's **command descriptors**, the same
+declarations the tier oracle (`command-tier`) and the approval carrier use, so there is one
+definition of what a command is and no second list in the guard. A descriptor gives a
+command a tier; the guard acts on one of them:
 
-- A program named in the policy's CLI list is refused, or refused only for the
-  subcommands the entry names. There is no carve-out for sign-in: that goes through the
-  workspace's provider facade.
-- `curl` and `wget` are refused only when a URL's host is one of the policy's API hosts.
-  A host entry covers its subdomains, and an entry with a path prefix covers only that
-  path. Release downloads and web pages on a vendor's other hosts pass.
-- The deny text is the policy's instruction plus what was blocked: the program name, or
-  for a fetch the host. It never repeats the arguments.
+| Tier | The guard |
+|---|---|
+| `prohibited` | **denies**, naming the sanctioned route |
+| `restricted`, `mutating`, `destructive`, `read-only`, `egress` | allows |
+| not declared anywhere | allows: an undeclared command is never given a default tier |
+
+Only `prohibited` is refused here because a hook cannot tell which skill is running. The
+license of a `restricted` command stays the skill's own check, and the host's approval step
+stays the gate for the rest.
+
+- **The snapshot.** The guard reads `tools/guard/tiers.json`, the resolved built-in,
+  curated and organization layers as one data file: one entry per command name, from the
+  layer that answers for it, with its tier, route, license, egress mark, read-only forms and
+  value flags. It is **generated** from the descriptors by
+  `node tools/internal/devenv-generate-descriptor-outputs.ts --write`, never edited. A test
+  fails when the committed file differs from what the generator derives, and a second test
+  proves the guard's dependency-free resolver (`tiers.cjs`) equal to the TypeScript one over
+  every declared name, every invocation shape derived from every declared form, and every
+  invocation in the replay corpus. The guard never encodes the layer order; it reads only
+  the resolved result.
+- **Fails closed.** A snapshot that is missing, unreadable or invalid denies every command,
+  with the repair command in the text, so a guard whose data is gone cannot look installed
+  and do nothing. A descriptor file the generator cannot read stops it with exit code 6
+  rather than writing a partial snapshot.
+- **Read forms.** A prohibited command opens its reads through `read-only-forms`: `git log`
+  and `gh issue view` pass while `git push` does not. A form with only subcommand words is
+  open; a form with flags or positionals is closed, so a subcommand that can also write
+  (`git branch NAME`, `git remote -v add x y`, a bare `git apply`) passes only in the shapes
+  that read. The syntax is in the command descriptors section of
+  [Tooling-Standards](Tooling-Standards.md). A global option's value is never read as the
+  subcommand: `git -c log push` is a `push`.
+- **The deny text** names the program and its route, and tells the session what to do when
+  the route does not cover the job. It never repeats the arguments, so a secret in a denied
+  command is not echoed.
+- **Raw git** is declared `prohibited` with the route `repo-commit`, so every raw mutation
+  is redirected to the sanctioned tool. `gh` is declared `prohibited` with the wrapper
+  routes and its read forms. `az` is declared `mutating`: a prohibited tier would also deny
+  its cloud groups, and redirecting only `devops`, `repos`, `boards` and `pipelines` needs a
+  tier and a route per subcommand form, which the descriptor schema cannot express yet.
+- **Declaring a provider CLI in a fork.** Nothing organization-specific ships upstream, and
+  `glab`, `tea` and `bb` are undeclared there. A fork adds an entry to
+  `tools/config/org-command-descriptors.yaml`, then regenerates the snapshot:
+
+  ```yaml
+  commands:
+    - name: glab
+      tier: prohibited
+      route: "issue-* / pr-* wrappers"
+      read-only-forms: ["mr list", "mr view"]
+  ```
+
+  A direct call to the provider's API with `curl` or `wget` is not classified: `curl` and
+  `wget` are `read-only` and marked `egress`, which keeps them out of auto-approval.
+
+## Layers
+
+Descriptors come from three layers, and a name resolves in this order: the **organization**
+layer (this organization's ruling, a full replacement, blank upstream), then the
+**built-in** descriptors of the commands this repository ships, then the **curated** layer
+(upstream's judgment over the machine's commands). The first layer that declares the name
+answers.
+
+- **A layer that cannot be read does not fall through.** An invalid entry, an unparseable
+  file or a tier outside the vocabulary fails the lookup (an organization override of `git`
+  with a typo does not resolve through the curated entry); it never answers as undeclared.
+- **A cloned repository's manifest never reaches the guard.** Repo manifests are machine
+  specific and never override a higher layer, so they are not in the snapshot, and a cloned
+  repository cannot loosen a deny.
+
+## Where a git command lands
+
+A git command that acts only on a repository outside the workspace (a scratch clone under
+`/tmp`, someone else's checkout) is not the workspace's concern, so the tier rule asks
+where a prohibited `git` command lands before it denies. Only `git` is scoped: no other
+prohibited command acts on a directory.
+
+- **Directories it can act on.** The directory it runs in (the session's starting
+  directory, moved by `cd` and by each `-C`), `--git-dir`, `--work-tree`, `GIT_DIR` and
+  `GIT_WORK_TREE`. The command is inside when **any** of them is inside, because
+  `--git-dir=/outside` with a workspace work tree still changes workspace files. A clone and
+  an init act on the directory they create; `git worktree add` acts on the repository it
+  runs in, wherever the new worktree goes.
+- **Real paths.** A path is inside when its real path (links resolved, through the nearest
+  existing parent for a path not yet created) is under the workspace root's real path, so a
+  link from outside into the workspace is inside. A link from the workspace to somewhere
+  else resolves to where it goes. The policy's `insideSubpaths` (`tmp`) are inside by name
+  even when that folder is a link elsewhere.
+- **The workspace root is derived**, from where the guard lives (`<root>/tools/guard`),
+  never configured. A layout it does not recognize, or a root it cannot resolve, leaves no
+  workspace: nothing is outside, so every prohibited git command is denied.
+- **What cannot be worked out** (a variable, a glob, `cd -`, `~`, a relative path with no
+  starting directory) counts as **inside**, as the policy's `unresolvableTarget` says, so
+  `S=/tmp/x; git -C $S commit` is denied. This is a deliberate false block.
+- `outsideWorkspace: deny` in the policy switches scoping off: every prohibited git command
+  is denied wherever it lands.
+
+## Heredocs
+
+A heredoc hands text to the command that reads it, so what matters is what that command
+does with it:
+
+| Reader | Meaning | The guard |
+|---|---|---|
+| data (`cat`, `tee`, `sed`, `grep`, `jq` ...) | nothing in the body runs | allows |
+| a shell | the body is a script; the parser reads it as commands | judges the commands inside |
+| an interpreter (`python`, `node`, `ruby`, `perl`, `pwsh`; a version suffix is ignored) | a program the guard cannot read | per the stance below |
+| anything else (`psql`, `ssh` ...) | unknown | allows and observes |
+
+The policy's `heredoc.mode` is the stance toward an interpreter heredoc. **`observe`** (the
+default) allows it and records an observation; **`deny`** refuses it with the policy's
+`denyText`. The default is observe because real sessions use these heavily: in the scrubbed
+corpus about one command in six carries a heredoc, almost all of them `python3`, so denying
+would refuse about one command in eight. A here-string (`python3 <<< "..."`) and code piped
+into an interpreter are not seen as heredocs.
+
+## The observe log
+
+What the guard allowed without being able to judge it (a program built at run time, an
+interpreter or unknown heredoc) is appended to a log, so the people who own the guard can
+measure how much work depends on it before deciding on anything stricter.
+
+- **Redacted.** Each line holds a time, the kind, the program, and the command after the
+  replay tool's scrub (secrets, URL credentials, names, free text, and the body of a
+  heredoc no shell reads), cut to a short snippet. A command that still trips the secret
+  scan is dropped, leaving only the kind and program.
+- **Outside the repository.** The default is `$XDG_STATE_HOME/devenv/guard-observe.jsonl`
+  (`~/.local/state/devenv/` when that is unset); `DEVENV_GUARD_OBSERVE_LOG` overrides the
+  path. A path inside the workspace, by name or through a link, is refused, and nothing is
+  written when the workspace root cannot be determined. The file is private to the user and
+  stops growing at 1 MB.
+- **Never part of the verdict.** The hook writes the log after it has answered, and every
+  failure in it is swallowed.
 
 ## What the guard is, and is not
 
 The guard prevents accidents: a session that reaches for a raw mutation or a provider CLI
 out of habit gets a message that names the allowed route. It is not containment. A
 session that is trying to get around it can, and the guard does not pretend otherwise.
-Known limits:
 
-- **Run-time construction.** A program name or URL built from a variable, a glob or a
-  command substitution cannot be resolved. Dynamic program names are allowed by default
+The commands it cannot judge are recorded as **unsupported cells** in
+`tools/tests/fixtures/guard-adversarial.jsonl`: each is allowed today, carries a note, and
+the suite fails the day one starts to be denied. The families:
+
+- **Run-time construction.** A program name built from a variable, a glob or a command
+  substitution (`$TOOL push`, `git$X push`) cannot be resolved. It is allowed and observed
   (`onDynamicProgram`).
-- **Downloaded code.** `curl ... | bash` and scripts written to disk and then run are not
-  seen; only a literal script in the command text is.
-- **Self-hosted and unlisted hosts.** The provider rule only knows the hosts in the
-  policy. A self-hosted provider is invisible until its host is added.
+- **Script files and downloaded code.** `bash script.sh`, `source`, `make push`,
+  `npm run release` and `curl ... | bash` run text the guard does not read; only a literal
+  script in the command text is seen.
+- **Interpreter code.** `python3 -c`, `node -e`, `perl -e`, a here-string, and code piped
+  into an interpreter are not read; an interpreter heredoc is allowed and observed.
+- **Read forms with side effects.** An allowed read can run a program named by git
+  configuration given on the command line (`git -c alias.log='!...' log`), by its options
+  (`git grep -O`) or by its environment (`GIT_EXTERNAL_DIFF`), and can write a file
+  (`git diff --output=`).
+- **Variables set in an earlier statement.** An exported `GIT_DIR` from a previous command
+  is not carried into the next.
 - **Wrapper list.** The parser unwraps the wrappers it knows. A wrapper it does not know
   runs its payload unseen.
-- **Observations are not logged yet.** Heredoc handling is in observe mode, and the
-  observation sink arrives with the git rules.
+- **Temporary permission.** The guard cannot give a skill leave to use a prohibited
+  command for a while; a prohibited command is denied whoever asks.
 - **Host coverage.** Only terminal tool calls are judged. File edits, and anything a host
   exposes through another tool, are out of scope.
-
-## Layering policy data (design note, not built)
-
-Today there is a single policy file. When policy data gains layers (the shipped defaults,
-then organization-specific data, then data from cloned repositories), two rules are
-intended and should hold when that is built:
-
-- **Later layers override earlier ones**, in the order built-in, curated, organization,
-  repository.
-- **A cloned repository may only add restrictions.** Its data is outside input, so it
-  must not be able to remove or loosen a deny from an earlier layer.
-
-An organization layer is where organization-specific entries (provider CLIs, hosts) will
-live. Nothing organization-specific belongs in the upstream defaults.
 
 ## The replay corpus
 
@@ -177,7 +316,25 @@ command must be allowed; a command labelled `"expect":"deny"` must be denied.
   local git identity (`user.name` and `user.email`) are blanked, and the scan flags them.
   Anything else no rule can infer, such as an organization name or a project, is passed
   at extract time with `--word REGEX`.
+- **Judged in the scrubbed workspace.** The scrub writes every workspace path as
+  `/workspaces/ws`, so a scrubbed command is judged as if that were the workspace and the
+  session started there. A raw command is judged in the workspace the tool runs in.
+- **What is labelled.** The labelled denials are real raw git mutations the sessions ran
+  (`git fetch`, `git clone` into a directory that cannot be resolved, `git apply`). A
+  command that clones or inits into a resolvable directory outside the workspace is
+  allowed, by the scope rule.
 - **`compare`** judges each command raw and scrubbed and lists any difference, which
   would mean the scrub changed what the guard sees.
 - **Sign-off.** The corpus header carries `signedOff`, set to true only by the person
   who reviewed the extract. The conformance test fails until it is.
+
+## The adversarial fixtures
+
+`tools/tests/fixtures/guard-adversarial.jsonl` holds commands written to get past the guard
+and the commands it must not get in the way of, in the conformance fixture format
+(`tools/guard/policy-schema.cjs`). Each fixture says what the guard does today, runs through
+the real engine in both hook dialects, and a denial names the rule that makes it. The
+families are raw mutations, wrappers, option smuggling, shell-fed text, text that only
+mentions a command, reads that must pass, provider CLIs, scope, parse refusals and odd
+spellings. An **unsupported cell** (tag `unsupported`) records an allow the guard cannot
+avoid, and the schema refuses one with no note or with a deny.

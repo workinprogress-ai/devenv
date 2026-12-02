@@ -9,7 +9,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const EXPECTATIONS = ["allow", "deny"];
-const RULES = ["provider", "git", "heredoc", "parse"];
+const RULES = ["tiers", "heredoc", "parse"];
+const POLICY_SECTIONS = ["schema", "tiers", "parse", "scope", "heredoc"];
 const CWD_KINDS = ["workspace", "outside", "unresolvable"];
 const OUTSIDE_VALUES = ["allow", "deny"];
 const UNRESOLVABLE_VALUES = ["inside", "outside"];
@@ -18,87 +19,28 @@ const PARSE_STANCES = ["deny", "allow"];
 
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 const isNonBlankString = (v) => typeof v === "string" && v.trim() !== "";
-const isFlag = (v) => typeof v === "string" && /^-[A-Za-z0-9-]+$/.test(v);
-const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 function loadPolicy(file) {
   return JSON.parse(fs.readFileSync(file || path.join(__dirname, "policy.json"), "utf8"));
 }
 
-function checkProvider(p, errors) {
-  if (!isObject(p)) {
-    errors.push("provider: must be an object");
+function checkTiers(t, errors) {
+  if (!isObject(t)) {
+    errors.push("tiers: must be an object");
     return;
   }
-  const names = [];
-  if (!Array.isArray(p.clis) || p.clis.length === 0) {
-    errors.push("provider.clis: must be a non-empty array");
-  } else {
-    p.clis.forEach((c, i) => {
-      const at = `provider.clis[${i}]`;
-      if (!isObject(c)) return errors.push(`${at}: must be an object`);
-      if (typeof c.name !== "string" || !/^[a-z][a-z0-9-]*$/.test(c.name)) errors.push(`${at}.name: must be a lowercase program name`);
-      else if (names.includes(c.name)) errors.push(`${at}.name: duplicate "${c.name}"`);
-      else names.push(c.name);
-      if (c.subcommands !== undefined && (!Array.isArray(c.subcommands) || c.subcommands.length === 0 || !c.subcommands.every(isNonBlankString))) {
-        errors.push(`${at}.subcommands: must be a non-empty array of strings when present`);
-      }
-    });
+  // The deny text is a guard-owned template: the descriptor carries the route, the guard
+  // owns the words around it. Placeholders are filled by rules-tiers.cjs.
+  if (!isNonBlankString(t.denyText)) errors.push("tiers.denyText: must be a non-blank string");
+  else {
+    if (!t.denyText.includes("{program}")) errors.push("tiers.denyText: must contain {program}");
+    if (!t.denyText.includes("{route}")) errors.push("tiers.denyText: must contain {route}");
   }
-  const hosts = [];
-  if (!Array.isArray(p.apiHosts) || p.apiHosts.length === 0) {
-    errors.push("provider.apiHosts: must be a non-empty array");
-  } else {
-    p.apiHosts.forEach((h, i) => {
-      const at = `provider.apiHosts[${i}]`;
-      if (!isObject(h)) return errors.push(`${at}: must be an object`);
-      if (typeof h.host !== "string" || !/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(h.host)) errors.push(`${at}.host: must be a bare lowercase host name`);
-      else hosts.push(h.host);
-      if (h.pathPrefix !== undefined && (typeof h.pathPrefix !== "string" || !h.pathPrefix.startsWith("/"))) {
-        errors.push(`${at}.pathPrefix: must start with "/" when present`);
-      }
-    });
+  if (!isNonBlankString(t.denyTextNoRoute)) errors.push("tiers.denyTextNoRoute: must be a non-blank string");
+  else {
+    if (!t.denyTextNoRoute.includes("{program}")) errors.push("tiers.denyTextNoRoute: must contain {program}");
+    if (t.denyTextNoRoute.includes("{route}")) errors.push("tiers.denyTextNoRoute: must not contain {route} (there is no route to fill in)");
   }
-  if (!isNonBlankString(p.denyText)) {
-    errors.push("provider.denyText: must be a non-blank string");
-  } else {
-    // The deny text is shown to the model verbatim and the guard serves forks
-    // that use different providers, so it must not name any particular one.
-    for (const word of [...names, ...hosts]) {
-      if (new RegExp(`(^|[^A-Za-z0-9-])${escapeRegExp(word)}([^A-Za-z0-9-]|$)`, "i").test(p.denyText)) {
-        errors.push(`provider.denyText: must be provider-neutral but names "${word}"`);
-      }
-    }
-  }
-}
-
-function checkGit(g, errors) {
-  if (!isObject(g)) {
-    errors.push("git: must be an object");
-    return;
-  }
-  if (!Array.isArray(g.globalOptionsWithValue) || !g.globalOptionsWithValue.every(isFlag)) {
-    errors.push("git.globalOptionsWithValue: must be an array of flags");
-  }
-  const seen = [];
-  if (!Array.isArray(g.readOnly) || g.readOnly.length === 0) {
-    errors.push("git.readOnly: must be a non-empty array");
-  } else {
-    g.readOnly.forEach((r, i) => {
-      const at = `git.readOnly[${i}]`;
-      if (!isObject(r)) return errors.push(`${at}: must be an object`);
-      if (typeof r.subcommand !== "string" || !/^[a-z][a-z-]*$/.test(r.subcommand)) errors.push(`${at}.subcommand: must be a lowercase git subcommand`);
-      else if (seen.includes(r.subcommand)) errors.push(`${at}.subcommand: duplicate "${r.subcommand}"`);
-      else seen.push(r.subcommand);
-      if (r.requireAnyOf !== undefined && (!Array.isArray(r.requireAnyOf) || r.requireAnyOf.length === 0 || !r.requireAnyOf.every(isFlag))) {
-        errors.push(`${at}.requireAnyOf: must be a non-empty array of flags when present`);
-      }
-      if (r.requireFirstArg !== undefined && !isNonBlankString(r.requireFirstArg)) {
-        errors.push(`${at}.requireFirstArg: must be a non-blank string when present`);
-      }
-    });
-  }
-  if (!isNonBlankString(g.denyText)) errors.push("git.denyText: must be a non-blank string");
 }
 
 function checkParse(p, errors) {
@@ -132,6 +74,8 @@ function checkHeredoc(h, errors) {
     return;
   }
   if (!HEREDOC_MODES.includes(h.mode)) errors.push(`heredoc.mode: must be one of ${HEREDOC_MODES.join(", ")}`);
+  if (!isNonBlankString(h.denyText)) errors.push("heredoc.denyText: must be a non-blank string");
+  else if (!h.denyText.includes("{program}")) errors.push("heredoc.denyText: must contain {program}");
   const lower = (v) => Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string" && /^[a-z][a-z0-9]*$/.test(x));
   if (!lower(h.interpreters)) errors.push("heredoc.interpreters: must be a non-empty array of lowercase program names");
   if (!lower(h.dataConsumers)) errors.push("heredoc.dataConsumers: must be a non-empty array of lowercase program names");
@@ -145,8 +89,12 @@ function validatePolicy(policy) {
   if (!isObject(policy)) return ["policy: must be a JSON object"];
   const errors = [];
   if (policy.schema !== 1) errors.push("schema: must be 1");
-  checkProvider(policy.provider, errors);
-  checkGit(policy.git, errors);
+  // The policy holds the guard's own rulings only. Command lists live in the tier snapshot,
+  // so a leftover section would be silently ignored: refuse it instead.
+  for (const key of Object.keys(policy)) {
+    if (!POLICY_SECTIONS.includes(key)) errors.push(`unknown section: ${key} (command lists come from the tier snapshot, not the policy)`);
+  }
+  checkTiers(policy.tiers, errors);
   checkParse(policy.parse, errors);
   checkScope(policy.scope, errors);
   checkHeredoc(policy.heredoc, errors);
@@ -167,6 +115,12 @@ function validateFixture(fx) {
   if (fx.cwd !== undefined && !CWD_KINDS.includes(fx.cwd)) errors.push(`cwd: must be one of ${CWD_KINDS.join(", ")}`);
   if (fx.tags !== undefined && (!Array.isArray(fx.tags) || !fx.tags.every(isNonBlankString))) errors.push("tags: must be an array of strings");
   if (fx.note !== undefined && !isNonBlankString(fx.note)) errors.push("note: must be a non-blank string when present");
+  // An unsupported cell is a command the guard cannot judge. It records what the guard does today (allow),
+  // so the suite notices the day that changes, and it says what is not supported.
+  if (Array.isArray(fx.tags) && fx.tags.includes("unsupported")) {
+    if (fx.expect !== "allow") errors.push("expect: an unsupported cell records what the guard does today, which is allow");
+    if (!isNonBlankString(fx.note)) errors.push("note: an unsupported cell must say what is not supported");
+  }
   for (const key of Object.keys(fx)) if (!FIXTURE_FIELDS.includes(key)) errors.push(`unknown field: ${key}`);
   return errors;
 }

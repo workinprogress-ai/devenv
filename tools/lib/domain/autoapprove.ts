@@ -1,8 +1,8 @@
 // autoapprove.ts — domain logic for deriving the terminal autoApprove
 // tooling entries from the caution-vocabulary descriptor layers (stage
 // B-lite). Pure derivation, no CLI side effects — the generator
-// (tools/internal/devenv-generate-autoapprove.ts) is a thin entrypoint over
-// this.
+// (tools/internal/devenv-generate-descriptor-outputs.ts) drives it through the
+// descriptor-outputs registry.
 //
 // Generation rules:
 //   - builtin read-only commands auto-allow (provider self-description).
@@ -93,4 +93,69 @@ export function generatedAutoApprove(): string[] {
 /** The full expected carrier set: generated + curated-at-carrier. */
 export function expectedCarrierKeys(): string[] {
   return [...new Set([...generatedAutoApprove(), ...CURATED_AT_CARRIER])].sort();
+}
+
+/** The tooling keys the devcontainer.json (JSONC) currently auto-approves. */
+export function currentAutoApproveKeys(devcontainerText: string): string[] {
+  const json = JSON.parse(
+    devcontainerText.split("\n").filter((l) => !l.trim().startsWith("//")).join("\n"),
+  );
+  const approve = json["customizations"]["vscode"]["settings"]["chat.tools.terminal.autoApprove"];
+  return Object.keys(approve).filter((k: string) => approve[k]).sort();
+}
+
+/**
+ * The devcontainer.json text with its autoApprove block regenerated, the
+ * JSONC structure around it preserved. The block is delimited by the settings
+ * key; entries are emitted sorted (one list; JSON object key order is
+ * cosmetic). The autoApprove object is the LAST property of its parent
+ * settings object: the block closes with a plain '}' (no comma) and the last
+ * entry carries no trailing comma — the file is JSONC-parsed with plain JSON
+ * after comment-stripping, so commas must be exact. The render asserts the
+ * expected structure first: the line after the block's closing brace must be
+ * the parent's own close (a line starting with '}' at LOWER indentation) — if
+ * the layout ever changes it throws rather than corrupting the file.
+ */
+export function renderAutoApproveBlock(devcontainerText: string): string {
+  const lines = devcontainerText.split("\n");
+  const keyLine = lines.findIndex((l) => l.includes('"chat.tools.terminal.autoApprove"'));
+  if (keyLine === -1) {
+    throw new Error("autoApprove key not found in devcontainer.json");
+  }
+  // Find the block: from the key line to the closing brace line (the line
+  // whose trimmed form starts with '}' at the same or lower indentation).
+  const indent = (lines[keyLine] ?? "").match(/^\s*/)?.[0] ?? "";
+  const endLine = (() => {
+    for (let i = keyLine + 1; i < lines.length; i += 1) {
+      const t = (lines[i] ?? "").trim();
+      if (t.startsWith("}")) return i;
+    }
+    return -1;
+  })();
+  if (endLine === -1) {
+    throw new Error("autoApprove block end not found in devcontainer.json");
+  }
+  const closer = lines[endLine] ?? "";
+  const afterCloser = lines[endLine + 1] ?? "";
+  const closerIndent = closer.match(/^\s*/)?.[0] ?? "";
+  const afterIndent = afterCloser.match(/^\s*/)?.[0] ?? "";
+  const blockIsLastProperty =
+    closer.trim().startsWith("}") &&
+    !closer.trim().endsWith(",") &&
+    afterIndent.length < closerIndent.length;
+  if (!blockIsLastProperty) {
+    throw new Error(
+      "autoApprove is no longer the last property of its parent " +
+        "(or the closing structure changed) — the render assumes the plain-close " +
+        "layout. Inspect the file and extend the renderer for the new shape.",
+    );
+  }
+  const entryLines = expectedCarrierKeys().map((k) => `${indent}    ${JSON.stringify(k)}: true`);
+  const newBlock = [
+    `${indent}"chat.tools.terminal.autoApprove": {`,
+    ...entryLines.join(",\n").split("\n"),
+    `${indent}}`,
+  ];
+  lines.splice(keyLine, endLine - keyLine + 1, ...newBlock);
+  return lines.join("\n");
 }

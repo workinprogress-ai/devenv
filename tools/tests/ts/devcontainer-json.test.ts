@@ -1,17 +1,32 @@
 // Tests for .devcontainer/devcontainer.json: structure, settings and the approved-command allowlist.
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, rmSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { generatedAutoApprove, expectedCarrierKeys } from "../../lib/domain/autoapprove.ts";
+import { generatedTierSnapshot, tierSnapshotText } from "../../lib/domain/tier-snapshot.ts";
+import { DESCRIPTOR_OUTPUTS, syncOutput } from "../../lib/domain/descriptor-outputs.ts";
 import {
-  generatedAutoApprove,
-  expectedCarrierKeys,
-} from "../../lib/domain/autoapprove.ts";
-import { resolveTier } from "../../lib/domain/command-descriptors.ts";
+  allCommandDescriptors,
+  curatedDescriptors,
+  orgDescriptors,
+  resolveTier,
+} from "../../lib/domain/command-descriptors.ts";
 
 const ROOT = dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url)))));
+
+// The descriptor-outputs generator, run as a child process (its --check mode is
+// read-only; --write is never run against the real tree from a test).
+function gen(argv: string[], env: Record<string, string> = {}): { status: number | null; out: string } {
+  const r = spawnSync(
+    "node",
+    [join(ROOT, "tools", "internal", "devenv-generate-descriptor-outputs.ts"), ...argv],
+    { encoding: "utf8", env: { ...process.env, ...env } },
+  );
+  return { status: r.status, out: (r.stdout ?? "") + (r.stderr ?? "") };
+}
 
 // The devcontainer.json as plain JSON (full-line // comments dropped).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -147,6 +162,221 @@ describe("devcontainer.json", () => {
     } finally {
       delete process.env["DEVENV_ORG_DESCRIPTORS"];
     }
+  });
+
+  describe("tier snapshot (tools/guard/tiers.json)", () => {
+    const SNAPSHOT = join(ROOT, "tools", "guard", "tiers.json");
+    function withEnv(vars: Record<string, string>, fn: () => void): void {
+      const prev: Record<string, string | undefined> = {};
+      for (const [k, v] of Object.entries(vars)) {
+        prev[k] = process.env[k];
+        process.env[k] = v;
+      }
+      try {
+        fn();
+      } finally {
+        for (const [k, v] of Object.entries(prev)) {
+          if (v === undefined) delete process.env[k];
+          else process.env[k] = v;
+        }
+      }
+    }
+
+    const check = (env: Record<string, string>) => gen(["--check"], env);
+
+    it("the committed snapshot equals what the generator derives (drift test)", () => {
+      // The one command to run on a failure is the generator's --write.
+      expect(readFileSync(SNAPSHOT, "utf8")).toBe(tierSnapshotText());
+    });
+
+    it("holds one entry per declared name, from the layer that answers for it, and no manifest entries", () => {
+      const names = new Set([
+        ...orgDescriptors().map((d) => d.name),
+        ...allCommandDescriptors().map((d) => d.name),
+        ...curatedDescriptors().map((d) => d.name),
+      ]);
+      expect(Object.keys(generatedTierSnapshot().commands).sort()).toEqual([...names].sort());
+    });
+
+    it("carries what a resolver needs: tier, route, license, egress, read-only forms and value flags", () => {
+      const c = generatedTierSnapshot().commands;
+      expect(c["git"]?.tier).toBe("prohibited");
+      expect(c["git"]?.layer).toBe("curated");
+      expect(c["git"]?.route).toContain("repo-commit");
+      expect(c["git"]?.["read-only-forms"]).toContain("log");
+      expect(c["git"]?.valueFlags).toContain("-c");
+      expect(c["repo-commit"]?.["restricted-to"]).toEqual(["devenv-commit"]);
+      expect(c["curl"]?.egress).toBe(true);
+      expect(c["kube-pod-scale"]?.layer).toBe("builtin");
+      // Absent fields are absent, not null or empty.
+      expect(Object.keys(c["jq"] ?? {})).toEqual(["tier", "layer"]);
+    });
+
+    it("applies the resolver's layer precedence: org over builtin over curated", () => {
+      const scratch = mkdtempSync(join(tmpdir(), "org-snapshot-"));
+      const fixture = join(scratch, "org.yaml");
+      writeFileSync(
+        fixture,
+        [
+          "commands:",
+          "  - name: jq",
+          "    tier: mutating",
+          "  - name: kube-pod-scale",
+          "    tier: prohibited",
+          "    route: org-scaler",
+          "  - name: cloudctl",
+          "    tier: prohibited",
+          "    route: cloud-wrapper",
+        ].join("\n"),
+      );
+      try {
+        withEnv({ DEVENV_ORG_DESCRIPTORS: fixture }, () => {
+          const c = generatedTierSnapshot().commands;
+          expect(c["jq"]).toEqual({ tier: "mutating", layer: "org" }); // org over curated
+          expect(c["kube-pod-scale"]).toEqual({ tier: "prohibited", layer: "org", route: "org-scaler" }); // org over builtin
+          expect(c["cloudctl"]?.layer).toBe("org"); // org-only
+          expect(c["git"]?.layer).toBe("curated"); // untouched
+        });
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    });
+
+    it("--check passes on a current snapshot and fails, naming the one command, on a stale or missing one", () => {
+      const scratch = mkdtempSync(join(tmpdir(), "tier-snapshot-"));
+      try {
+        const fresh = join(scratch, "fresh.json");
+        writeFileSync(fresh, tierSnapshotText());
+        const ok = check({ DEVENV_TIER_SNAPSHOT: fresh });
+        expect(ok.status, ok.out).toBe(0);
+        expect(ok.out).toContain("in sync");
+        expect(ok.out).toContain("tier-snapshot:");
+
+        const stale = join(scratch, "stale.json");
+        writeFileSync(stale, tierSnapshotText().replace('"tier": "prohibited"', '"tier": "read-only"'));
+        const drifted = check({ DEVENV_TIER_SNAPSHOT: stale });
+        expect(drifted.status).toBe(1);
+        expect(drifted.out).toContain("[tier-snapshot] the tier snapshot is missing or stale");
+        expect(drifted.out).toContain("node tools/internal/devenv-generate-descriptor-outputs.ts --write");
+
+        const missing = check({ DEVENV_TIER_SNAPSHOT: join(scratch, "absent.json") });
+        expect(missing.status).toBe(1);
+        expect(missing.out).toContain("the tier snapshot is missing or stale");
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    });
+
+    it("a descriptor file that cannot be read stops the generator with exit 6, never a partial snapshot", () => {
+      const scratch = mkdtempSync(join(tmpdir(), "tier-snapshot-broken-"));
+      try {
+        const broken = join(scratch, "org.yaml");
+        writeFileSync(broken, "commands: [ not yaml");
+        const r = check({ DEVENV_ORG_DESCRIPTORS: broken, DEVENV_TIER_SNAPSHOT: join(scratch, "x.json") });
+        expect(r.status).toBe(6);
+        expect(r.out).toContain("unparseable");
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("descriptor outputs registry (one generator, every output)", () => {
+    const output = (id: string) => {
+      const o = DESCRIPTOR_OUTPUTS.find((x) => x.id === id);
+      if (o === undefined) throw new Error(`no output ${id}`);
+      return o;
+    };
+    const DC = join(ROOT, ".devcontainer", "devcontainer.json");
+
+    it("registers the autoApprove carrier and the tier snapshot, and nothing is hand-listed elsewhere", () => {
+      expect(DESCRIPTOR_OUTPUTS.map((o) => o.id)).toEqual(["autoapprove", "tier-snapshot"]);
+    });
+
+    it("an output already in sync is never written (a rewritten watched file prompts a container rebuild)", () => {
+      const scratch = mkdtempSync(join(tmpdir(), "outputs-nowrite-"));
+      try {
+        const copy = join(scratch, "devcontainer.json");
+        writeFileSync(copy, readFileSync(DC, "utf8"));
+        utimesSync(copy, 1000, 1000); // an mtime no write could leave behind
+        const r = syncOutput(output("autoapprove"), true, copy);
+        expect(r).toEqual({ id: "autoapprove", drift: [], written: false });
+        expect(statSync(copy).mtimeMs).toBe(1000 * 1000);
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    });
+
+    it("drift is judged on the content that matters: a missing entry is written back, a formatting-only change is left alone", () => {
+      const scratch = mkdtempSync(join(tmpdir(), "outputs-drift-"));
+      try {
+        const copy = join(scratch, "devcontainer.json");
+        const original = readFileSync(DC, "utf8");
+        const line = /^(\s*)"jq": true,?$/m;
+        expect(original).toMatch(line);
+
+        // Formatting only: same keys, extra spaces before an entry.
+        writeFileSync(copy, original.replace(line, (m) => `   ${m}`));
+        const formatted = syncOutput(output("autoapprove"), true, copy);
+        expect(formatted.drift).toEqual([]);
+        expect(formatted.written).toBe(false);
+
+        // A missing entry is reported, and --write restores it.
+        writeFileSync(copy, original.replace(new RegExp(line.source + "\\n", "m"), ""));
+        const check = syncOutput(output("autoapprove"), false, copy);
+        expect(check.drift.join("\n")).toContain("missing from the autoApprove carrier: jq");
+        expect(check.written).toBe(false);
+        const fixed = syncOutput(output("autoapprove"), true, copy);
+        expect(fixed.written).toBe(true);
+        expect(syncOutput(output("autoapprove"), false, copy).drift).toEqual([]);
+        expect(readFileSync(copy, "utf8")).toContain('"jq": true');
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    });
+
+    it("a missing snapshot is created by --write and then left alone", () => {
+      const scratch = mkdtempSync(join(tmpdir(), "outputs-snapshot-"));
+      try {
+        const path = join(scratch, "tiers.json");
+        const first = syncOutput(output("tier-snapshot"), true, path);
+        expect(first.written).toBe(true);
+        expect(readFileSync(path, "utf8")).toBe(tierSnapshotText());
+        utimesSync(path, 1000, 1000);
+        const second = syncOutput(output("tier-snapshot"), true, path);
+        expect(second.written).toBe(false);
+        expect(statSync(path).mtimeMs).toBe(1000 * 1000);
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    });
+
+    it("--only limits a run to one output and names it in the command to run", () => {
+      const scratch = mkdtempSync(join(tmpdir(), "outputs-only-"));
+      try {
+        const stale = join(scratch, "stale.json");
+        writeFileSync(stale, "{}\n");
+        const env = { DEVENV_TIER_SNAPSHOT: stale };
+        const all = gen(["--check"], env);
+        expect(all.status).toBe(1);
+        const snapshotOnly = gen(["--check", "--only", "tier-snapshot"], env);
+        expect(snapshotOnly.status).toBe(1);
+        expect(snapshotOnly.out).toContain("--write --only tier-snapshot");
+        const carrierOnly = gen(["--check", "--only", "autoapprove"], env);
+        expect(carrierOnly.status, carrierOnly.out).toBe(0);
+        expect(carrierOnly.out).not.toContain("tier-snapshot");
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
+    });
+
+    it("misuse exits 2: no mode, both modes, an unknown output", () => {
+      expect(gen([]).status).toBe(2);
+      expect(gen(["--check", "--write"]).status).toBe(2);
+      const unknown = gen(["--check", "--only", "nope"]);
+      expect(unknown.status).toBe(2);
+      expect(unknown.out).toContain("autoapprove, tier-snapshot");
+    });
   });
 
   it("the k9s carrier exclusion is the pending org ruling, not a default", () => {
