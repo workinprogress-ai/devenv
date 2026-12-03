@@ -1,0 +1,1 @@
+{ "session_id": "s-main", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "git push origin main" }, "cwd": "/workspaces/ws", "agent_id": "a1", "agent_type": "general-purpose" }

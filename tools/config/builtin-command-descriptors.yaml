@@ -404,6 +404,9 @@ commands:
   - name: guard-grant
     tier: mutating
     note: the user opens one prohibited command or form of the command guard for a bounded time (needs a terminal and a typed confirmation; the guard refuses every agent call to it)
+  - name: guard-doctor
+    tier: mutating
+    note: check the command guard is standing (script canary, hook wiring, snapshot, grants); --live starts a real Claude call
   - name: tier-gate
     tier: read-only
     note: plan-approval gate for operate runs — classify planned actions, re-gate deltas, read run-ledger state (resolves and prints only)

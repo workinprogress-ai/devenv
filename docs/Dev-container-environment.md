@@ -106,6 +106,16 @@ Because the dev environment is a Linux os in a container, it has a folder struct
 
 **NOTE:**  On rare occasions, some apps get confused about the symlinking.  You can also just open repos or other folders directly from `/workspaces/<REPO>/repos/<REPO>` folder.  
 
+### Command guard on the Claude lane
+
+The command guard that refuses raw `git` mutations and direct provider CLI calls is installed
+into `~/.claude/settings.json` by the `claude-guard` setup step, and only when the enable
+flag `${XDG_CONFIG_HOME:-~/.config}/devenv/guard-enabled` exists; without the flag the step
+removes the guard's own entry, so a fresh or lost home is inert. To uninstall, delete the flag
+and run `setup claude-guard`, or remove the hook entry ending in `tools/guard/engine.ts` from
+the settings file by hand. `guard-doctor` reports whether it is standing. The full contract is
+in [Command-Guard](Command-Guard.md).
+
 ### `.bashrc` file
 
 The `.bashrc` file is a file that is run every time a new terminal is opened and when vscode is first started.  It is used to set up the environment for the user.  It sets up the prompt, the aliases, environment variables, and the path.  If you want something to be run every time you open a terminal, you can add it to this file.  

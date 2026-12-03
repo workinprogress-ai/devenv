@@ -1,0 +1,134 @@
+// claude-guard.ts — the command guard's footprint in Claude Code's user settings
+// (~/.claude/settings.json), and the machine-local flag that switches it on.
+//
+// The guard is a PreToolUse hook on the Bash tool whose command runs the engine by absolute
+// path. The step that installs it owns exactly one thing in that file: the hook entries whose
+// command is `node <path>/tools/guard/engine.ts`, found by that command alone, so a re-run
+// replaces instead of duplicating and nothing the user wrote is touched. It also owns the
+// attribution suppression it set (see ATTRIBUTION). Both are pure functions over the parsed
+// settings here; the step does the file I/O.
+//
+// Inert by default: nothing is installed unless the enable flag exists.
+import { join } from "node:path";
+
+/** The enable flag: a plain file outside every repository. Present installs, absent removes. */
+export function enableFlagPath(env: NodeJS.ProcessEnv, home: string): string {
+  const config = typeof env["XDG_CONFIG_HOME"] === "string" && env["XDG_CONFIG_HOME"].startsWith("/") ? env["XDG_CONFIG_HOME"] : join(home, ".config");
+  return join(config, "devenv", "guard-enabled");
+}
+
+export const settingsPath = (home: string): string => join(home, ".claude", "settings.json");
+
+/** The command the hook runs: the engine, by absolute path (a hook's working directory is the project's). */
+export const hookCommand = (toolboxRoot: string): string => `node ${join(toolboxRoot, "tools", "guard", "engine.ts")}`;
+
+const OWN_COMMAND = /^node\s+\S*\/tools\/guard\/engine\.ts$/;
+
+/** True when a hook command is the guard's. */
+export const isGuardCommand = (command: unknown): boolean => typeof command === "string" && OWN_COMMAND.test(command.trim());
+
+/** Commit and pull request attribution is switched off at the source: an empty string hides each. */
+export const ATTRIBUTION = { commit: "", pr: "" } as const;
+
+export class SettingsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SettingsError";
+  }
+}
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+
+/** Parse the settings file's text: absent is an empty object; anything else must be a JSON object. */
+export function parseSettings(text: string | null): Obj {
+  if (text === null || text.trim() === "") return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (e) {
+    throw new SettingsError(`settings.json is not valid JSON (${(e as Error).message}); left untouched`);
+  }
+  if (!isObj(parsed)) throw new SettingsError("settings.json is not a JSON object; left untouched");
+  return parsed;
+}
+
+/** The PreToolUse matcher groups, checked to be the shape the step can edit. */
+function preToolUse(settings: Obj): unknown[] | null {
+  const hooks = settings["hooks"];
+  if (hooks === undefined) return null;
+  if (!isObj(hooks)) throw new SettingsError("settings.json 'hooks' is not an object; left untouched");
+  const list = hooks["PreToolUse"];
+  if (list === undefined) return null;
+  if (!Array.isArray(list)) throw new SettingsError("settings.json hooks.PreToolUse is not a list; left untouched");
+  return list;
+}
+
+/** The guard's hook commands found in the settings, in order. */
+export function guardCommands(settings: Obj): string[] {
+  const out: string[] = [];
+  for (const group of preToolUse(settings) ?? []) {
+    if (!isObj(group) || !Array.isArray(group["hooks"])) continue;
+    for (const h of group["hooks"] as unknown[]) if (isObj(h) && isGuardCommand(h["command"])) out.push((h["command"] as string).trim());
+  }
+  return out;
+}
+
+/** The matchers of the groups that hold a guard entry. */
+export function guardMatchers(settings: Obj): Array<string | null> {
+  const out: Array<string | null> = [];
+  for (const group of preToolUse(settings) ?? []) {
+    if (!isObj(group) || !Array.isArray(group["hooks"])) continue;
+    if ((group["hooks"] as unknown[]).some((h) => isObj(h) && isGuardCommand(h["command"]))) out.push(typeof group["matcher"] === "string" ? group["matcher"] : null);
+  }
+  return out;
+}
+
+function withoutGuard(settings: Obj): Obj {
+  const next = clone(settings);
+  const list = preToolUse(next);
+  if (list === null) return next;
+  const kept: unknown[] = [];
+  for (const group of list) {
+    if (isObj(group) && Array.isArray(group["hooks"])) {
+      const hooks = (group["hooks"] as unknown[]).filter((h) => !(isObj(h) && isGuardCommand(h["command"])));
+      if (hooks.length === (group["hooks"] as unknown[]).length) kept.push(group);
+      else if (hooks.length > 0) kept.push({ ...group, hooks });
+    } else kept.push(group);
+  }
+  const hooks = next["hooks"] as Obj;
+  if (kept.length > 0) hooks["PreToolUse"] = kept;
+  else delete hooks["PreToolUse"];
+  if (Object.keys(hooks).length === 0) delete next["hooks"];
+  return next;
+}
+
+/** The same value with every object's keys sorted, so two settings are equal whatever order their keys came in. */
+function canon(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) => (isObj(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+}
+
+const isSuppressed = (a: unknown): boolean => isObj(a) && Object.keys(a).sort().join() === "commit,pr" && a["commit"] === "" && a["pr"] === "";
+
+/** The settings with the guard installed: one Bash hook group holding the engine command, and
+ *  attribution suppressed when the user has not set it. Everything else is carried unchanged. */
+export function installGuard(settings: Obj, command: string): { settings: Obj; changed: boolean } {
+  const next = withoutGuard(settings);
+  const hooks = isObj(next["hooks"]) ? (next["hooks"] as Obj) : {};
+  const list = Array.isArray(hooks["PreToolUse"]) ? (hooks["PreToolUse"] as unknown[]) : [];
+  hooks["PreToolUse"] = [...list, { matcher: "Bash", hooks: [{ type: "command", command }] }];
+  next["hooks"] = hooks;
+  if (next["attribution"] === undefined) next["attribution"] = { ...ATTRIBUTION };
+  return { settings: next, changed: canon(next) !== canon(settings) };
+}
+
+/** The settings without the guard's entries, and without the attribution suppression when it is exactly ours. */
+export function removeGuard(settings: Obj): { settings: Obj; changed: boolean } {
+  const next = withoutGuard(settings);
+  if (isSuppressed(next["attribution"])) delete next["attribution"];
+  return { settings: next, changed: canon(next) !== canon(settings) };
+}
+
+/** The text to write back. */
+export const settingsText = (settings: Obj): string => `${JSON.stringify(settings, null, 2)}\n`;
