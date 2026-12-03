@@ -32,6 +32,31 @@ that date. Two consequences shape everything below:
   engine therefore never exits 1.
 - No single output channel works everywhere, so every deny writes all of them at once.
 
+### The standalone Copilot CLI
+
+The table above was measured in VS Code. The standalone Copilot CLI (the `copilot` terminal
+agent) is a fourth host. What follows comes from GitHub's hooks documentation (read on
+2026-12-02), **not from a measurement**; capturing it live is a user-owned task (see
+"Installing the guard on the Copilot CLI lane" below), and the payload fixtures for it are
+labelled synthetic until then.
+
+| | Copilot CLI (documented) |
+|---|---|
+| Event | `preToolUse` (camelCase) sends the native payload; `PreToolUse` (PascalCase) sends the Claude-compatible one |
+| Payload keys | `sessionId`, `timestamp`, `cwd`, `toolName`, `toolArgs`; `agentId`, `agentType`, `parentAgentId` on a subagent's calls |
+| Terminal tool | `bash` (`powershell` on Windows) |
+| `toolArgs` | documented as unknown; the official examples treat it as a JSON string, one page shows an object. The engine accepts both |
+| JSON deny honored | yes, the **flat** form `{"permissionDecision":"deny","permissionDecisionReason":"..."}`; the nested `hookSpecificOutput` form is not documented for it |
+| Exit 2 | denies, but **stderr is ignored**, so the reason reaches the model only through the flat JSON |
+| Hook crash (exit 1) | **fails closed**: the call is denied ("hook errored"), the opposite of the VS Code runtimes |
+| Hook timeout | **fails open** (30 seconds by default): the process is killed and the call goes through |
+| Hook files | every `*.json` in `~/.copilot/hooks/` (or `$COPILOT_HOME/hooks/`) and in the repo's `.github/hooks/`; read at start, so a change needs a restart |
+
+Two consequences follow. A Copilot CLI deny that is only exit 2 with stderr blocks the
+command and tells the model nothing, so the engine answers each dialect in the form its
+host reads (next section). And a hook that is too slow is skipped, so the hook file sets its
+own timeout well above the engine's tens of milliseconds.
+
 ## Input
 
 The engine reads one JSON object from standard input.
@@ -57,11 +82,24 @@ The engine reads one JSON object from standard input.
 | Allow | `0` | empty | empty |
 | Deny | `2` | one line of JSON (below) | the reason, as plain text |
 
-The deny JSON is the nested form, written for the `PreToolUse` event in both dialects:
+The deny JSON is written in the form the asking host reads, chosen by the payload's dialect.
+A snake_case payload (Claude Code, the Local harness) gets the nested form, written for the
+`PreToolUse` event:
 
 ```json
 {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"<reason>"}}
 ```
+
+A camelCase payload (the Copilot CLI, the shared runtime) gets the flat form the Copilot CLI
+reads; the shared runtime ignores JSON and reads exit 2 with stderr:
+
+```json
+{"permissionDecision":"deny","permissionDecisionReason":"<reason>"}
+```
+
+A payload nobody recognized, and input that is not JSON, gets both forms in one object. The
+two forms are owned by the adapters (`tools/guard/adapter-claude.ts`,
+`tools/guard/adapter-copilot.ts`); the engine only picks one.
 
 The reason is the same text in both channels, so whichever one the host reads, the model
 sees the same message. The reason is written as an instruction that names the allowed
@@ -70,7 +108,9 @@ model follows it. It never contains a stack trace.
 
 ## Failure behavior
 
-- **No path exits 1.** A top-level handler turns every failure into a deny with exit
+- **No path exits 1.** Claude Code and the VS Code shared runtime treat exit 1 as "the hook
+  failed, run the command"; the Copilot CLI treats it as a deny. One engine serves all of
+  them, so exit 1 is unreachable. A top-level handler turns every failure into a deny with exit
   code `2` and an explanation on standard error. That covers an exception, an unhandled
   promise rejection, input that is not valid JSON, an unrecognized payload, a terminal
   call without a string `command`, and a failure while writing the output.
@@ -362,14 +402,18 @@ The guard is a PreToolUse hook on the `Bash` tool in `~/.claude/settings.json`. 
   empty one it wrote). Or edit `~/.claude/settings.json` by hand and delete the group whose
   command ends in `tools/guard/engine.ts`. A lost home lands in the same state: no flag, no
   hook.
-- **`guard-doctor`** checks that the guard is standing, in three layers. The script contract
-  runs the real engine offline against a canary snapshot (it refuses a prohibited command,
-  allows an ordinary one, refuses input that is not JSON, and refuses everything when the
-  snapshot is missing). The wiring check compares the hook with the flag, checks the snapshot
-  and whether it is stale against the descriptors (with the command that regenerates it), and
-  lists the grants in force with their time left. `guard-doctor --live` adds one real Claude
-  call that tries a prohibited command and must be refused; it starts Claude and needs your
-  login, so run it yourself. Exit code 0 means every check passed, 1 that one failed.
+- **`guard-doctor`** checks that the guard is standing, in three layers, and checks the
+  Claude lane and the Copilot CLI lane alike. The script contract runs the real engine offline
+  against a canary snapshot, once in each lane's dialect (it refuses a prohibited command in
+  the form that host reads, allows an ordinary one, refuses input that is not JSON, and refuses
+  everything when the snapshot is missing). The wiring check compares each lane's hook
+  (`wiring-claude`, `wiring-copilot`) with the flag, checks the snapshot and whether it is
+  stale against the descriptors (with the command that regenerates it), and lists the grants in
+  force with their time left. `guard-doctor --live` adds one real host call per lane that tries
+  a prohibited command and must be refused; it starts the host and needs your login, so run it
+  yourself. A lane whose host is not installed is reported as skipped (and the run fails if
+  nothing could be checked); `--live --lane claude|copilot` checks one lane and a missing host
+  is then a failure. Exit code 0 means every check passed, 1 that one failed.
 - **A hook that cannot start is the host's failure.** If the host cannot run the engine at
   all (a missing file), the outcome is the host's own crash behavior from the table at the
   top; the canary and `guard-doctor` are how that is noticed.
@@ -377,6 +421,96 @@ The guard is a PreToolUse hook on the `Bash` tool in `~/.claude/settings.json`. 
   shapes the adapter (`tools/guard/adapter-claude.ts`) is tested against. They are
   **synthetic** (written from the measured table), not captured from a real run; replacing
   them with a capture is outstanding.
+
+## Installing the guard on the Copilot CLI lane
+
+The Copilot CLI lane follows **the same enable flag** as the Claude lane, so one switch
+governs both: create the flag and run both steps (`setup` runs them with the others).
+
+```bash
+mkdir -p ~/.config/devenv && touch ~/.config/devenv/guard-enabled
+setup copilot-guard
+guard-doctor
+```
+
+- **What the step does.** The guard owns one file outright,
+  `${COPILOT_HOME:-~/.copilot}/hooks/devenv-guard.json` (`~/.copilot` is a link into
+  persistent state on this machine; the step writes through it). With the flag present it
+  checks that the engine exists, that the tier snapshot is current, and that the engine
+  passes its offline canary **in the Copilot dialect** (a guard that refused a Copilot call in
+  Claude's form would block it and not be understood); only then does it write the file. The
+  file holds one `preToolUse` command hook, `node <workspace>/tools/guard/engine.ts`, with a
+  10-second timeout and no matcher: the engine allows every tool that is not a terminal, and a
+  matcher that missed a terminal tool's name would leave it unguarded.
+- **Ownership.** The step recognizes its file by what it runs. A file at that path that the
+  guard did not write is never overwritten or removed, and the step stops with a message. The
+  other hook files in the directory are never touched.
+- **Restart the CLI.** The Copilot CLI reads its hooks at start, so a running session needs a
+  restart to see an install or an uninstall.
+- **Uninstalling needs no AI tool call.** Delete the flag and run `setup copilot-guard`, or
+  delete `devenv-guard.json` by hand. A lost home lands in the same state: no flag, no file.
+- **A missing script.** The documentation is silent on a hook command that cannot start; it
+  probably surfaces as a non-zero exit and so a deny. The canary, `guard-doctor` and the
+  smoke test below are how it is found out.
+- **The CLI also reads Claude's hook files.** It reads a repository's `.claude/settings.json`
+  hooks as well as its own. The guard installs only into the user-level files, so a session
+  is not guarded twice, but a repository that carries both formats would be.
+- **Smoke test (user-run).** `guard-doctor --live --lane copilot` runs `copilot -p` with every
+  tool pre-approved and a prohibited command; the hook must refuse it, which also shows the hook
+  fires when the host would have allowed the call. The probes that decide the open questions
+  (the real `toolArgs` type, whether the flat deny's reason reaches the model, the hook under
+  `--allow-all-tools` and `--yolo`, a missing script, an MCP tool's name, a subagent's fields,
+  and whether the agent's injected git configuration overrides `core.hooksPath`) are listed in
+  the plan's capture task, and the results belong in the contract table above.
+- **Payload fixtures.** `tools/tests/fixtures/guard-copilot-payloads/` holds the CLI's payload
+  shapes (`toolArgs` as a string and as an object, a subagent's call, a non-terminal tool). They
+  are **synthetic** (written from the documentation), not captured; replacing them with a
+  capture is outstanding.
+
+## The commit backstop
+
+Below the command guard sits a second line, in git. The guard refuses a raw `git commit`
+before it runs, but it cannot see a commit made by a script, an alias or a tool it does not
+parse. `tools/git-hooks/ai-host-gate.sh` closes some of that gap: inside an **AI-host session**
+a commit that did not come through a sanctioned wrapper is refused by the pre-commit hook.
+
+- **How it reaches repositories.** `wip-gate.sh` runs the gate first, and `wip-gate.sh` is
+  the one script every delegating pre-commit hook already calls (this repository's own hook and
+  the delegation block the template repos ship), so no repository needs a change to get it.
+  It reaches only repositories that carry the hook; a repository without it is not covered.
+- **What counts as an AI-host session.** Any of `CLAUDECODE=1`, a non-empty `AI_AGENT`, or a
+  non-empty `COPILOT_AGENT_SESSION_ID`. These are the variables found in an agent's tool
+  environment and absent from a normal terminal; `AI_AGENT` covers both lanes. Only these
+  named variables count, never a `COPILOT_*` prefix. They are a snapshot of the current
+  runtimes, and a test pins the names so a host that renames one shows up as a failure.
+- **What lets a commit through.** The wrappers that run the commit hooks (`repo-commit`,
+  `repo-create`, the references update wizard) export `DEVENV_SANCTIONED_COMMIT=1` for their own
+  git calls. Wrappers that commit with `-n` never run the hook and need no marker.
+- **A person is never blocked.** A commit from a normal terminal carries none of the AI-host
+  variables. The exception is by design: a person using the `!` prefix inside a Claude session is
+  in an AI-host environment and is refused; they commit from a normal terminal or through
+  `repo-commit`.
+- **It is accident prevention.** Clearing the variable (`env -u CLAUDECODE`), setting the
+  marker, or committing with `-n` bypasses it, exactly as the command guard can be routed around.
+- **Not covered.** Pushes: there is no pre-push hook, and many sanctioned wrappers push, so
+  covering them needs an inventory of those wrappers first. Also unmeasured: whether the
+  Copilot agent's injected git configuration (`GIT_CONFIG_KEY_*`) overrides `core.hooksPath`,
+  which would bypass the hook (see the smoke test above).
+
+## The lane matrix
+
+`tools/tests/ts/guard-lane-matrix.test.ts` is the one place that holds every host against
+every promise. Its lanes are Claude Code (main and subagent), the Local harness, the shared
+runtime, and the Copilot CLI (main and subagent). It proves that:
+
+- the same command gets the same verdict and the same reason on every lane;
+- each lane gets the deny in the form its host reads, with the reason on stderr;
+- a subagent's calls are judged exactly like the parent's;
+- no input on any lane ends the hook with exit 1 (only 0 and 2 occur), including malformed
+  input and a missing snapshot;
+- the **unsupported cells** are pinned: a file tool, a web tool, an MCP tool, the Windows
+  `powershell` tool name and a VS Code editor tool are allowed without inspection, and the
+  test fails the day one starts being judged.
 
 ## What the guard is, and is not
 
@@ -412,7 +546,11 @@ the suite fails the day one starts to be denied. The families:
   engine ignoring any grant that is expired, over the ceiling, not of one unit or not
   grantable.
 - **Host coverage.** Only terminal tool calls are judged. File edits, and anything a host
-  exposes through another tool, are out of scope.
+  exposes through another tool (an MCP tool, a web tool), are out of scope. The guard serves
+  Unix terminals: a `powershell` tool call is not judged. The Copilot CLI lane rests on
+  documentation until the smoke test has been run: whether a hook fires under
+  `--allow-all-tools` or `--yolo`, and whether it covers MCP tools, are unconfirmed.
+- **Pushes.** The commit backstop covers commits only; see "The commit backstop".
 
 ## The replay corpus
 

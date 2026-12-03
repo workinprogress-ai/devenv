@@ -52,13 +52,29 @@ function expectAllow(r: RunResult): void {
   expect(r.stdout).toBe("");
   expect(r.stderr).toBe("");
 }
-function expectDeny(r: RunResult): string {
+/** A deny: exit 2, one JSON line whose form is the dialect's (nested for snake_case hosts, flat for camelCase hosts), the same reason on stderr. */
+function expectDeny(r: RunResult, form: "nested" | "flat" | "both" = "nested"): string {
   expect(r.exitCode).toBe(2);
-  const body = JSON.parse(r.stdout) as { hookSpecificOutput: { hookEventName: string; permissionDecision: string; permissionDecisionReason: string } };
-  expect(Object.keys(body)).toEqual(["hookSpecificOutput"]);
-  expect(body.hookSpecificOutput.hookEventName).toBe("PreToolUse");
-  expect(body.hookSpecificOutput.permissionDecision).toBe("deny");
-  const reason = body.hookSpecificOutput.permissionDecisionReason;
+  const body = JSON.parse(r.stdout) as {
+    hookSpecificOutput?: { hookEventName: string; permissionDecision: string; permissionDecisionReason: string };
+    permissionDecision?: string;
+    permissionDecisionReason?: string;
+  };
+  let reason: string;
+  if (form === "flat") {
+    expect(Object.keys(body).sort()).toEqual(["permissionDecision", "permissionDecisionReason"]);
+    expect(body.permissionDecision).toBe("deny");
+    reason = body.permissionDecisionReason as string;
+  } else if (form === "nested") {
+    expect(Object.keys(body)).toEqual(["hookSpecificOutput"]);
+    expect(body.hookSpecificOutput?.hookEventName).toBe("PreToolUse");
+    expect(body.hookSpecificOutput?.permissionDecision).toBe("deny");
+    reason = (body.hookSpecificOutput as { permissionDecisionReason: string }).permissionDecisionReason;
+  } else {
+    expect(Object.keys(body).sort()).toEqual(["hookSpecificOutput", "permissionDecision", "permissionDecisionReason"]);
+    reason = body.permissionDecisionReason as string;
+    expect(body.hookSpecificOutput?.permissionDecisionReason).toBe(reason);
+  }
   expect(reason.trim()).not.toBe("");
   expect(r.stdout.trimEnd().split("\n").length).toBe(1);
   expect(r.stderr.trimEnd()).toBe(reason);
@@ -93,10 +109,21 @@ describe("guard/engine: what is judged", () => {
 });
 
 describe("guard/engine: the deny output", () => {
-  it("writes one nested JSON line on stdout, the same reason on stderr, and exits 2, in every dialect", () => {
-    for (const payload of [claude("git push"), copilotLocal("git push"), copilotShared("git push"), copilotSharedString("git push")]) {
-      expect(expectDeny(engine.run(payload, { rules: [denyAll] }))).toBe(REASON);
+  it("writes one JSON line on stdout, the same reason on stderr, and exits 2, in every dialect", () => {
+    for (const payload of [claude("git push"), copilotLocal("git push")]) {
+      expect(expectDeny(engine.run(payload, { rules: [denyAll] }), "nested")).toBe(REASON);
     }
+    for (const payload of [copilotShared("git push"), copilotSharedString("git push")]) {
+      expect(expectDeny(engine.run(payload, { rules: [denyAll] }), "flat")).toBe(REASON);
+    }
+  });
+
+  it("answers in the form the asking host reads: nested for Claude, flat for the Copilot CLI, both for a payload nobody recognized", () => {
+    expect(expectDeny(engine.run("not json"), "both")).toMatch(/not valid JSON/);
+    expect(expectDeny(engine.run(JSON.stringify({ unrelated: true })), "both")).toMatch(/Unrecognized hook payload/);
+    // A payload only the camelCase dialect recognizes: the flat form, with nothing nested.
+    const r = engine.run(copilotShared("git push"), { rules: [denyAll] });
+    expect(JSON.parse(r.stdout)).toEqual({ permissionDecision: "deny", permissionDecisionReason: REASON });
   });
 
   it("escapes the reason safely in JSON", () => {
@@ -188,7 +215,9 @@ describe("guard/engine: failure is always a deny, never exit 1", () => {
   ];
   for (const [name, input, re] of cases) {
     it(`denies ${name}`, () => {
-      const reason = expectDeny(engine.run(input, { rules: [allowAll] }));
+      // The form follows the dialect the payload speaks; a payload that speaks neither gets both.
+      const form = input.includes('"toolName"') ? "flat" : input.includes('"tool_name"') ? "nested" : "both";
+      const reason = expectDeny(engine.run(input, { rules: [allowAll] }), form);
       expect(reason).toMatch(re);
     });
   }
@@ -268,7 +297,7 @@ describe("guard/engine: as a process", () => {
   it("denies an unparseable command with all three channels", () => {
     const r = runScript(join(GUARD_DIR, "engine.ts"), copilotShared("echo 'oops"));
     expect(r.status).toBe(2);
-    const reason = JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason as string;
+    const reason = JSON.parse(r.stdout).permissionDecisionReason as string;
     expect(r.stderr.trimEnd()).toBe(reason);
   });
 

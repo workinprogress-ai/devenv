@@ -38,8 +38,11 @@ import {
   repoTreeParityReady,
   stampTemplateRepo,
 } from "../lib/domain/repos/types.ts";
+import { markSanctionedCommit } from "../lib/core/sanctioned-commit.ts";
 
 assertNodeFloor();
+// Its git calls run the commit hooks; the AI-host commit gate lets a sanctioned wrapper's commits through.
+markSanctionedCommit();
 
 const toolsDir = resolveToolsRoot(import.meta.url);
 const REPO_TYPES_CONFIG = repoTypesConfigPath(undefined, toolsDir);

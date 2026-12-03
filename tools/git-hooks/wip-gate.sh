@@ -9,11 +9,19 @@
 # inspects the repo of the current working directory (git finds it the same
 # way the hook does).
 #
+# It also runs the AI-host gate (ai-host-gate.sh) first. Every repo that delegates its
+# pre-commit hook to this script reaches both gates through the one entry point, so the
+# backstop needs no change in the repos that carry the delegation block.
+#
 # Exit codes:
-#   0  commit may proceed (no WIP on top / no buried WIP)
-#   1  commit must be blocked (WIP found, or the history could not be read)
+#   0  commit may proceed (no WIP on top / no buried WIP, not an unsanctioned AI-host commit)
+#   1  commit must be blocked (WIP found, the history could not be read, or an AI-host commit
+#      that did not come through a sanctioned wrapper)
 
 set -uo pipefail
+
+gate_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+bash "$gate_dir/ai-host-gate.sh" || exit 1
 
 # A repository with no commit yet has no history to inspect: the first commit
 # may always proceed. Any other failure to read history blocks (fail closed).

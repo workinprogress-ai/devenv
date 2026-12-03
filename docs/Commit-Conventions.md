@@ -183,7 +183,9 @@ escape-hatch commit for work-in-progress saves. WIP commits are temporary: they 
 reach `master`. The merge tooling hard-rejects any merge range containing them; the
 recovery is `git-unwip` (soft-reset to the last non-WIP commit) or finishing the work
 into real commits. Only a WIP commit may follow a WIP commit (`tools/git-hooks/wip-gate.sh`
-enforces this at commit time).
+enforces this at commit time). The same hook entry point also refuses a commit made inside an
+AI session that did not come through `repo-commit` (see the commit backstop in
+[Command-Guard](Command-Guard.md)); a person's commit from a normal terminal is not affected.
 
 ## Merge policy
 

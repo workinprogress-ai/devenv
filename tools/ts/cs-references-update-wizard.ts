@@ -20,8 +20,11 @@ import { logError, logInfo, logWarn } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { siblingInvocation } from "../lib/core/sibling.ts";
 import { csprojPackageReferences, targetFrameworksOf } from "../lib/domain/cs/csproj.ts";
+import { markSanctionedCommit } from "../lib/core/sanctioned-commit.ts";
 
 assertNodeFloor();
+// Its git calls run the commit hooks; the AI-host commit gate lets a sanctioned wrapper's commits through.
+markSanctionedCommit();
 
 
 const SCRIPT_VERSION = "1.0.0";

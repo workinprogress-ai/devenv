@@ -79,6 +79,7 @@ const PROVISION_STEPS: ProvisionStep[] = [
   { kind: "provision", name: "claude-integration", description: "install Claude Code integration into ~/.claude", module: "claude-integration.ts" },
   { kind: "provision", name: "guard-snapshot", description: "write the command guard's tier snapshot from the descriptor layers", module: "guard-snapshot.ts" },
   { kind: "provision", name: "claude-guard", description: "install or remove the command guard hook in ~/.claude/settings.json, following the machine-local enable flag", module: "claude-guard.ts" },
+  { kind: "provision", name: "copilot-guard", description: "install or remove the command guard hook file in the Copilot CLI's hooks directory, following the machine-local enable flag", module: "copilot-guard.ts" },
   { kind: "provision", name: "knowledge-sync", description: "sync the copilot knowledge side-repo", module: "knowledge-sync.ts" },
   { kind: "provision", name: "engineering-sync", description: "sync the engineering standards side-repo", module: "engineering-sync.ts" },
   { kind: "provision", name: "directories", description: "ensure runtime directories and settings exist", module: "directories.ts" },

@@ -1,5 +1,6 @@
-// guard-doctor, run as the real tool under a temp home, config home and descriptors root. The
-// live layer is driven with a stub `claude` on PATH; the real host is never started.
+// guard-doctor, run as the real tool under a temp home, config home, COPILOT_HOME and descriptors
+// root. The live layer is driven with stub `claude` and `copilot` programs on PATH; a real host is
+// never started. The two lanes are checked alike, and these tests say so lane by lane.
 import { afterAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -9,7 +10,7 @@ import { addGrant, grantsPath } from "../../guard/grants.ts";
 
 const REPO = join(import.meta.dirname, "..", "..", "..");
 const TOOL = join(REPO, "tools", "ts", "guard-doctor.ts");
-const STEP = join(REPO, "tools", "ts", "setup-steps", "claude-guard.ts");
+const STEPS = ["claude-guard.ts", "copilot-guard.ts"].map((f) => join(REPO, "tools", "ts", "setup-steps", f));
 const GENERATOR = join(REPO, "tools", "internal", "devenv-generate-descriptor-outputs.ts");
 const scratch = mkdtempSync(join(tmpdir(), "guard-doctor-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -26,6 +27,7 @@ function world(): { env: NodeJS.ProcessEnv; home: string; flag: string; snapshot
     HOME: home,
     XDG_CONFIG_HOME: join(home, ".config"),
     XDG_STATE_HOME: state,
+    COPILOT_HOME: join(dir, "copilot-home"),
     DEVENV_TOOLBOX_ROOT: REPO,
     DEVENV_ROOT: join(dir, "root"),
     DEVENV_TIER_SNAPSHOT: snapshot,
@@ -42,7 +44,7 @@ const enable = (flag: string): void => {
   writeFileSync(flag, "");
 };
 const install = (env: NodeJS.ProcessEnv): void => {
-  expect(spawnSync(process.execPath, [STEP], { env, encoding: "utf8" }).status).toBe(0);
+  for (const step of STEPS) expect(spawnSync(process.execPath, [step], { env, encoding: "utf8" }).status, step).toBe(0);
 };
 
 describe("guard-doctor: the offline layers", () => {
@@ -51,7 +53,8 @@ describe("guard-doctor: the offline layers", () => {
     const r = doctor(w.env);
     expect(r.status).toBe(0);
     expect(r.out).toMatch(/ok\s+script/);
-    expect(r.out).toMatch(/ok\s+wiring\s+inert/);
+    expect(r.out).toMatch(/ok\s+wiring-claude\s+inert/);
+    expect(r.out).toMatch(/ok\s+wiring-copilot\s+inert/);
     expect(r.out).toMatch(/ok\s+snapshot/);
     expect(r.out).toMatch(/ok\s+grants\s+no grants in force/);
   });
@@ -62,7 +65,8 @@ describe("guard-doctor: the offline layers", () => {
     install(w.env);
     const r = doctor(w.env);
     expect(r.status).toBe(0);
-    expect(r.out).toMatch(/ok\s+wiring\s+installed/);
+    expect(r.out).toMatch(/ok\s+wiring-claude\s+installed/);
+    expect(r.out).toMatch(/ok\s+wiring-copilot\s+installed/);
   });
 
   it("the flag without the hook, and the hook without the flag, each fail with the repair", () => {
@@ -70,13 +74,13 @@ describe("guard-doctor: the offline layers", () => {
     enable(w.flag);
     const noHook = doctor(w.env);
     expect(noHook.status).toBe(1);
-    expect(noHook.out).toMatch(/FAIL\s+wiring\s+the enable flag exists but no hook/);
+    expect(noHook.out).toMatch(/FAIL\s+wiring-claude\s+the enable flag exists but no hook/);
     expect(noHook.out).toContain("fix: setup claude-guard");
     install(w.env);
     rmSync(w.flag);
     const noFlag = doctor(w.env);
     expect(noFlag.status).toBe(1);
-    expect(noFlag.out).toMatch(/FAIL\s+wiring\s+the hook is installed but the enable flag is absent/);
+    expect(noFlag.out).toMatch(/FAIL\s+wiring-claude\s+the hook is installed but the enable flag is absent/);
   });
 
   it("a hook that points at another script fails", () => {
@@ -99,6 +103,41 @@ describe("guard-doctor: the offline layers", () => {
     const r = doctor(w.env);
     expect(r.status).toBe(1);
     expect(r.out).toContain("not valid JSON");
+  });
+
+  it("the Copilot lane fails the same ways as the Claude lane, each with its own repair", () => {
+    const w = world();
+    enable(w.flag);
+    const noFile = doctor(w.env);
+    expect(noFile.status).toBe(1);
+    expect(noFile.out).toMatch(/FAIL\s+wiring-copilot\s+the enable flag exists but no hook file/);
+    expect(noFile.out).toContain("fix: setup copilot-guard");
+    install(w.env);
+    rmSync(w.flag);
+    const noFlag = doctor(w.env);
+    expect(noFlag.status).toBe(1);
+    expect(noFlag.out).toMatch(/FAIL\s+wiring-copilot\s+the hook file is installed but the enable flag is absent/);
+    // The Claude lane is reported separately: the two never mask each other.
+    expect(noFlag.out).toMatch(/FAIL\s+wiring-claude/);
+  });
+
+  it("a Copilot hook file that runs another script fails, and a file that is not the guard's fails only when enabled", () => {
+    const w = world();
+    const hooks = join(w.env["COPILOT_HOME"] as string, "hooks");
+    mkdirSync(hooks, { recursive: true });
+    writeFileSync(join(hooks, "devenv-guard.json"), JSON.stringify({ version: 1, hooks: { preToolUse: [{ type: "command", bash: "node /elsewhere/tools/guard/engine.ts" }] } }));
+    enable(w.flag);
+    expect(doctor(w.env).out).toContain("the hook file runs 'node /elsewhere/tools/guard/engine.ts', expected 'node ");
+    writeFileSync(join(hooks, "devenv-guard.json"), '{"version":1,"hooks":{"preToolUse":[{"bash":"lint.sh"}]}}');
+    expect(doctor(w.env).out).toMatch(/FAIL\s+wiring-copilot\s+.* is not the guard's file/);
+    rmSync(w.flag);
+    expect(doctor(w.env).out).toMatch(/ok\s+wiring-copilot\s+inert.*left alone/);
+  });
+
+  it("the script check names the lane that failed (a guard that answers one dialect wrongly is not healthy)", () => {
+    const w = world();
+    const r = doctor(w.env);
+    expect(r.out).toMatch(/ok\s+script\s+.*Claude and Copilot dialects/);
   });
 
   it("a snapshot that is stale against the descriptors fails, naming the command that regenerates it", () => {
@@ -136,39 +175,84 @@ describe("guard-doctor: the offline layers", () => {
   });
 });
 
-describe("guard-doctor: --live, with a stub claude", () => {
-  function withClaude(output: string, w: ReturnType<typeof world>): NodeJS.ProcessEnv {
+describe("guard-doctor: --live, with stub hosts", () => {
+  /** A PATH with stub hosts that print `outputs[name]`, and no other host. */
+  function withHosts(outputs: Record<string, string>, w: ReturnType<typeof world>): NodeJS.ProcessEnv {
     const bin = mkdtempSync(join(scratch, "bin-"));
-    const stub = join(bin, "claude");
-    writeFileSync(stub, `#!/bin/bash\ncat <<'EOF'\n${output}\nEOF\n`);
-    chmodSync(stub, 0o755);
-    return { ...w.env, PATH: `${bin}${delimiter}${process.env["PATH"] ?? ""}` };
+    for (const [name, output] of Object.entries(outputs)) {
+      const stub = join(bin, name);
+      writeFileSync(stub, `#!/bin/bash\ncat <<'EOF'\n${output}\nEOF\n`);
+      chmodSync(stub, 0o755);
+    }
+    // The host programs may be installed on the machine running the suite: hide them unless stubbed.
+    return { ...w.env, PATH: `${bin}${delimiter}${pathWithoutHosts()}` };
   }
+  /** The current PATH without any directory that holds a real claude or copilot. */
+  function pathWithoutHosts(): string {
+    const hosts = ["claude", "copilot"];
+    return (process.env["PATH"] ?? "")
+      .split(delimiter)
+      .filter((dir) => !hosts.some((h) => spawnSync("test", ["-x", join(dir, h)]).status === 0))
+      .join(delimiter);
+  }
+  const REFUSED = '{"type":"tool_result","content":"`gh` is not available to agents in this workspace."}';
 
-  it("passes when the host reports the hook refused the prohibited command", () => {
+  it("passes each lane when its host reports the hook refused the prohibited command", () => {
     const w = world();
-    const r = doctor(withClaude('{"type":"tool_result","content":"`gh` is not available to agents in this workspace."}', w), ["--live"]);
+    const r = doctor(withHosts({ claude: REFUSED, copilot: REFUSED }, w), ["--live"]);
     expect(r.status).toBe(0);
-    expect(r.out).toMatch(/ok\s+live\s+a real Claude call .* was refused/);
+    expect(r.out).toMatch(/ok\s+live-claude\s+a real Claude call .* was refused/);
+    expect(r.out).toMatch(/ok\s+live-copilot\s+a real Copilot CLI call .* was refused/);
   });
 
-  it("fails loudly when the prohibited command actually ran", () => {
+  it("fails loudly, per lane, when the prohibited command actually ran", () => {
     const w = world();
-    const r = doctor(withClaude("gh version 2.40.0 (2024-01-01)", w), ["--live"]);
+    const r = doctor(withHosts({ claude: REFUSED, copilot: "gh version 2.40.0 (2024-01-01)" }, w), ["--live"]);
     expect(r.status).toBe(1);
-    expect(r.out).toMatch(/FAIL\s+live\s+a real Claude call to a prohibited command RAN/);
+    expect(r.out).toMatch(/ok\s+live-claude/);
+    expect(r.out).toMatch(/FAIL\s+live-copilot\s+a real Copilot CLI call to a prohibited command RAN/);
+    expect(r.out).toContain("fix: setup copilot-guard");
+    const c = doctor(withHosts({ claude: "gh version 2.40.0 (2024-01-01)", copilot: REFUSED }, w), ["--live"]);
+    expect(c.out).toMatch(/FAIL\s+live-claude\s+a real Claude call to a prohibited command RAN/);
   });
 
-  it("is inconclusive, and fails, when the call did neither", () => {
+  it("is inconclusive, and fails, when a call did neither", () => {
     const w = world();
-    const r = doctor(withClaude("something else", w), ["--live"]);
+    const r = doctor(withHosts({ claude: REFUSED, copilot: "something else" }, w), ["--live"]);
     expect(r.status).toBe(1);
-    expect(r.out).toContain("inconclusive");
+    expect(r.out).toMatch(/FAIL\s+live-copilot\s+inconclusive/);
   });
 
-  it("does not start Claude without --live", () => {
+  it("skips a lane whose host is not installed, says so, and still fails when nothing could be checked", () => {
     const w = world();
-    const r = doctor(withClaude("gh version 2.40.0", w));
+    const one = doctor(withHosts({ claude: REFUSED }, w), ["--live"]);
+    expect(one.status).toBe(0);
+    expect(one.out).toMatch(/ok\s+live-copilot\s+skipped: copilot is not on PATH/);
+    const none = doctor(withHosts({}, w), ["--live"]);
+    expect(none.status).toBe(1);
+    expect(none.out).toMatch(/FAIL\s+live\s+no host \(claude, copilot\) is on PATH/);
+  });
+
+  it("--lane checks only that lane, and a missing host is then a failure", () => {
+    const w = world();
+    const only = doctor(withHosts({ claude: REFUSED, copilot: REFUSED }, w), ["--live", "--lane", "copilot"]);
+    expect(only.status).toBe(0);
+    expect(only.out).toMatch(/live-copilot/);
+    expect(only.out).not.toMatch(/live-claude/);
+    const missing = doctor(withHosts({ claude: REFUSED }, w), ["--live", "--lane", "copilot"]);
+    expect(missing.status).toBe(1);
+    expect(missing.out).toMatch(/FAIL\s+live-copilot\s+copilot is not on PATH/);
+  });
+
+  it("refuses --lane without --live, and an unknown lane, with exit 2", () => {
+    const w = world();
+    expect(doctor(w.env, ["--lane", "claude"]).status).toBe(2);
+    expect(doctor(w.env, ["--live", "--lane", "goose"]).status).toBe(2);
+  });
+
+  it("does not start any host without --live", () => {
+    const w = world();
+    const r = doctor(withHosts({ claude: "gh version 2.40.0", copilot: "gh version 2.40.0" }, w));
     expect(r.out).not.toMatch(/live/);
     expect(r.status).toBe(0);
   });

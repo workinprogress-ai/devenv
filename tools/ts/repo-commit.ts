@@ -41,8 +41,11 @@ import { editorIsNoninteractive } from "../lib/core/editor.ts";
 import { siblingInvocation } from "../lib/core/sibling.ts";
 import { EXIT_CONFLICT, EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { errorMessage } from "../lib/core/logging.ts";
+import { markSanctionedCommit } from "../lib/core/sanctioned-commit.ts";
 
 assertNodeFloor();
+// Its git calls run the commit hooks; the AI-host commit gate lets a sanctioned wrapper's commits through.
+markSanctionedCommit();
 
 
 function die(...lines: string[]): never {
