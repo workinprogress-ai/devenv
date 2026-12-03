@@ -331,6 +331,53 @@ lifetime. The 30-minute default, the 4-hour ceiling, `--revoke`, the host's per-
 and the observe log limit it. Binding a grant to one session is the contingency if that proves
 too loose.
 
+## Installing the guard on the Claude lane
+
+The guard is a PreToolUse hook on the `Bash` tool in `~/.claude/settings.json`. It is
+**inert by default**: nothing is installed unless a machine-local flag exists.
+
+- **The enable flag** is an empty file, `${XDG_CONFIG_HOME:-~/.config}/devenv/guard-enabled`,
+  outside every repository. To turn the guard on, create it and run `setup claude-guard`
+  (it also runs with the other setup steps at bootstrap):
+
+  ```bash
+  mkdir -p ~/.config/devenv && touch ~/.config/devenv/guard-enabled
+  setup claude-guard
+  guard-doctor
+  ```
+
+- **What the step does.** It converges to the flag. With the flag present it checks that the
+  engine exists, that the tier snapshot is current (it refuses to install over a missing or
+  stale one and prints the command that regenerates it), and that the engine passes its
+  offline canary; only then does it write the settings. It adds one hook group
+  (`matcher: Bash`, command `node <workspace>/tools/guard/engine.ts`, an absolute path because a
+  hook runs in the project's directory) and sets `attribution` to empty `commit` and `pr`
+  strings so Claude Code does not add its own attribution lines, unless the user has set
+  `attribution` themselves. It owns nothing else in the file: other hooks, other events and
+  other keys are carried unchanged, and a re-run replaces the guard's own entry instead of
+  adding a second. A settings file that is not a JSON object is never rewritten. A settings
+  file that is a link is written through.
+- **Uninstalling needs no AI tool call.** Delete the flag and run `setup claude-guard`: it
+  removes only the guard's own hook entry (and the attribution setting when it is exactly the
+  empty one it wrote). Or edit `~/.claude/settings.json` by hand and delete the group whose
+  command ends in `tools/guard/engine.ts`. A lost home lands in the same state: no flag, no
+  hook.
+- **`guard-doctor`** checks that the guard is standing, in three layers. The script contract
+  runs the real engine offline against a canary snapshot (it refuses a prohibited command,
+  allows an ordinary one, refuses input that is not JSON, and refuses everything when the
+  snapshot is missing). The wiring check compares the hook with the flag, checks the snapshot
+  and whether it is stale against the descriptors (with the command that regenerates it), and
+  lists the grants in force with their time left. `guard-doctor --live` adds one real Claude
+  call that tries a prohibited command and must be refused; it starts Claude and needs your
+  login, so run it yourself. Exit code 0 means every check passed, 1 that one failed.
+- **A hook that cannot start is the host's failure.** If the host cannot run the engine at
+  all (a missing file), the outcome is the host's own crash behavior from the table at the
+  top; the canary and `guard-doctor` are how that is noticed.
+- **Payload fixtures.** `tools/tests/fixtures/guard-claude-payloads/` holds the Claude payload
+  shapes the adapter (`tools/guard/adapter-claude.ts`) is tested against. They are
+  **synthetic** (written from the measured table), not captured from a real run; replacing
+  them with a capture is outstanding.
+
 ## What the guard is, and is not
 
 The guard prevents accidents: a session that reaches for a raw mutation or a provider CLI
