@@ -1,0 +1,246 @@
+// The Copilot CLI lane install: the owned hook file's pure parts, the offline canary in the Copilot
+// dialect, and the setup step run as a real process under an overridden HOME and COPILOT_HOME. The
+// real home, the real enable flag and the real hooks directory are never read or written: every
+// path below is a temp one.
+import { afterAll, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { enableFlagPath, hookCommand } from "../../lib/domain/claude-guard.ts";
+import { HOOK_FILE, TIMEOUT_SECONDS, copilotHome, hookFilePath, hookFileText, isConverged, ownershipOf } from "../../lib/domain/copilot-guard.ts";
+import { runOfflineCanary } from "../../lib/domain/guard-canary.ts";
+
+const REPO = join(import.meta.dirname, "..", "..", "..");
+const STEP = join(REPO, "tools", "ts", "setup-steps", "copilot-guard.ts");
+const GENERATOR = join(REPO, "tools", "internal", "devenv-generate-descriptor-outputs.ts");
+const ENGINE = join(REPO, "tools", "guard", "engine.ts");
+const scratch = mkdtempSync(join(tmpdir(), "copilot-guard-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+const CMD = "node /workspaces/ws/tools/guard/engine.ts";
+
+describe("copilot-guard: paths and the file", () => {
+  it("the hooks directory is COPILOT_HOME when it is absolute, else ~/.copilot", () => {
+    expect(copilotHome({ COPILOT_HOME: "/c" }, "/h")).toBe("/c");
+    expect(copilotHome({}, "/h")).toBe("/h/.copilot");
+    expect(copilotHome({ COPILOT_HOME: "rel" }, "/h")).toBe("/h/.copilot");
+    expect(copilotHome({ COPILOT_HOME: "" }, "/h")).toBe("/h/.copilot");
+    expect(hookFilePath("/c")).toBe(`/c/hooks/${HOOK_FILE}`);
+  });
+
+  it("shares the Claude lane's enable flag, so one switch governs both lanes", () => {
+    expect(enableFlagPath({ XDG_CONFIG_HOME: "/c" }, "/h")).toBe("/c/devenv/guard-enabled");
+  });
+
+  it("writes the shape the CLI documents: version 1, one preToolUse command hook, no matcher", () => {
+    const file = JSON.parse(hookFileText(CMD));
+    expect(file).toEqual({ version: 1, hooks: { preToolUse: [{ type: "command", bash: CMD, timeoutSec: TIMEOUT_SECONDS }] } });
+    expect(file.hooks.preToolUse[0]).not.toHaveProperty("matcher");
+    expect(hookFileText(CMD).endsWith("\n")).toBe(true);
+  });
+});
+
+describe("copilot-guard: whose file it is", () => {
+  it("absent is absent, the guard's own text is ours, and the command is read back", () => {
+    expect(ownershipOf(null)).toEqual({ state: "absent" });
+    expect(ownershipOf(hookFileText(CMD))).toEqual({ state: "ours", command: CMD });
+  });
+
+  it("anything else at the path is foreign and says why", () => {
+    const foreign: Array<[string, string]> = [
+      ["not JSON", "{ nope"],
+      ["an array", "[]"],
+      ["no hooks", "{}"],
+      ["another command", JSON.stringify({ version: 1, hooks: { preToolUse: [{ type: "command", bash: "lint.sh" }] } })],
+      ["two hooks", JSON.stringify({ version: 1, hooks: { preToolUse: [{ bash: CMD }, { bash: "x.sh" }] } })],
+      ["another event beside ours", JSON.stringify({ version: 1, hooks: { preToolUse: [{ bash: CMD }], sessionStart: [{ bash: "x.sh" }] } })],
+      ["a non-object hook", JSON.stringify({ version: 1, hooks: { preToolUse: [5] } })],
+    ];
+    for (const [label, text] of foreign) {
+      const o = ownershipOf(text);
+      expect(o.state, label).toBe("foreign");
+      expect((o as { why: string }).why, label).not.toBe("");
+    }
+  });
+
+  it("is converged only when the text is exactly what an install writes", () => {
+    expect(isConverged(hookFileText(CMD), CMD)).toBe(true);
+    expect(isConverged(hookFileText("node /other/tools/guard/engine.ts"), CMD)).toBe(false);
+    expect(isConverged(null, CMD)).toBe(false);
+    expect(isConverged(`${hookFileText(CMD)} `, CMD)).toBe(false);
+  });
+});
+
+describe("copilot-guard: the offline canary in the Copilot dialect", () => {
+  it("passes the real engine", () => {
+    expect(runOfflineCanary(ENGINE, "copilot")).toEqual({ ok: true, problems: [] });
+  });
+
+  it("fails a script that allows everything, one that crashes with exit 1, and one that is absent", () => {
+    const dir = mkdtempSync(join(scratch, "fake-"));
+    const allowAll = join(dir, "allow.ts");
+    writeFileSync(allowAll, "process.exit(0);\n");
+    const crash = join(dir, "crash.ts");
+    writeFileSync(crash, "process.exit(1);\n");
+    for (const script of [allowAll, crash, join(dir, "absent.ts")]) {
+      const r = runOfflineCanary(script, "copilot");
+      expect(r.ok, script).toBe(false);
+      expect(r.problems.length, script).toBeGreaterThan(0);
+    }
+  });
+
+  it("fails a script that refuses with exit 2 but answers in the wrong lane's form", () => {
+    // Claude's nested form on a Copilot call: refused, but the Copilot CLI cannot read it.
+    const dir = mkdtempSync(join(scratch, "wrongform-"));
+    const script = join(dir, "nested.ts");
+    writeFileSync(
+      script,
+      [
+        'const input = require("node:fs").readFileSync(0, "utf8");',
+        'if (!input.includes("guard-canary-prohibited")) process.exit(input.includes("not json") ? 2 : 0);',
+        'process.stdout.write(JSON.stringify({ hookSpecificOutput: { permissionDecision: "deny" } }));',
+        'process.stderr.write("guard-canary-prohibited refused");',
+        "process.exit(2);",
+        "",
+      ].join("\n"),
+    );
+    expect(runOfflineCanary(script, "claude").problems.join()).not.toContain("form the claude lane reads");
+    expect(runOfflineCanary(script, "copilot").problems.join()).toContain("form the copilot lane reads");
+  });
+});
+
+describe("copilot-guard: the setup step as a process", () => {
+  /** A temp home, COPILOT_HOME and descriptors root, with a snapshot the step will find fresh. */
+  function world(): { env: NodeJS.ProcessEnv; home: string; copilot: string; flag: string; hook: string; snapshot: string } {
+    const dir = mkdtempSync(join(scratch, "w-"));
+    const home = join(dir, "home");
+    const copilot = join(dir, "copilot-home");
+    const repos = join(dir, "devenv-root");
+    mkdirSync(join(repos, "repos"), { recursive: true });
+    mkdirSync(home, { recursive: true });
+    const snapshot = join(dir, "tiers.json");
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: home,
+      COPILOT_HOME: copilot,
+      XDG_CONFIG_HOME: join(home, ".config"),
+      XDG_STATE_HOME: join(dir, "state"),
+      DEVENV_TOOLBOX_ROOT: REPO,
+      DEVENV_ROOT: repos,
+      DEVENV_TIER_SNAPSHOT: snapshot,
+    };
+    return { env, home, copilot, flag: join(home, ".config", "devenv", "guard-enabled"), hook: join(copilot, "hooks", HOOK_FILE), snapshot };
+  }
+  const run = (env: NodeJS.ProcessEnv): { status: number | null; out: string } => {
+    const r = spawnSync(process.execPath, [STEP], { encoding: "utf8", env });
+    return { status: r.status, out: `${r.stdout}${r.stderr}` };
+  };
+  const freshSnapshot = (env: NodeJS.ProcessEnv): void => {
+    expect(spawnSync(process.execPath, [GENERATOR, "--write", "--only", "tier-snapshot"], { encoding: "utf8", env }).status).toBe(0);
+  };
+  const enable = (w: { flag: string }): void => {
+    mkdirSync(join(w.flag, ".."), { recursive: true });
+    writeFileSync(w.flag, "");
+  };
+
+  it("is inert by default: no flag, nothing created", () => {
+    const w = world();
+    const r = run(w.env);
+    expect(r.status).toBe(0);
+    expect(r.out).toContain("inert (no enable flag)");
+    expect(existsSync(w.copilot)).toBe(false);
+  });
+
+  it("installs when the flag exists, is idempotent, and removes its file when the flag is gone", () => {
+    const w = world();
+    freshSnapshot(w.env);
+    enable(w);
+    const installed = run(w.env);
+    expect(installed.status).toBe(0);
+    expect(installed.out).toContain("restart a running Copilot CLI");
+    expect(readFileSync(w.hook, "utf8")).toBe(hookFileText(hookCommand(REPO)));
+
+    const before = readFileSync(w.hook, "utf8");
+    expect(run(w.env).out).toContain("unchanged");
+    expect(readFileSync(w.hook, "utf8")).toBe(before);
+
+    rmSync(w.flag);
+    const gone = run(w.env);
+    expect(gone.status).toBe(0);
+    expect(gone.out).toContain("removed");
+    expect(existsSync(w.hook)).toBe(false);
+  });
+
+  it("repairs its own file when the workspace moved, and leaves a user's other hook files alone", () => {
+    const w = world();
+    freshSnapshot(w.env);
+    enable(w);
+    mkdirSync(join(w.hook, ".."), { recursive: true });
+    const other = join(w.copilot, "hooks", "mine.json");
+    writeFileSync(other, '{"version":1,"hooks":{"sessionStart":[{"bash":"echo hi"}]}}');
+    writeFileSync(w.hook, hookFileText("node /old/place/tools/guard/engine.ts"));
+    expect(run(w.env).status).toBe(0);
+    expect(readFileSync(w.hook, "utf8")).toBe(hookFileText(hookCommand(REPO)));
+    rmSync(w.flag);
+    run(w.env);
+    expect(readdirSync(join(w.copilot, "hooks"))).toEqual(["mine.json"]);
+    expect(readFileSync(other, "utf8")).toContain("sessionStart");
+  });
+
+  it("refuses to install over a missing or stale snapshot, and writes nothing", () => {
+    const w = world();
+    enable(w);
+    const missing = run(w.env);
+    expect(missing.status).toBe(1);
+    expect(missing.out).toContain("missing or stale tier snapshot");
+    writeFileSync(w.snapshot, "{}\n");
+    expect(run(w.env).status).toBe(1);
+    expect(existsSync(w.hook)).toBe(false);
+  });
+
+  it("never overwrites or removes a file at its path that it did not write", () => {
+    const w = world();
+    freshSnapshot(w.env);
+    enable(w);
+    mkdirSync(join(w.hook, ".."), { recursive: true });
+    writeFileSync(w.hook, '{"version":1,"hooks":{"preToolUse":[{"bash":"lint.sh"}]}}');
+    const r = run(w.env);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("not the guard's file");
+    rmSync(w.flag);
+    expect(run(w.env).status).toBe(1);
+    expect(readFileSync(w.hook, "utf8")).toBe('{"version":1,"hooks":{"preToolUse":[{"bash":"lint.sh"}]}}');
+  });
+
+  it("writes through a hooks directory that is a link (~/.copilot is one on this machine)", () => {
+    const w = world();
+    freshSnapshot(w.env);
+    enable(w);
+    const real = join(w.home, "persistent", "copilot-state");
+    mkdirSync(real, { recursive: true });
+    symlinkSync(real, w.copilot);
+    expect(lstatSync(w.copilot).isSymbolicLink()).toBe(true);
+    expect(run(w.env).status).toBe(0);
+    expect(readFileSync(join(real, "hooks", HOOK_FILE), "utf8")).toBe(hookFileText(hookCommand(REPO)));
+  });
+
+  it("follows COPILOT_HOME, and falls back to ~/.copilot under the temp home when it is unset", () => {
+    const w = world();
+    freshSnapshot(w.env);
+    enable(w);
+    const env = { ...w.env };
+    delete env["COPILOT_HOME"];
+    expect(run(env).status).toBe(0);
+    expect(existsSync(join(w.home, ".copilot", "hooks", HOOK_FILE))).toBe(true);
+    expect(existsSync(w.hook)).toBe(false);
+  });
+
+  it("never touches the real home: every path it used is under the temp directory", () => {
+    const w = world();
+    freshSnapshot(w.env);
+    enable(w);
+    run(w.env);
+    for (const p of [w.hook, w.flag, w.copilot]) expect(p.startsWith(scratch), p).toBe(true);
+  });
+});

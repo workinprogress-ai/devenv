@@ -106,15 +106,19 @@ Because the dev environment is a Linux os in a container, it has a folder struct
 
 **NOTE:**  On rare occasions, some apps get confused about the symlinking.  You can also just open repos or other folders directly from `/workspaces/<REPO>/repos/<REPO>` folder.  
 
-### Command guard on the Claude lane
+### Command guard on the Claude and Copilot CLI lanes
 
 The command guard that refuses raw `git` mutations and direct provider CLI calls is installed
-into `~/.claude/settings.json` by the `claude-guard` setup step, and only when the enable
-flag `${XDG_CONFIG_HOME:-~/.config}/devenv/guard-enabled` exists; without the flag the step
-removes the guard's own entry, so a fresh or lost home is inert. To uninstall, delete the flag
-and run `setup claude-guard`, or remove the hook entry ending in `tools/guard/engine.ts` from
-the settings file by hand. `guard-doctor` reports whether it is standing. The full contract is
-in [Command-Guard](Command-Guard.md).
+into `~/.claude/settings.json` by the `claude-guard` setup step and into the Copilot CLI's own
+hook file (`${COPILOT_HOME:-~/.copilot}/hooks/devenv-guard.json`) by the `copilot-guard` step,
+and only when the one enable flag `${XDG_CONFIG_HOME:-~/.config}/devenv/guard-enabled` exists;
+without the flag each step removes the guard's own entry, so a fresh or lost home is inert. To
+uninstall, delete the flag and run `setup claude-guard` and `setup copilot-guard`, or remove
+the hook by hand (the entry ending in `tools/guard/engine.ts` in the Claude settings file, the
+`devenv-guard.json` file for Copilot). A running Copilot CLI needs a restart to see a change.
+`guard-doctor` reports whether each lane is standing. A pre-commit backstop additionally
+refuses commits made inside an AI session that did not come through `repo-commit`; a commit
+from a normal terminal is never affected. The full contract is in [Command-Guard](Command-Guard.md).
 
 ### `.bashrc` file
 

@@ -4,8 +4,9 @@
 // Copilot runtime). It reads one hook payload on standard input, judges terminal
 // commands with the policy's rules, and answers:
 //   allow  exit 0, nothing written
-//   deny   exit 2, the reason as one line of nested JSON on stdout AND as text on
-//          stderr, because no single channel works on every host
+//   deny   exit 2, the reason as one line of JSON on stdout (nested for Claude, flat for the
+//          Copilot CLI and the shared runtime) AND as text on stderr, because no single
+//          channel works on every host
 // The I/O contract, with the measured behavior of each host, is docs/Command-Guard.md.
 //
 // No path exits 1. Two of the three hosts treat exit 1 as "the hook failed, run the
@@ -30,6 +31,8 @@ import type { Observation, RuleContext, RuleModule } from "./rule.ts";
 import type { Policy } from "./policy-schema.ts";
 import type { RealPath, Workspace } from "./scope.ts";
 import type { Snapshot } from "./tiers.ts";
+import type * as AdapterClaudeModule from "./adapter-claude.ts";
+import type * as AdapterCopilotModule from "./adapter-copilot.ts";
 import type * as GrantsModule from "./grants.ts";
 import type * as ObserveModule from "./observe.ts";
 import type * as ParseModule from "./parse.ts";
@@ -186,8 +189,20 @@ export function decide(payload: unknown, options: RunOptions): Decision {
   return { action: "allow", observed };
 }
 
-function denyResult(reason: string, observed: Observation[]): RunResult {
-  const body = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } };
+/** The deny answer in the dialect of the host that asked. Claude and the Local harness (snake_case)
+ *  read the nested form; the Copilot CLI and the shared runtime (camelCase) read the flat form, so
+ *  each gets its own; a payload nobody recognized gets both keys. Exit 2 and the reason on stderr
+ *  go with every form. The adapters own the shapes; a failure to load one falls back to the nested
+ *  form written inline, because a deny must never turn into anything else. */
+function denyResult(reason: string, observed: Observation[], dialect: "snake" | "camel" | null = null): RunResult {
+  let body: object = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } };
+  try {
+    const claude = (require("./adapter-claude.ts") as typeof AdapterClaudeModule).claudeDenyBody(reason);
+    const copilot = (require("./adapter-copilot.ts") as typeof AdapterCopilotModule).copilotDenyBody(reason);
+    body = dialect === "snake" ? claude : dialect === "camel" ? copilot : { ...copilot, ...claude };
+  } catch {
+    // The inline nested form above stands.
+  }
   return { exitCode: EXIT_DENY, stdout: `${JSON.stringify(body)}\n`, stderr: `${reason}\n`, observed };
 }
 
@@ -197,18 +212,19 @@ function denyResult(reason: string, observed: Observation[]): RunResult {
  */
 export function run(inputText: string, options?: RunOptions): RunResult {
   const opts = options || {};
+  let payload: unknown;
   try {
-    let payload: unknown;
-    try {
-      payload = JSON.parse(inputText);
-    } catch {
-      return denyResult("The hook input is not valid JSON, so the command cannot be checked and is not allowed.", []);
-    }
+    payload = JSON.parse(inputText);
+  } catch {
+    return denyResult("The hook input is not valid JSON, so the command cannot be checked and is not allowed.", []);
+  }
+  const dialect = dialectOf(payload);
+  try {
     const d = decide(payload, opts);
     if (d.action === "allow") return { exitCode: EXIT_ALLOW, stdout: "", stderr: "", observed: d.observed };
-    return denyResult(d.reason, d.observed);
+    return denyResult(d.reason, d.observed, dialect);
   } catch (e) {
-    return denyResult(`Guard error: ${messageOf(e)}. The command is not allowed until the guard is repaired; tell the user.`, []);
+    return denyResult(`Guard error: ${messageOf(e)}. The command is not allowed until the guard is repaired; tell the user.`, [], dialect);
   }
 }
 

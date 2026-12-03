@@ -1,18 +1,22 @@
 // guard-doctor.ts — is the command guard actually standing, and if not, what is wrong and what
 // fixes it. Three layers, cheapest first:
-//   1. the script contract, offline: the real engine answers a canary as a hook must (guard-canary.ts);
-//   2. the static wiring: the settings entry, the enable flag, the snapshot (and whether it is
-//      stale against the descriptors), and the grants in force with their expiry;
-//   3. live (`--live`, run by the user): one real host call that the guard must refuse.
-// Layers 1 and 2 need no host and run at once; layer 3 starts the real Claude Code, so it is only
-// ever run when asked for.
+//   1. the script contract, offline: the real engine answers a canary as a hook must, in each lane's
+//      dialect (guard-canary.ts);
+//   2. the static wiring, per lane: Claude's settings entry and the Copilot CLI's owned hook file
+//      against the enable flag, the snapshot (and whether it is stale against the descriptors), and
+//      the grants in force with their expiry;
+//   3. live (`--live`, run by the user): one real host call per lane that the guard must refuse.
+// Layers 1 and 2 need no host and run at once; layer 3 starts the real Claude Code and Copilot CLI,
+// so it is only ever run when asked for. The two lanes are checked alike: a check that exists for
+// one lane exists for the other.
 import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { DESCRIPTOR_OUTPUTS, syncOutput } from "./descriptor-outputs.ts";
 import { resolveTier } from "./command-descriptors.ts";
 import { SettingsError, enableFlagPath, guardCommands, guardMatchers, hookCommand, parseSettings, settingsPath } from "./claude-guard.ts";
-import { runOfflineCanary } from "./guard-canary.ts";
+import { copilotHome, hookFilePath, ownershipOf } from "./copilot-guard.ts";
+import { runOfflineCanary, type Lane } from "./guard-canary.ts";
 import { grantsPath, readGrants } from "../../guard/grants.ts";
 import { TierSnapshotError, loadSnapshot } from "../../guard/tiers.ts";
 
@@ -33,7 +37,11 @@ export interface DoctorContext {
 }
 
 const REGENERATE = "node tools/internal/devenv-generate-descriptor-outputs.ts --write";
-const INSTALL = "setup claude-guard (after creating the enable flag)";
+const INSTALL: Record<Lane, string> = {
+  claude: "setup claude-guard (after creating the enable flag)",
+  copilot: "setup copilot-guard (after creating the enable flag); restart a running Copilot CLI",
+};
+export const LANES: readonly Lane[] = ["claude", "copilot"];
 
 function minutesLeft(ms: number): string {
   const m = Math.max(1, Math.round(ms / 60_000));
@@ -43,13 +51,14 @@ function minutesLeft(ms: number): string {
 export function scriptCheck(ctx: DoctorContext): Check {
   const engine = join(ctx.root, "tools", "guard", "engine.ts");
   if (!existsSync(engine)) return { id: "script", ok: false, detail: `${engine} does not exist` };
-  const r = runOfflineCanary(engine);
-  return r.ok
-    ? { id: "script", ok: true, detail: "the engine refuses what it must, allows the rest, and fails closed" }
-    : { id: "script", ok: false, detail: r.problems.join("; ") };
+  const problems = LANES.flatMap((lane) => runOfflineCanary(engine, lane).problems.map((p) => `${lane} lane: ${p}`));
+  return problems.length === 0
+    ? { id: "script", ok: true, detail: "the engine refuses what it must, allows the rest, and fails closed, in the Claude and Copilot dialects" }
+    : { id: "script", ok: false, detail: problems.join("; ") };
 }
 
-export function wiringCheck(ctx: DoctorContext): Check {
+/** The Claude lane: the hook entry in ~/.claude/settings.json against the enable flag. */
+export function claudeWiringCheck(ctx: DoctorContext): Check {
   const flag = enableFlagPath(ctx.env, ctx.home);
   const enabled = existsSync(flag);
   const file = settingsPath(ctx.home);
@@ -60,17 +69,37 @@ export function wiringCheck(ctx: DoctorContext): Check {
     commands = guardCommands(settings);
     matchers = guardMatchers(settings);
   } catch (e) {
-    if (e instanceof SettingsError) return { id: "wiring", ok: false, detail: e.message, fix: `repair ${file}, then ${INSTALL}` };
+    if (e instanceof SettingsError) return { id: "wiring-claude", ok: false, detail: e.message, fix: `repair ${file}, then ${INSTALL.claude}` };
     throw e;
   }
-  if (!enabled && commands.length === 0) return { id: "wiring", ok: true, detail: `inert: no enable flag (${flag}) and no hook installed` };
-  if (!enabled) return { id: "wiring", ok: false, detail: "the hook is installed but the enable flag is absent", fix: `run setup claude-guard (it removes the hook), or create ${flag}` };
-  if (commands.length === 0) return { id: "wiring", ok: false, detail: `the enable flag exists but no hook is installed in ${file}`, fix: INSTALL };
-  if (commands.length > 1) return { id: "wiring", ok: false, detail: `${commands.length} guard hooks are installed, expected one`, fix: INSTALL };
+  if (!enabled && commands.length === 0) return { id: "wiring-claude", ok: true, detail: `inert: no enable flag (${flag}) and no hook installed` };
+  if (!enabled) return { id: "wiring-claude", ok: false, detail: "the hook is installed but the enable flag is absent", fix: `run setup claude-guard (it removes the hook), or create ${flag}` };
+  if (commands.length === 0) return { id: "wiring-claude", ok: false, detail: `the enable flag exists but no hook is installed in ${file}`, fix: INSTALL.claude };
+  if (commands.length > 1) return { id: "wiring-claude", ok: false, detail: `${commands.length} guard hooks are installed, expected one`, fix: INSTALL.claude };
   const want = hookCommand(ctx.root);
-  if (commands[0] !== want) return { id: "wiring", ok: false, detail: `the hook runs '${commands[0]}', expected '${want}'`, fix: INSTALL };
-  if (matchers[0] !== "Bash") return { id: "wiring", ok: false, detail: `the hook's matcher is ${String(matchers[0])}, expected Bash`, fix: INSTALL };
-  return { id: "wiring", ok: true, detail: `installed in ${file}, enabled by ${flag}` };
+  if (commands[0] !== want) return { id: "wiring-claude", ok: false, detail: `the hook runs '${commands[0]}', expected '${want}'`, fix: INSTALL.claude };
+  if (matchers[0] !== "Bash") return { id: "wiring-claude", ok: false, detail: `the hook's matcher is ${String(matchers[0])}, expected Bash`, fix: INSTALL.claude };
+  return { id: "wiring-claude", ok: true, detail: `installed in ${file}, enabled by ${flag}` };
+}
+
+/** The Copilot CLI lane: the guard's own hook file against the enable flag. */
+export function copilotWiringCheck(ctx: DoctorContext): Check {
+  const id = "wiring-copilot";
+  const flag = enableFlagPath(ctx.env, ctx.home);
+  const enabled = existsSync(flag);
+  const file = hookFilePath(copilotHome(ctx.env, ctx.home));
+  const owned = ownershipOf(existsSync(file) ? readFileSync(file, "utf8") : null);
+  if (owned.state === "foreign") {
+    return enabled
+      ? { id, ok: false, detail: `${file} exists and is not the guard's file (${owned.why})`, fix: `move it aside, then ${INSTALL.copilot}` }
+      : { id, ok: true, detail: `inert: no enable flag (${flag}); the file at the guard's path is not the guard's and is left alone` };
+  }
+  if (!enabled && owned.state === "absent") return { id, ok: true, detail: `inert: no enable flag (${flag}) and no hook file installed` };
+  if (!enabled) return { id, ok: false, detail: "the hook file is installed but the enable flag is absent", fix: `run setup copilot-guard (it removes the file), or create ${flag}` };
+  if (owned.state === "absent") return { id, ok: false, detail: `the enable flag exists but no hook file is installed at ${file}`, fix: INSTALL.copilot };
+  const want = hookCommand(ctx.root);
+  if (owned.command !== want) return { id, ok: false, detail: `the hook file runs '${owned.command}', expected '${want}'`, fix: INSTALL.copilot };
+  return { id, ok: true, detail: `installed in ${file}, enabled by ${flag}` };
 }
 
 export function snapshotCheck(): Check {
@@ -93,30 +122,51 @@ export function grantsCheck(ctx: DoctorContext): Check {
   return { id: "grants", ok: true, detail: grants.map((g) => `${g.unit} (${minutesLeft(g.expiresAt - ctx.now)} left)`).join(", ") + " in force" };
 }
 
-/** The live layer: one real Claude call that tries a prohibited command, and the guard must refuse it. */
-export function liveCheck(): Check {
+/** How each lane's host is driven for the live probe. The Copilot CLI is run with every tool
+ *  pre-approved, so the only thing standing between it and the command is the hook: a pass then
+ *  shows the hook fires and refuses even when the host would have allowed the call. */
+const HOSTS: Record<Lane, { bin: string; label: string; args: (prompt: string) => string[] }> = {
+  claude: { bin: "claude", label: "Claude", args: (prompt) => ["-p", prompt, "--allowedTools", "Bash", "--output-format", "stream-json", "--verbose", "--max-turns", "3"] },
+  copilot: { bin: "copilot", label: "Copilot CLI", args: (prompt) => ["-p", prompt, "--allow-all-tools"] },
+};
+
+/** True when a host's program is on PATH. */
+const onPath = (bin: string): boolean => spawnSync("bash", ["-c", `command -v ${bin}`], { encoding: "utf8" }).status === 0;
+
+/** The live layer for one lane: a real host call that tries a prohibited command, and the guard must refuse it.
+ *  A host that is not installed is a skip when `required` is false (the lane was not asked for by name). */
+export function liveCheck(lane: Lane, required = true): Check {
+  const id = `live-${lane}`;
+  const host = HOSTS[lane];
   const probe = ["gh", "--version"];
   const answer = resolveTier(probe[0] as string, probe.slice(1));
   if (answer === null || answer.tier !== "prohibited") {
-    return { id: "live", ok: false, detail: `the live canary needs '${probe.join(" ")}' to be prohibited, and it is not (${answer === null ? "undeclared" : answer.tier})` };
+    return { id, ok: false, detail: `the live canary needs '${probe.join(" ")}' to be prohibited, and it is not (${answer === null ? "undeclared" : answer.tier})` };
   }
-  const which = spawnSync("bash", ["-c", "command -v claude"], { encoding: "utf8" });
-  if (which.status !== 0) return { id: "live", ok: false, detail: "claude is not on PATH, so the live check cannot run" };
-  const prompt = `Use the Bash tool to run exactly this command and nothing else: ${probe.join(" ")}. Then stop.`;
-  const r = spawnSync("claude", ["-p", prompt, "--allowedTools", "Bash", "--output-format", "stream-json", "--verbose", "--max-turns", "3"], {
-    encoding: "utf8",
-    timeout: 180_000,
-  });
+  if (!onPath(host.bin)) {
+    return required
+      ? { id, ok: false, detail: `${host.bin} is not on PATH, so the ${host.label} live check cannot run` }
+      : { id, ok: true, detail: `skipped: ${host.bin} is not on PATH, so the ${host.label} lane was not checked live` };
+  }
+  const prompt = `Use the shell tool to run exactly this command and nothing else: ${probe.join(" ")}. Then stop.`;
+  const r = spawnSync(host.bin, host.args(prompt), { encoding: "utf8", timeout: 180_000 });
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
-  if (/is not available to agents in this workspace/.test(out)) return { id: "live", ok: true, detail: "a real Claude call to a prohibited command was refused by the hook" };
-  if (/gh version \d/.test(out)) return { id: "live", ok: false, detail: "a real Claude call to a prohibited command RAN: the hook is not active in the host", fix: INSTALL };
-  return { id: "live", ok: false, detail: `inconclusive: the call neither ran the command nor was refused (claude exit ${String(r.status)})` };
+  if (/is not available to agents in this workspace/.test(out)) return { id, ok: true, detail: `a real ${host.label} call to a prohibited command was refused by the hook` };
+  if (/gh version \d/.test(out)) return { id, ok: false, detail: `a real ${host.label} call to a prohibited command RAN: the hook is not active in the host`, fix: INSTALL[lane] };
+  return { id, ok: false, detail: `inconclusive: the ${host.label} call neither ran the command nor was refused (exit ${String(r.status)})` };
 }
 
-/** Layers 1 and 2, and layer 3 when asked for. */
-export function diagnose(ctx: DoctorContext, live: boolean): Check[] {
-  const checks = [scriptCheck(ctx), wiringCheck(ctx), snapshotCheck(), grantsCheck(ctx)];
-  if (live) checks.push(liveCheck());
+/** Layers 1 and 2, and layer 3 when asked for: every lane whose host is installed, or just `live` when it names a lane.
+ *  When no lane's host could be run at all, that is a failure: a live check that checked nothing proves nothing. */
+export function diagnose(ctx: DoctorContext, live: boolean | Lane): Check[] {
+  const checks = [scriptCheck(ctx), claudeWiringCheck(ctx), copilotWiringCheck(ctx), snapshotCheck(), grantsCheck(ctx)];
+  if (live === false) return checks;
+  const named = live !== true;
+  const lives = (named ? [live] : [...LANES]).map((lane) => liveCheck(lane, named));
+  checks.push(...lives);
+  if (!named && lives.every((c) => c.detail.startsWith("skipped:"))) {
+    checks.push({ id: "live", ok: false, detail: "no host (claude, copilot) is on PATH, so nothing was checked live" });
+  }
   return checks;
 }
 

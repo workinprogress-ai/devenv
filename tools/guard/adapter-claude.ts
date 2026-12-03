@@ -42,8 +42,12 @@ export function readClaudePayload(payload: unknown): ClaudeCall | null {
   };
 }
 
+/** The deny object Claude reads: the decision nested under `hookSpecificOutput`. */
+export function claudeDenyBody(reason: string): { hookSpecificOutput: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } } {
+  return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } };
+}
+
 /** The deny answer in Claude's dialect: exit 2, the nested JSON on stdout, the reason on stderr. */
 export function claudeDeny(reason: string): { exitCode: 2; stdout: string; stderr: string } {
-  const body = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } };
-  return { exitCode: 2, stdout: `${JSON.stringify(body)}\n`, stderr: `${reason}\n` };
+  return { exitCode: 2, stdout: `${JSON.stringify(claudeDenyBody(reason))}\n`, stderr: `${reason}\n` };
 }

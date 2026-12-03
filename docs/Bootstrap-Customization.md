@@ -269,7 +269,7 @@ Every retired bash provisioning function is now a step module invoked by
   `bashrc.ts` (bashrc), `git-config.ts` (git-config),
   `copilot-instructions.ts` (copilot-instructions),
   `claude-integration.ts` (claude-integration),
-  `guard-snapshot.ts` (guard-snapshot), `claude-guard.ts` (claude-guard),
+  `guard-snapshot.ts` (guard-snapshot), `claude-guard.ts` (claude-guard), `copilot-guard.ts` (copilot-guard),
   `knowledge-sync.ts` (knowledge-sync), `engineering-sync.ts` (engineering-sync),
   `directories.ts` (directories), `nuget-sources.ts` (nuget-sources),
   `npmrc.ts` (npmrc), `custom-bootstrap.ts` (custom-bootstrap),
