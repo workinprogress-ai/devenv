@@ -1,1 +1,1 @@
-{ "provenance": "synthetic", "derivedFrom": "GitHub Copilot CLI hooks documentation, preToolUse payload (read 2026-12-02)", "capturedFromRealHost": false }
+{ "provenance": "mixed", "synthetic": "every file without the captured- prefix, from GitHub Copilot CLI hooks documentation, preToolUse payload (read 2026-12-02)", "captured": { "files": "captured-*.json", "host": "GitHub Copilot CLI 1.0.120", "date": "2026-12-05", "scrubbed": "session, call and agent identifiers, timestamp, paths" }, "capturedFromRealHost": true }

@@ -105,6 +105,13 @@ function grantsNow(options: RunOptions): Grant[] {
   }
 }
 
+/** Events that run after a tool call; a command is already done by then, so there is nothing to refuse. Only
+ *  these known names are let through uninspected: an unknown, misspelled or differently cased event is judged
+ *  like a pre-call, because allowing on "anything that is not PreToolUse" would let a payload skip the guard
+ *  by naming itself something else. */
+const NON_PRE_EVENTS: ReadonlySet<string> = new Set(["posttooluse", "posttoolusefailure"]);
+const normalizeEvent = (name: string): string => name.toLowerCase().replace(/[_-]/g, "");
+
 /** Judge one parsed payload. Throws on internal failure; run() turns that into a deny. */
 export function decide(payload: unknown, options: RunOptions): Decision {
   const observed: Observation[] = [];
@@ -117,7 +124,7 @@ export function decide(payload: unknown, options: RunOptions): Decision {
     );
   }
   const event = dialect === "snake" ? payload["hook_event_name"] : undefined;
-  if (event !== undefined && event !== "PreToolUse") return { action: "allow", observed };
+  if (typeof event === "string" && NON_PRE_EVENTS.has(normalizeEvent(event))) return { action: "allow", observed };
   const tool = dialect === "snake" ? payload["tool_name"] : payload["toolName"];
   if (!TERMINAL_TOOLS.includes(tool as string)) return { action: "allow", observed };
 

@@ -12,9 +12,10 @@
 //
 // Idempotent: a converged file is not rewritten.
 
-import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync, mkdirSync, statSync, chmodSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { toolbox, home } from "./lib.ts";
+import { DescriptorReaderError } from "../../lib/domain/command-descriptors.ts";
 import { DESCRIPTOR_OUTPUTS, syncOutput } from "../../lib/domain/descriptor-outputs.ts";
 import {
   SettingsError,
@@ -60,14 +61,14 @@ try {
     if (syncOutput(output, false).drift.length > 0) {
       fail(`refusing to install over a missing or stale tier snapshot; run: ${REGENERATE}`);
     }
-    const canary = runOfflineCanary(engine);
+    const canary = runOfflineCanary(engine, "claude", hookCommand(root));
     if (!canary.ok) fail(`refusing to install: the guard script failed its canary:\n  - ${canary.problems.join("\n  - ")}`);
     result = installGuard(current, hookCommand(root));
   } else {
     result = removeGuard(current);
   }
 } catch (e) {
-  if (e instanceof SettingsError) fail(e.message);
+  if (e instanceof SettingsError || e instanceof DescriptorReaderError) fail(e.message);
   throw e;
 }
 
@@ -80,6 +81,9 @@ if (!result.changed) {
 const target = existsSync(file) ? realpathSync(file) : file;
 mkdirSync(dirname(target), { recursive: true });
 const part = `${target}.${process.pid}.part`;
-writeFileSync(part, settingsText(result.settings));
+// An existing file keeps its permission bits (a settings file is often 0600); a new one is written as usual.
+const mode = existsSync(target) ? statSync(target).mode & 0o7777 : undefined;
+writeFileSync(part, settingsText(result.settings), mode === undefined ? undefined : { mode });
+if (mode !== undefined) chmodSync(part, mode);
 renameSync(part, target);
 console.log(enabled ? `claude-guard: installed the guard hook in ${file}` : `claude-guard: inert (no enable flag): removed the guard's entries from ${file}`);

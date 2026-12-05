@@ -2,9 +2,9 @@
 
 Hook payloads in the shape the Claude Code CLI sends a PreToolUse hook, one JSON file each.
 
-**Provenance: synthetic.** They are written from the measured table in `docs/Command-Guard.md`
-(payload keys, the subagent fields), not captured from a real run. A real capture from a
-throwaway Claude run in an isolated config directory (the denied subagent, the background
-subagent, field parity, and whether `session_id` is stable across a session's calls) is a
-user-owned task and has not been done; replace these files with the capture and keep the
-`stamp.json` current when it is.
+**Provenance: mixed.** The `captured-*.json` files are real PreToolUse payloads from Claude Code
+CLI 2.1.334 (a main-agent call, a subagent call, and the non-terminal `Agent` tool call), with identifiers
+and paths scrubbed. Every other file is synthetic, written from the measured table in
+`docs/Command-Guard.md`. The capture confirmed the table's key sets, that `session_id` is the same for the
+main agent and its subagents, and that a subagent's payload differs only by `agent_id` and `agent_type`.
+Keep `stamp.json` current when a file is replaced.

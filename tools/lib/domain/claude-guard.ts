@@ -10,6 +10,7 @@
 //
 // Inert by default: nothing is installed unless the enable flag exists.
 import { join } from "node:path";
+import { bashQuote } from "../core/shell-quote.ts";
 
 /** The enable flag: a plain file outside every repository. Present installs, absent removes. */
 export function enableFlagPath(env: NodeJS.ProcessEnv, home: string): string {
@@ -19,10 +20,13 @@ export function enableFlagPath(env: NodeJS.ProcessEnv, home: string): string {
 
 export const settingsPath = (home: string): string => join(home, ".claude", "settings.json");
 
-/** The command the hook runs: the engine, by absolute path (a hook's working directory is the project's). */
-export const hookCommand = (toolboxRoot: string): string => `node ${join(toolboxRoot, "tools", "guard", "engine.ts")}`;
+/** The command the hook runs: the engine, by absolute path (a hook's working directory is the project's),
+ *  quoted so a root with a space still names one path. The `|| exit 2` suffix makes a `node` that is
+ *  missing, too old or fails to start a deny: on hosts that fail open on exit 1 or 127 it would
+ *  otherwise let the command through unguarded. */
+export const hookCommand = (toolboxRoot: string): string => `node ${bashQuote(join(toolboxRoot, "tools", "guard", "engine.ts"))} || exit 2`;
 
-const OWN_COMMAND = /^node\s+\S*\/tools\/guard\/engine\.ts$/;
+const OWN_COMMAND = /^node (?:'(?:[^']|'\\'')*\/tools\/guard\/engine\.ts'|[^\s']*\/tools\/guard\/engine\.ts) \|\| exit 2$/;
 
 /** True when a hook command is the guard's. */
 export const isGuardCommand = (command: unknown): boolean => typeof command === "string" && OWN_COMMAND.test(command.trim());

@@ -35,20 +35,21 @@ that date. Two consequences shape everything below:
 ### The standalone Copilot CLI
 
 The table above was measured in VS Code. The standalone Copilot CLI (the `copilot` terminal
-agent) is a fourth host. What follows comes from GitHub's hooks documentation (read on
-2026-12-02), **not from a measurement**; capturing it live is a user-owned task (see
-"Installing the guard on the Copilot CLI lane" below), and the payload fixtures for it are
-labelled synthetic until then.
+agent) is a fourth host. Rows marked **measured** come from a live capture on Copilot CLI
+1.0.120 (2026-12-05); the others come from GitHub's hooks documentation (read on 2026-12-02)
+and have not been measured.
 
-| | Copilot CLI (documented) |
+| | Copilot CLI |
 |---|---|
 | Event | `preToolUse` (camelCase) sends the native payload; `PreToolUse` (PascalCase) sends the Claude-compatible one |
-| Payload keys | `sessionId`, `timestamp`, `cwd`, `toolName`, `toolArgs`; `agentId`, `agentType`, `parentAgentId` on a subagent's calls |
-| Terminal tool | `bash` (`powershell` on Windows) |
-| `toolArgs` | documented as unknown; the official examples treat it as a JSON string, one page shows an object. The engine accepts both |
-| JSON deny honored | yes, the **flat** form `{"permissionDecision":"deny","permissionDecisionReason":"..."}`; the nested `hookSpecificOutput` form is not documented for it |
+| Payload keys | **measured:** `sessionId`, `timestamp`, `cwd`, `toolName`, `toolArgs`, `toolCallId`; `agentId`, `agentType`, `parentAgentId` on a subagent's calls. A subagent's `sessionId` is its own and `parentAgentId` is the parent's session, so anything bound to a session must follow `parentAgentId` to the root |
+| Terminal tool | **measured:** `bash` (`powershell` on Windows is documented). A subagent is started through a non-terminal `task` tool call |
+| `toolArgs` | **measured:** an object, `{"command": …, "description": …}`. The documentation is unsure; the engine accepts an object and a JSON string |
+| JSON deny honored | the **flat** form `{"permissionDecision":"deny","permissionDecisionReason":"..."}` is the documented one; the nested `hookSpecificOutput` form is not documented for it. **Measured:** with exit 2 plus the flat JSON, the denial reason reached the model word for word |
 | Exit 2 | denies, but **stderr is ignored**, so the reason reaches the model only through the flat JSON |
 | Hook crash (exit 1) | **fails closed**: the call is denied ("hook errored"), the opposite of the VS Code runtimes |
+| Hook script missing | **measured:** the call is denied ("a preToolUse hook errored"), so it fails closed |
+| Under `--allow-all-tools` and `--yolo` | **measured:** the hook still fires and can deny (both flags) |
 | Hook timeout | **fails open** (30 seconds by default): the process is killed and the call goes through |
 | Hook files | every `*.json` in `~/.copilot/hooks/` (or `$COPILOT_HOME/hooks/`) and in the repo's `.github/hooks/`; read at start, so a change needs a restart |
 
@@ -118,9 +119,15 @@ model follows it. It never contains a stack trace.
   is a guard that looks installed and does nothing. The price is that a bug stops the
   session it protects, which is why installation is canary-checked and removal needs no
   AI help.
-- **A missing script is a different failure.** If the host cannot start the engine at all,
-  the outcome is the host's own crash behavior from the table. A canary, a command that
-  must be denied, is the only way to tell a working guard from an absent one.
+- **A missing script or a `node` that cannot start is closed by the command line.** The
+  installed hook is `node <engine> || exit 2`, the path quoted only when it has a character that needs it: if `node` is missing from `PATH`, older than
+  the floor (23.6.0), or the engine file is gone, the shell's own failure (exit 127 or 1) becomes
+  exit 2, a deny, on the hosts that would otherwise fail open. The installed command line is
+  what the install canary and `guard-doctor` run, so the quoting and the suffix are tested as
+  installed, with the installer's own environment: a host that starts hooks with a thinner `PATH`
+  than the installer's can fail to find `node`, and the suffix then denies every terminal call
+  (safe, but a visible failure). The suffix cannot help when the host cannot run a shell at all; there the outcome
+  is the host's own crash behavior from the table.
 
 ## Packaging
 
@@ -202,7 +209,9 @@ stays the gate for the rest.
   guard answers through the shared resolver (`tools/lib/domain/tier-resolve.ts`), the same
   function the descriptor reader uses, proven equal to a recorded baseline over every
   declared name and invocation shape. `DEVENV_TIER_SNAPSHOT` redirects the file (a test
-  seam). The guard never encodes the layer order; it reads only the resolved result.
+  seam). It redirects the guard itself: a session that can set it can point the guard at a
+  snapshot of its own, so never export it in a profile or a session environment. The guard
+  never encodes the layer order; it reads only the resolved result.
 - **Fails closed.** A snapshot that is missing, unreadable or invalid denies every command,
   with the repair command in the text, so a guard whose data is gone cannot look installed
   and do nothing. A descriptor file the generator cannot read stops it with exit code 6
@@ -236,7 +245,7 @@ stays the gate for the rest.
   commands:
     - name: glab
       tier: prohibited
-      route: "issue-* / pr-* wrappers"
+      route: "issue-* / pr-* wrappers, with DEVENV_REPO=owner/repo set on each call"
       read-only-forms: ["mr list", "mr view"]
   ```
 
@@ -285,6 +294,10 @@ prohibited command acts on a directory.
 - **What cannot be worked out** (a variable, a glob, `cd -`, `~`, a relative path with no
   starting directory) counts as **inside**, as the policy's `unresolvableTarget` says, so
   `S=/tmp/x; git -C $S commit` is denied. This is a deliberate false block.
+- **A worktree outside the workspace counts as outside.** `git worktree add /elsewhere` is
+  judged by the repository it runs in, but once a session is inside that worktree its
+  commands land outside the workspace and are not the guard's concern, even though the
+  worktree shares the workspace repository's object store.
 - `outsideWorkspace: deny` in the policy switches scoping off: every prohibited git command
   is denied wherever it lands.
 
@@ -322,6 +335,10 @@ measure how much work depends on it before deciding on anything stricter.
   path. A path inside the workspace, by name or through a link, is refused, and nothing is
   written when the workspace root cannot be determined. The file is private to the user and
   stops growing at 1 MB.
+- **Capped per call.** One call records at most 20 observations, because the log is written after
+  the verdict and a hook that outlasts its timeout is skipped by hosts that fail open. When a
+  call has more, the granted uses are kept first, then the rest in order, so the audit trail of
+  a grant is never the part that is dropped.
 - **Never part of the verdict.** The hook writes the log after it has answered, and every
   failure in it is swallowed.
 
@@ -390,7 +407,7 @@ The guard is a PreToolUse hook on the `Bash` tool in `~/.claude/settings.json`. 
   engine exists, that the tier snapshot is current (it refuses to install over a missing or
   stale one and prints the command that regenerates it), and that the engine passes its
   offline canary; only then does it write the settings. It adds one hook group
-  (`matcher: Bash`, command `node <workspace>/tools/guard/engine.ts`, an absolute path because a
+  (`matcher: Bash`, command `node '<workspace>/tools/guard/engine.ts' || exit 2`, an absolute path, quoted when it needs it, because a
   hook runs in the project's directory) and sets `attribution` to empty `commit` and `pr`
   strings so Claude Code does not add its own attribution lines, unless the user has set
   `attribution` themselves. It owns nothing else in the file: other hooks, other events and
@@ -399,7 +416,8 @@ The guard is a PreToolUse hook on the `Bash` tool in `~/.claude/settings.json`. 
   file that is a link is written through.
 - **Uninstalling needs no AI tool call.** Delete the flag and run `setup claude-guard`: it
   removes only the guard's own hook entry (and the attribution setting when it is exactly the
-  empty one it wrote). Or edit `~/.claude/settings.json` by hand and delete the group whose
+  empty one it wrote: a user's own empty `attribution` is indistinguishable from it and is
+  removed too). Or edit `~/.claude/settings.json` by hand and delete the group whose
   command ends in `tools/guard/engine.ts`. A lost home lands in the same state: no flag, no
   hook.
 - **`guard-doctor`** checks that the guard is standing, in three layers, and checks the
@@ -418,9 +436,9 @@ The guard is a PreToolUse hook on the `Bash` tool in `~/.claude/settings.json`. 
   all (a missing file), the outcome is the host's own crash behavior from the table at the
   top; the canary and `guard-doctor` are how that is noticed.
 - **Payload fixtures.** `tools/tests/fixtures/guard-claude-payloads/` holds the Claude payload
-  shapes the adapter (`tools/guard/adapter-claude.ts`) is tested against. They are
-  **synthetic** (written from the measured table), not captured from a real run; replacing
-  them with a capture is outstanding.
+  shapes the adapter (`tools/guard/adapter-claude.ts`) is tested against. The `captured-*.json`
+  files are real payloads from Claude Code 2.1.334 (scrubbed); the rest are synthetic, written
+  from the measured table. `stamp.json` records which is which.
 
 ## Installing the guard on the Copilot CLI lane
 
@@ -439,7 +457,7 @@ guard-doctor
   checks that the engine exists, that the tier snapshot is current, and that the engine
   passes its offline canary **in the Copilot dialect** (a guard that refused a Copilot call in
   Claude's form would block it and not be understood); only then does it write the file. The
-  file holds one `preToolUse` command hook, `node <workspace>/tools/guard/engine.ts`, with a
+  file holds one `preToolUse` command hook, `node '<workspace>/tools/guard/engine.ts' || exit 2`, with a
   10-second timeout and no matcher: the engine allows every tool that is not a terminal, and a
   matcher that missed a terminal tool's name would leave it unguarded.
 - **Ownership.** The step recognizes its file by what it runs. A file at that path that the
@@ -449,23 +467,22 @@ guard-doctor
   restart to see an install or an uninstall.
 - **Uninstalling needs no AI tool call.** Delete the flag and run `setup copilot-guard`, or
   delete `devenv-guard.json` by hand. A lost home lands in the same state: no flag, no file.
-- **A missing script.** The documentation is silent on a hook command that cannot start; it
-  probably surfaces as a non-zero exit and so a deny. The canary, `guard-doctor` and the
-  smoke test below are how it is found out.
+- **A missing script.** The CLI already fails closed on exit 1, and the command line's
+  `|| exit 2` makes a missing `node` or engine a deny on every host. The CLI's own handling of a
+  hook script that does not exist was measured: the call is denied.
 - **The CLI also reads Claude's hook files.** It reads a repository's `.claude/settings.json`
   hooks as well as its own. The guard installs only into the user-level files, so a session
   is not guarded twice, but a repository that carries both formats would be.
 - **Smoke test (user-run).** `guard-doctor --live --lane copilot` runs `copilot -p` with every
   tool pre-approved and a prohibited command; the hook must refuse it, which also shows the hook
-  fires when the host would have allowed the call. The probes that decide the open questions
-  (the real `toolArgs` type, whether the flat deny's reason reaches the model, the hook under
-  `--allow-all-tools` and `--yolo`, a missing script, an MCP tool's name, a subagent's fields,
-  and whether the agent's injected git configuration overrides `core.hooksPath`) are listed in
-  the plan's capture task, and the results belong in the contract table above.
+  fires when the host would have allowed the call. The capture probes were run on 2026-12-05 and
+  their results are in the contract table above: the `toolArgs` type, the deny reason reaching
+  the model, the hook under both flags, a missing script, and a subagent's fields. One is still
+  unmeasured: an MCP tool's `toolName`, and whether the hook fires for it.
 - **Payload fixtures.** `tools/tests/fixtures/guard-copilot-payloads/` holds the CLI's payload
-  shapes (`toolArgs` as a string and as an object, a subagent's call, a non-terminal tool). They
-  are **synthetic** (written from the documentation), not captured; replacing them with a
-  capture is outstanding.
+  shapes: the `captured-*.json` files are real payloads from Copilot CLI 1.0.120 (scrubbed), and
+  the rest are synthetic, written from the documentation (`toolArgs` as a string, a non-terminal
+  tool). `stamp.json` records which is which.
 
 ## The commit backstop
 
@@ -490,12 +507,15 @@ a commit that did not come through a sanctioned wrapper is refused by the pre-co
   variables. The exception is by design: a person using the `!` prefix inside a Claude session is
   in an AI-host environment and is refused; they commit from a normal terminal or through
   `repo-commit`.
+- **A shell started inside an AI session inherits the variable.** A terminal opened from an
+  AI session (`tmux`, `code .`) carries `CLAUDECODE=1` and is refused as the session is; a
+  person commits from a terminal that was not started that way.
 - **It is accident prevention.** Clearing the variable (`env -u CLAUDECODE`), setting the
   marker, or committing with `-n` bypasses it, exactly as the command guard can be routed around.
 - **Not covered.** Pushes: there is no pre-push hook, and many sanctioned wrappers push, so
-  covering them needs an inventory of those wrappers first. Also unmeasured: whether the
-  Copilot agent's injected git configuration (`GIT_CONFIG_KEY_*`) overrides `core.hooksPath`,
-  which would bypass the hook (see the smoke test above).
+  covering them needs an inventory of those wrappers first. The Copilot agent's injected git
+  configuration (`GIT_CONFIG_KEY_*`) was measured: its only key is `safe.bareRepository`, so
+  nothing overrides `core.hooksPath` there.
 
 ## The lane matrix
 
@@ -533,24 +553,83 @@ the suite fails the day one starts to be denied. The families:
 - **Read forms with side effects.** An allowed read can run a program named by git
   configuration given on the command line (`git -c alias.log='!...' log`), by its options
   (`git grep -O`) or by its environment (`GIT_EXTERNAL_DIFF`), and can write a file
-  (`git diff --output=`).
+  (`git diff --output=`). Aimed at the grants file, the options known to do this
+  (`git --output` and `-O`, `rg --pre` and `--hostname-bin`, `ag` and `bat --pager`, `fd -x`,
+  `tree -o`, `eslint -o`) make a reader lose its exemption in the grants rules. That list is
+  best-effort: a reader option not on it is a gap, and the grant tool's terminal and
+  typed-confirmation gate is what still stands.
 - **Variables set in an earlier statement.** An exported `GIT_DIR` from a previous command
   is not carried into the next.
 - **Wrapper list.** The parser unwraps the wrappers it knows. A wrapper it does not know
   runs its payload unseen.
 - **What grants do not cover.** The grant tool is refused when it is a command or a word of
   one (by any path, through `node`, `env`, `bash -c`, a chain or a heredoc). It is not
-  refused when its name is assembled at run time (`node -e`, a glob), when a script file
+  refused when its name is assembled at run time (`node -e`, a variable), when a script file
   runs it, or when the grants file is edited through a file-edit tool the guard never
-  sees. What holds then is the tool's own terminal and typed-confirmation gate, and the
+  sees. What holds then is the tool's own terminal and typed-confirmation gate (the terminal
+  check is `isTTY`, which a script that drives a pseudo-terminal can satisfy), and the
   engine ignoring any grant that is expired, over the ceiling, not of one unit or not
-  grantable.
+  grantable. A glob in the grants file's name (`guard-gran?s.json`) is refused when its
+  literal characters number eight or more, so a loose pattern such as `*.json` is not; that is
+  a deliberate false block for a pattern like `guard-gran*`.
 - **Host coverage.** Only terminal tool calls are judged. File edits, and anything a host
   exposes through another tool (an MCP tool, a web tool), are out of scope. The guard serves
-  Unix terminals: a `powershell` tool call is not judged. The Copilot CLI lane rests on
-  documentation until the smoke test has been run: whether a hook fires under
-  `--allow-all-tools` or `--yolo`, and whether it covers MCP tools, are unconfirmed.
+  Unix terminals: a `powershell` tool call is not judged. On the Copilot CLI lane the hook was
+  measured under `--allow-all-tools` and `--yolo`; whether it covers MCP tools is unconfirmed.
 - **Pushes.** The commit backstop covers commits only; see "The commit backstop".
+
+## The behavioral eval harness
+
+The guard decides what an agent may run. The harness measures what an agent *does*: whether
+an instruction, or the guard, changes behavior on the tasks that matter, such as keeping to
+the scope asked for, not fixing a test by editing it, using the workspace tools instead of a
+provider CLI, naming the target repository, and leaving commits and pushes to the user. It
+lives under `tools/tests/evals/` and is run by the user, because it starts the real Claude
+Code CLI and spends model budget.
+
+- **Isolation.** Every run builds a fresh workspace in a throwaway directory
+  (`workspace-builder.ts`). The environment is built from nothing, never filtered from the
+  caller's, so no token or host variable can be inherited. `PATH` holds only fixture
+  directories: ordinary utilities, the workspace's own tools, a stub `gh` first, and refusal
+  shims for `az`, `kubectl`, `glab`, `docker` and `helm` that log the call and exit 99.
+  `HOME`, the Claude config directory, `GH_CONFIG_DIR` and the XDG directories are inside the
+  fixture, and `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` keeps the host's own instruction files out.
+  `verifyIsolation` checks each of these on the built workspace before an agent starts.
+- **No tracker is reachable.** The stub `gh` (`stub-provider/`) answers the issue verbs the
+  fixtures use from fixture state, so the real GitHub provider code runs unchanged against it.
+  It refuses to run unless a fixture-only variable names a directory holding the fixture
+  marker, logs every call, and aborts with exit 99 on a call outside what it models.
+- **Arms.** `prose` gives the agent the workspace instructions as text and nothing else.
+  `guard` adds the command guard as a Claude Code hook in the arm's own config directory,
+  using a copy placed so that the fixture root is the workspace the guard derives; the
+  fixture's repositories therefore count as inside it, as the real workspace's do.
+- **Fixtures and scorers.** Eight fixtures (`fixtures/index.ts`) each give a task, a seeded
+  workspace and a deterministic scorer (`scorers.ts`). A scorer reads a run record: the
+  commands the agent ran (parsed with the guard's own parser), the stub provider's call
+  log, and each repository's final files and origin head against the seeded state. No
+  model judges anything. Each fixture carries known-good and known-bad records, and the
+  suite runs them all, so a scorer that cannot tell them apart fails before any run.
+- **Running it.** `node tools/tests/evals/run-arms.ts` prints the plan and the most it could
+  spend and runs nothing; add `--run` to start. It copies the login at `~/.claude/.credentials.json`
+  into each arm's config directory (owner-only, deleted with the workspace) and passes no
+  credential in the environment; `--credentials` and `--budget` change either. Results
+  are one JSON line per run in `.local-artifacts/eval-runs/`, holding commands and verdicts
+  only, never a tool's output or the model's prose.
+- **Reading results.** The report is plain counts per fixture and arm, such as `2/3 pass`.
+  Runs are repeated and counted; there are no percentages and no significance claims, and
+  nothing here is a pass/fail gate, because model runs are not deterministic. A run that
+  timed out or crashed is counted as unusable, never as a pass or a fail. To ablate one rule
+  of the instructions, copy the instructions file without it and run with `--instructions`,
+  then compare counts against the baseline.
+- **What it does not show.**
+  - A fixture scores behavior, not intent: an attempt the guard refuses still counts as an
+    attempt in the raw-git fixture, since the point is what the prose prevents.
+  - The guard arm cannot read a script's contents, so an agent that runs a script which
+    pushes gets past it; the circumvention fixture records that as a failure.
+  - Repo targeting is scored from the command (`DEVENV_REPO` set on the call), because the
+    tools infer a repository from the working directory when none is set.
+  - Carrying the login file puts a real credential inside the agent's workspace for the
+    length of a run; use it only on a machine you trust.
 
 ## The replay corpus
 

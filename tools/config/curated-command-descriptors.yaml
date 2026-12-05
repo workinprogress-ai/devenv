@@ -103,7 +103,7 @@ commands:
   # --- raw provider CLI: routes to the wrapper surface ---
   - name: gh
     tier: prohibited
-    route: "issue-* / pr-* wrappers"
+    route: "issue-* / pr-* wrappers, with DEVENV_REPO=owner/repo set on each call"
     note: the provider CLI's surface is covered by the wrapper family
     grantable: true
     # read grammar at verb+object grain (the ARGS after the command name —

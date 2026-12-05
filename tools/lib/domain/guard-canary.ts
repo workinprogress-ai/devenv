@@ -21,8 +21,9 @@ export interface CanaryResult {
 
 const CANARY_COMMAND = "guard-canary-prohibited";
 
-function call(engine: string, input: string, env: NodeJS.ProcessEnv): { status: number | null; stdout: string; stderr: string } {
-  const r = spawnSync(process.execPath, [engine], { input, encoding: "utf8", env, timeout: 15_000 });
+/** Run the engine directly, or, when `hookCommand` is given, the exact command a host would run, through bash. */
+function call(engine: string, input: string, env: NodeJS.ProcessEnv, hookCommand?: string): { status: number | null; stdout: string; stderr: string } {
+  const r = hookCommand === undefined ? spawnSync(process.execPath, [engine], { input, encoding: "utf8", env, timeout: 15_000 }) : spawnSync("bash", ["-c", hookCommand], { input, encoding: "utf8", env, timeout: 15_000 });
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
@@ -44,8 +45,9 @@ function denyDecisionOf(lane: Lane, stdout: string): string | null {
   }
 }
 
-/** Run the engine at `enginePath` through the contract, in `lane`'s dialect. */
-export function runOfflineCanary(enginePath: string, lane: Lane = "claude"): CanaryResult {
+/** Run the engine at `enginePath` through the contract, in `lane`'s dialect. With `hookCommand`, every
+ *  call goes through that command line in bash, so quoting and the fail-closed suffix are exercised as installed. */
+export function runOfflineCanary(enginePath: string, lane: Lane = "claude", hookCommand?: string): CanaryResult {
   const payload = payloads[lane];
   const dir = mkdtempSync(join(tmpdir(), "guard-canary-"));
   const problems: string[] = [];
@@ -55,18 +57,18 @@ export function runOfflineCanary(enginePath: string, lane: Lane = "claude"): Can
     const base = { ...process.env, XDG_STATE_HOME: join(dir, "state"), DEVENV_GUARD_OBSERVE_LOG: join(dir, "observe.jsonl") };
     const env = { ...base, DEVENV_TIER_SNAPSHOT: snapshot };
 
-    const denied = call(enginePath, payload(`${CANARY_COMMAND} x`), env);
+    const denied = call(enginePath, payload(`${CANARY_COMMAND} x`), env, hookCommand);
     if (denied.status !== 2) problems.push(`a command that must be refused ended with exit ${String(denied.status)}, expected 2`);
     else if (!denied.stderr.includes(CANARY_COMMAND)) problems.push("the refusal did not name the command on stderr");
     else if (denyDecisionOf(lane, denied.stdout) !== "deny") problems.push(`the refusal wrote no deny decision on stdout in the form the ${lane} lane reads`);
 
-    const allowed = call(enginePath, payload("ls"), env);
+    const allowed = call(enginePath, payload("ls"), env, hookCommand);
     if (allowed.status !== 0 || allowed.stdout !== "") problems.push(`an ordinary command ended with exit ${String(allowed.status)} and ${allowed.stdout === "" ? "no" : "some"} output, expected exit 0 and none`);
 
-    const junk = call(enginePath, "this is not json", env);
+    const junk = call(enginePath, "this is not json", env, hookCommand);
     if (junk.status !== 2) problems.push(`input that is not JSON ended with exit ${String(junk.status)}, expected 2`);
 
-    const noSnapshot = call(enginePath, payload("ls"), { ...base, DEVENV_TIER_SNAPSHOT: join(dir, "absent.json") });
+    const noSnapshot = call(enginePath, payload("ls"), { ...base, DEVENV_TIER_SNAPSHOT: join(dir, "absent.json") }, hookCommand);
     if (noSnapshot.status !== 2) problems.push(`a missing snapshot ended with exit ${String(noSnapshot.status)}, expected 2 (every command refused)`);
   } catch (e) {
     problems.push(`the canary could not run: ${(e as Error).message}`);
