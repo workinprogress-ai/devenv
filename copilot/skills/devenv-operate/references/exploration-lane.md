@@ -97,7 +97,8 @@ the mode:
 - **During normal activity**: the census-gap stop (an unknown command)
   extends with the issue lane — on explicit user authorization,
   `issue-create` files the tooling gap as a tracked issue: it becomes
-  backlog a future session picks up. Never silent, never un-gated.
+  backlog a future session picks up. Never silent, never un-gated; the
+  filing follows the [issue lane](./issue-lane.md).
 - The improvement loop: exploring an *existing* database compares
   documented facts against how live work actually went (worklogs +
   current state) — mismatches become improvement proposals in the

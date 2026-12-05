@@ -4,7 +4,7 @@ Shared protocol for non-execution skills when the user asks for a small code or 
 
 ## Who may adopt this lane
 
-Skills whose deliverable is analysis, feedback, or artifact maintenance **and** whose sessions naturally surface adjacent defects (e.g. `/devenv-review` findings, `/devenv-skill-maintenance` tooling bugs), **or** skills that edit code in a constrained way and may be asked for one small fix outside that constraint (e.g. `/devenv-address-pr-comments` beyond-thread fixes, `/devenv-commit` fixes of a reported failure, `/devenv-open-pr` pre-ship touch-ups). Two classes never open this lane:
+Skills whose deliverable is analysis, feedback, or artifact maintenance **and** whose sessions naturally surface adjacent defects (e.g. `/devenv-review` findings, `/devenv-skill-maintenance` tooling bugs), **or** skills that edit code in a constrained way and may be asked for one small fix outside that constraint (e.g. `/devenv-address-pr-comments` beyond-thread fixes, `/devenv-commit` fixes of a reported failure, `/devenv-open-pr` pre-ship touch-ups, `/devenv-operate` quick infrastructure-code fixes asked of it while working an issue). Two classes never open this lane:
 
 - **Design/planning/conversation skills** (`/devenv-design`, `/devenv-plan`, `/devenv-write-specifications`, `/devenv-chat`, the refine-* family, roadmap skills) — they have no reason to drift into implementation and keep plain routing per their DO NOT USE clauses.
 - **Execution skills** (`/devenv-pair`, `/devenv-delegate`) — they are the routing targets below and already define their own small-work mechanics.

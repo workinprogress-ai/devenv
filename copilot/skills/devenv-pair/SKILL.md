@@ -41,6 +41,7 @@ Pairing applies to any plan regardless of its declared verification — code wor
 Do **not** use for:
 
 - Solo "do this for me" delegations (use the default agent)
+- Work whose actions touch live environments — defer to [`/devenv-operate`](../devenv-operate/SKILL.md) ([routing protocol](../common/references/live-env-routing.md))
 - Pure Q&A or research unrelated to the work in flight
 - Sessions where the user wants no checkpoints
 
@@ -675,6 +676,10 @@ When a build or test failure is encountered during a session, **stop and surface
 > *"🛑 Hit a build failure that looks pre-existing and unrelated to my changes: `NU1605` version conflict in `ChangeHistory.csproj` — I never touched this file. It cascades to the test build. My work on tasks 1.1–1.6 appears complete but I can't verify the build cleans until this is resolved. How would you like to handle it?"*
 
 The user decides how to investigate. Surface the evidence; don't chase it.
+
+## Live Environments Defer to Operate
+
+Pairing owns code and files; live environments have their own skill and rulebook. When a task's actions would touch live environment state — applying infrastructure, deploying, mutating cluster resources, reading secrets, diagnosing a running system — or need ops knowledge or tools, or should be remembered in operate's memory (the [routing factors](../common/references/live-env-routing.md#routing-factors)), say so at the task, recommend `/devenv-operate`, and hand off when the user agrees (per the [Skill Handoff Protocol](../common/references/skill-handoff-protocol.md) and the routing protocol's handoff shape; recommend a new session, operate being a mutating target). Editing infrastructure *source* (terraform files, manifests) with no live action is ordinary pairing. A recommendation, not a refusal: if the user wants the work done here, the user's word is final, and the workspace's standing tool and safety rules still apply to every action.
 
 ## Plan Revision During the Session
 

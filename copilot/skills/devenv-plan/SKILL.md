@@ -231,6 +231,14 @@ Encoded shape:
 - `Additional context:` carries the return route — findings land in the research doc, then `/devenv-refine-plan` folds the answer back into this plan (resolving the open question that spawned it).
 - Downstream tasks that depended on the unknown get `depends on N.M` so the DAG shows the research task is load-bearing.
 
+### 4d-2. Live-environment awareness (consult offered)
+
+Stay alert for work that touches live environments or infrastructure problems — a failing deployment, drifted infrastructure, an environment the plan must change or depend on — and for steps that need devops knowledge or that ops memory should hold. The routing factors and the two invocation modes live in the shared [live-environment routing protocol](../common/references/live-env-routing.md). When an interview answer rests on an unknown about live state or on devops practice, offer to ask `/devenv-operate` in **consult** mode (read-only: diagnosis and recommendations, never mutation) the way research or design sessions are offered — via `vscode_askQuestions` (add consult task / leave as open question / resolve by assumption).
+
+- Encoded shape: `- [ ] **N.M [S|M] Consult: <question>**` with `owner: User` — the session runs in a **separate chat**, user-supervised, and the executor stops at this task and hands back. It counts against the same 2–3 cap as research tasks.
+- The stop emits a copyable handoff block under the routing protocol's [handoff shape](../common/references/live-env-routing.md#handoff-shape) (mode: consult; return route: findings come back through `/devenv-refine-plan`).
+- Never encode a task that expects *planning* to read or mutate a live environment itself; planning stays read-only over the repo, and live reads happen in the consult.
+
 ### 4e. Micro-plan lane (standalone small deliverables)
 
 A degenerate form of this skill for work small enough that the full ceremony exceeds the work itself, but where a durable plan artifact is still wanted. Definition — the shared [incidental implementation protocol](../common/references/incidental-implementation-protocol.md) triplet, verbatim: **one concern, one sitting, observable check**. This lane, delegate's micro commission, and the incidental micro-fix lane are one family: one definition, three consumers.
@@ -420,8 +428,9 @@ Format:
 | 3 — Implementation | `/devenv-delegate` | mechanical against the settled contracts |
 | N-1 — Review | `/devenv-review` | plan-encoded mode: folds approved findings back into this plan and cycles to convergence |
 | 4 — Cleanup & docs | `/devenv-delegate` | rote removal + doc sync |
+| *(live-environment phase)* | `/devenv-operate` | touches infrastructure or live environments, needs ops knowledge or tools, or should be remembered by operate's memory — executed write-enabled under its rulebook (see the [routing protocol](../common/references/live-env-routing.md)) |
 
-One passive line follows the table, with no offer: when a plan ends up executed in a different mode than the table recommends, a `/devenv-chat` guided tour of the result is available. Recommend, don't decide: state that the user picks the invocation (`/devenv-pair` for collaborative execution, `/devenv-delegate` for a commissioned run) and may mix modes per phase. If every phase rates pair-worthy, say so and recommend starting with `/devenv-pair` rather than a mixed commission.
+One passive line follows the table, with no offer: when a plan ends up executed in a different mode than the table recommends, a `/devenv-chat` guided tour of the result is available. Recommend, don't decide: state that the user picks the invocation (`/devenv-pair` for collaborative execution, `/devenv-delegate` for a commissioned run, `/devenv-operate` for live-environment phases) and may mix modes per phase. If every phase rates pair-worthy, say so and recommend starting with `/devenv-pair` rather than a mixed commission.
 
 If step 9's publish offer was never answered (the user moved straight to execution), re-surface it here in one line: an unpublished plan loses issue-artifact sync during execution; the offer is cheapest to settle now, before the run starts.
 
@@ -535,6 +544,7 @@ Every phase in `## Phases` should include both human-facing guidance and a conde
 - `/devenv-groom` — when the component's internal design direction is unsettled; classify it before writing tasks.
 - `/devenv-design` — when the right approach for this work isn't settled yet; weigh options before planning tasks.
 - `/devenv-refine-plan` — align this plan with reality later: surgical edits (tick boxes, add notes), structured revision after scope changes, or staleness assessment.
+- `/devenv-operate` — live environments and infrastructure problems: consulted read-only while shaping a plan (4d-2), and the executor for plan phases that touch live environments (implementer table).
 - `/devenv-review` — plan-encoded review mode folds user-approved findings from a review round back into this plan's Review phase; new complex code plans offer the phase (4c).
 
 Spec-derived planning is handled by this skill in direct-plan mode.
