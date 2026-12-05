@@ -93,6 +93,9 @@ conflict is surfaced to the user — structure defers, safety never.
                                       never secrets
     topology.md / tools/ /            the cross-environment subjects
       pipelines.md / tooling-gaps.md
+    issues.md                         the issue-status ledger — one row
+                                      per issue operate filed or adopted
+                                      (see the issue lane)
   envs/                               the class registry (config.json
                                       per env — the agent's classification
                                       judgment; the deployed-state record
@@ -212,6 +215,10 @@ out for the user to route). During normal activity, the census-gap
 stop (an unknown command) extends with the issue lane — on explicit
 user authorization, `issue-create` files the tooling gap as tracked
 backlog a future session picks up. Never silent, never un-gated.
+Every issue operate files — tooling gap or finding — and every issue it
+adopts is recorded in `issues.md` and linked from the subject it came
+from, so a later session knows its status; see the
+[issue lane](./issue-lane.md).
 
 ## Self-evolution boundary (the meta lane)
 

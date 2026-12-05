@@ -10,8 +10,10 @@ enforced by a parser, not just convention.
 **Run-scoped, never memory.** The ledger guides one operational run.
 It is not a memory subject, never lands in the memory repo, and never
 becomes an INDEX entry; durable findings flow into the memory homes per
-the existing taxonomy at closeout. It is not a `/devenv-plan` artifact
-and is never published to issues.
+the existing taxonomy at closeout. It is not itself a `/devenv-plan` artifact
+and is never published to issues; when the run follows a plan, the plan
+stays a separate file and the ledger only points at it (see
+[Following a plan](#following-a-plan)).
 
 ## Home and name
 
@@ -99,3 +101,16 @@ concrete commands where known>
   first and was re-run after asking is NOT a sanctioned sequence.
 - **Retire at run close** via the anchor repo's normal artifact
   cleanup; a ledger for a finished run is stale by definition.
+
+## Following a plan
+
+A run may execute a `/devenv-plan` plan — the whole plan or the phases handed to operate (see the [live-environment routing protocol](../../common/references/live-env-routing.md)). The plan is the spec and the task record; operate runs it under its own rulebook.
+
+- **Two records, two jobs.** The plan owns task state: checkboxes, acceptance criteria, phase progress — the same ledger pair and delegate keep. The run ledger owns what operate adds: the approved gated set and the action→result log. Neither duplicates the other; the ledger's Framing section carries the plan path (or issue reference) and the phases in scope.
+- **Intake before framing.** Read the plan and the phases handed over; read the memory INDEX and the environment subjects they touch; resolve each target environment's class from the registry — a class the plan asserts is a claim, not a fact. A phase that is not devops-shaped, or whose objective no longer matches reality, is surfaced to the user rather than run.
+- **Plan steps are intent, not approval.** Concrete commands in the plan are drafted actions: they go through `command-tier` and `tier-gate check` like any other, and the gated set is presented for approval before execution. The user having approved the plan does not approve its dangerous actions.
+- **The matrix still governs execution form.** A plan that says "apply to production" does not override the ladder; class × risk decides direct, approve, or ladder.
+- **Per phase:** frame the phase in the ledger (a new run header per phase, or one run across contiguous phases — say which), gate, execute, log each action as it lands, then tick the phase's tasks in the plan as they are verified. Ticking tasks and adding progress notes is the whole of operate's plan edit; scope changes and re-sequencing go through `/devenv-refine-plan` with the user's agreement.
+- **Deviation is a stop.** A step that cannot run as written, or work the plan did not anticipate that touches the environment, is surfaced and agreed — never silently improvised. Benign reordering within the run is free; new dangerous actions re-gate per the protocol above.
+- **Handback at each phase boundary** states what changed in the environment, what was logged, which tasks were ticked, and what memory was written. When the plan was handed over by another skill, the originating skill resumes at the next phase.
+- **Closeout** flows durable findings into the memory homes per the taxonomy; the ledger stays run-scoped and is retired as above. The plan is not retired by operate.

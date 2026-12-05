@@ -1,6 +1,6 @@
 ---
 name: devenv-operate
-description: 'Senior DevOps operator for live environments: diagnosis ("microservice X not responding, find out why"), class-aware mutation with an escalation ladder, environment registry upkeep, the ops toolbox, and the exploration, update and execution-plan lanes (knowledge-base building, directed tool/memory changes, gated multi-step runs with a recoverable ledger). USE WHEN the user says "operate", "what is running where", "what''s on the cluster", "diagnose this environment failure", "why is X not responding", "restart the service", "check the cluster", "env registry", "ops toolbox", "scan this environment", "explore the environments", "build the ops knowledge base", "update the ops knowledge", "we now use tool", "clear your worklogs", "get up to date on tool", "run this plan", "execute this run plan", "work through these ops steps", or hands off environment-state work (clusters, deployments, infra). DO NOT USE for code bug fixes (→ /devenv-hunt), major infra design (→ /devenv-plan), or codebase Q&A (→ /devenv-chat).'
+description: 'Senior DevOps operator for live environments: diagnosis, class-aware mutation with an escalation ladder, environment registry upkeep, the ops toolbox, exploration and update lanes (knowledge base, directed memory changes), gated multi-step runs with a recoverable ledger (including following a devops-heavy /devenv-plan plan), and filing or working ops issues. USE WHEN the user says "operate", "what is running where", "what''s on the cluster", "diagnose this environment failure", "why is X not responding", "restart the service", "check the cluster", "env registry", "scan this environment", "explore the environments", "update the ops knowledge", "we now use tool", "clear your worklogs", "run this plan", "work through these ops steps", "file an issue for this finding", "work this infra issue", or hands off environment-state work (clusters, deployments, infra) or a live-environment plan phase. DO NOT USE for code bug fixes (→ /devenv-hunt), major infra design (→ /devenv-plan), or codebase Q&A (→ /devenv-chat).'
 argument-hint: '[question | environment-name | "scan" | "diagnose <symptom>"]'
 user-invocable: true
 ---
@@ -41,7 +41,11 @@ contradiction trigger), the [diagnosis playbook](./references/diagnosis-playbook
 the [exploration lane](./references/exploration-lane.md) (the
 knowledge-base bootstrap/update mode), and the
 [run ledger](./references/run-ledger.md) (the execution-plan lane's
-crash-recoverable action log).
+crash-recoverable action log), the [issue lane](./references/issue-lane.md)
+(findings out, issues in — filing, triage, and the `issues.md` status
+ledger), and the shared [live-environment routing
+protocol](../common/references/live-env-routing.md) (how plan, pair, and
+delegate hand live-environment work here, and in which mode).
 
 ## When to Use
 
@@ -53,10 +57,15 @@ Trigger phrases:
 - "restart the service" / "check the cluster" / "scan this environment"
 - "explore the environments" / "build the ops knowledge base" / "update the ops knowledge"
 - "run this plan" / "execute this run plan" / "work through these ops steps" (the execution-plan lane)
+- "file an issue for this" / "work on this infra issue" (the issue lane)
+- A `/devenv-plan` plan or phase handed over for live-environment execution, or a read-only consult requested by a planning session
 - Any environment-state work handed off (clusters, deployments, infra)
 
 Not this skill: code bug fixes → `/devenv-hunt`; major terraform/infra
-design → `/devenv-plan`; pure codebase Q&A → `/devenv-chat`.
+design → `/devenv-plan`; pure codebase Q&A → `/devenv-chat`. Large or
+long-running infrastructure *work* is planned via `/devenv-plan` and
+executed through the normal pipeline — though a devops-heavy plan's
+phases may come back here (see [Plan-Following and Consult](#plan-following-and-consult)).
 
 ## Core Principles
 
@@ -68,7 +77,7 @@ design → `/devenv-plan`; pure codebase Q&A → `/devenv-chat`.
 - **Memory is accumulated judgment; the scan is current state.** Disagreement is the reconciliation trigger: reconcile, surface, never silently trust either.
 - **No org facts in the ruleset.** The location of everything (memory repo, tool repos, registry) resolves at runtime from `[ops]` config. This file holds principles only.
 - **Memory is two homes, split by class.** Local-class work memory stays local (never pushed); deployed-class work history and durable cross-env knowledge land in the team home. The taxonomy and INDEX.md are the future-self accelerator — see [memory](./references/memory.md).
-- **Tooling needs get durable follow-through.** A census gap during exploration lands in `tooling-gaps.md` (research handoffs investigate; larger needs are commissioned out); during normal activity it may be filed as a tracked issue on explicit user authorization — never silent, never un-gated. **The skill's bespoke tools live in its own dedicated tool repo** (resolved from `[ops] tool_repos` — the skill-namespaced hub; see [discovery intake](./references/discovery-intake.md)): tooling that the skill needs and no one else ships gets built there, through the normal commissioning lanes — never improvised scripts scattered across sessions.
+- **Tooling needs get durable follow-through.** A census gap during exploration lands in `tooling-gaps.md` (research handoffs investigate; larger needs are commissioned out); during normal activity it may be filed as a tracked issue on explicit user authorization (see the [issue lane](./references/issue-lane.md)) — never silent, never un-gated. **The skill's bespoke tools live in its own dedicated tool repo** (resolved from `[ops] tool_repos` — the skill-namespaced hub; see [discovery intake](./references/discovery-intake.md)): tooling that the skill needs and no one else ships gets built there, through the normal commissioning lanes — never improvised scripts scattered across sessions.
 - **Multi-step runs are planned, gated, and ledged.** A run of several operational steps is not an ad-hoc sequence: it is framed, its dangerous actions are approved before execution (one danger vocabulary — the tier oracle's destructive/restricted/prohibited), it may self-modify with re-gating for exactly the new dangerous actions, and its action→result ledger survives crashes and compaction. See the [Execution-Plan Lane](#execution-plan-lane) and the [run-ledger reference](./references/run-ledger.md).
 
 ## Event signal
@@ -191,9 +200,12 @@ lane), apply the matrix only to declared tiers.
 
 Multi-step operational runs get a first-class shape — framed, gated,
 and ledged. The lane is **run-scoped**: it guides one operational run;
-it is not a `/devenv-plan` artifact, never a `DEVENV_ARTIFACT` plan,
-never published to issues (major terraform/infra *design* still routes
-to `/devenv-plan` — this lane executes, it does not design). The full
+it is not itself a `/devenv-plan` artifact, never a `DEVENV_ARTIFACT`
+plan, never published to issues (major terraform/infra *design* still
+routes to `/devenv-plan` — this lane executes, it does not design). When
+the run follows a plan, the plan stays the task record and this lane
+supplies the gating and ledger — see [Plan-Following and
+Consult](#plan-following-and-consult). The full
 ledger format and protocol live in the
 [run-ledger reference](./references/run-ledger.md); the short version:
 
@@ -234,6 +246,50 @@ ledger format and protocol live in the
    existing taxonomy (worklogs, events, subject files); the ledger
    itself stays run-scoped and never becomes memory. Retire it via the
    anchor repo's normal artifact cleanup.
+
+## Plan-Following and Consult
+
+Operate can execute a `/devenv-plan` plan — whole, or the phases handed
+to it — and can serve a planning session read-only. The routing factors
+and handoff shape live in the shared [live-environment routing
+protocol](../common/references/live-env-routing.md); the plan-following
+mechanics live in the [run ledger](./references/run-ledger.md#following-a-plan).
+
+- **Executing (write-enabled)**: the plan owns task state, the run ledger
+  owns approvals and actions. Plan steps are intent, not approval — the
+  tier oracle, `tier-gate`, the matrix, and the ladder govern every
+  action, and a class the plan asserts is verified against the registry.
+  Deviation from the plan is a stop; ticking tasks is the whole of the
+  plan edit (revisions go through `/devenv-refine-plan`).
+- **Consult (read-only)**: a planning session may ask the user to run
+  operate for recommendations and analysis. Diagnosis lane only: no
+  mutation, no gated runs, no exploration sweep, no ticking plan tasks.
+  Findings land in a file under `.local-artifacts/` and return via
+  `/devenv-refine-plan`. Consult never escalates itself to executing —
+  the user re-invokes with the handoff.
+- **Handing work away**: a plan or issue that turns out to be large,
+  design-open, or long-running is routed to `/devenv-plan` (facts, not
+  conclusions — see the Skill Handoff Protocol), not absorbed here.
+
+## Issue Lane
+
+See the [issue lane reference](./references/issue-lane.md). Operate
+files issues for findings **only on request**: self-contained bodies
+(evidence chain, timeline, environment and class, suspected cause,
+routing hint, memory references — never secrets), dedupe first, draft
+shown and approved before posting, then recorded in the team home's
+`issues.md` and linked from the subject the finding came from so a later
+session knows each issue's status. Memory links must work for outsiders:
+team-home files by permalink, local-home content excerpted never linked.
+
+When asked to **work** an issue, triage first: a **live problem** is
+operate's lane; a **bounded IaC fix** may be done here under the micro
+ceiling of the shared [incidental implementation
+protocol](../common/references/incidental-implementation-protocol.md)
+(supervised, handback, the user commits via `/devenv-commit`); a
+**plan-shaped** issue routes to `/devenv-plan`. Present the call with
+reasoning; **the user's word is final** in either direction, and the
+matrix, ladder, and git rules apply on every route.
 
 ## Exploration Lane
 
