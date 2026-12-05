@@ -1,6 +1,6 @@
 ---
 name: devenv-operate
-description: 'DevOps engineering skill — the senior operator for live environments: diagnosis ("microservice X not responding, find out why"), class-aware mutation with an escalation ladder, environment registry maintenance, the ops toolbox, the exploration lane (timeboxed knowledge-base building), the update lane (directed tool/memory changes), and the execution-plan lane (gated multi-step runs with a crash-recoverable ledger). USE WHEN the user says "operate", "what is running where", "what''s on the cluster", "diagnose this environment failure", "why is X not responding", "restart the service", "check the cluster", "env registry", "ops toolbox", "scan this environment", "explore the environments", "build the ops knowledge base", "update the ops knowledge", "we now use tool", "clear your worklogs", "get up to date on tool", "run this plan", "execute this run plan", "work through these ops steps", or hands off environment-state work (clusters, deployments, infra). DO NOT USE for code bug fixes (→ /devenv-hunt), major terraform/infra design (→ /devenv-plan), or pure codebase Q&A (→ /devenv-chat).'
+description: 'DevOps engineering skill — the senior operator for live environments: diagnosis, class-aware mutation with an escalation ladder, environment registry maintenance, the ops toolbox, the exploration lane (timeboxed knowledge-base building), the update lane (directed tool/memory changes), and the execution-plan lane (gated runs, crash-recoverable ledger). USE WHEN the user says "operate", "what is running where", "what''s on the cluster", "diagnose this environment failure", "why is X not responding", "restart the service", "check the cluster", "env registry", "ops toolbox", "scan this environment", "explore the environments", "build the ops knowledge base", "update the ops knowledge", "we now use tool", "clear your worklogs", "get up to date on tool", "run this plan", "work through these ops steps", or hands off environment-state work (clusters, deployments, infra). DO NOT USE for code bug fixes (→ /devenv-hunt), terraform/infra design (→ /devenv-plan), or codebase Q&A (→ /devenv-chat).'
 argument-hint: '[question | environment-name | "scan" | "diagnose <symptom>"]'
 user-invocable: true
 ---
@@ -163,6 +163,24 @@ environment is risky-mutating or worse). `kube-forward-ports` and
 Secrets: the matrix's secrets rule governs every read that returns
 credential material (see
 [env-classes](./references/env-classes.md)).
+
+**srs manual-action gates.** `srs deploy` against a snapshot whose
+family declares `manualActions` refuses until each gating action is
+acked (`--ack-manual <id>`, repeatable — the ids the refusal lists).
+Manual actions are content, never authority: SRS displays them and
+freezes your ack into the record; it never executes them. The recipe
+when a deploy refuses on gates: (1) read the instructions beside the
+snapshot (bounded `instructions.md`, optional `scripts/` — the
+refusal message names what gates); (2) classify each instruction
+against the mutation matrix (a manual action is just a command with a
+risk class — a `kubectl scale` instruction is trivial-mutating, a
+schema surgery instruction is likely ladder); (3) run what you are
+cleared to run through the wrappers (the matrix governs; a licensed
+agent with the user's approval uses the wrappers' `--yes` channel for
+the guarded ones); (4) re-invoke the deploy with `--ack-manual <id>`
+per completed action — the ack records executor identity (`human` or
+`licensed-frame`) in the record. Never ack an action you did not
+actually perform; never let an instruction's script bypass the matrix.
 
 Unknown command at any point: stop, resolve the declaration (census-gap
 lane), apply the matrix only to declared tiers.

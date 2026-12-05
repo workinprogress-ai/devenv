@@ -57,6 +57,16 @@ session cannot talk a mutation down a row; ambiguity talks it up.
   Built-in confirm-guards count only when they actually prompt: **never
   set `YES=1`, `FORCE_YES=1`, or any non-interactive bypass env var to
   satisfy a guard — that is defeating the guard, not confirming.**
+- **licensed agent (`--yes`)**: when YOU are the licensed in-frame agent
+  and the user already approved the action in conversation, the guarded
+  mutating wrappers accept `--yes` — a per-invocation argv flag with a
+  one-line confirmation printed to stdout (argv-visible in the
+  transcript; the audit invariant). Ask-then-invoke only: the approval
+  quote precedes the invocation, never after a failed `--yes`. The
+  env-var prohibition above is unchanged — `YES=1` is guard-defeat and
+  remains forbidden; `--yes` is the sanctioned channel. The wrapper's
+  own scope (e.g. `kube-pod-restart <dep> --yes`) maps the legality —
+  one command, one confirmation, nothing blanket.
 - **ladder**: the escalation ladder below — user-executed or
   user-witnessed with explicit approval.
 

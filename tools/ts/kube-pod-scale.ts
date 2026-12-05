@@ -31,6 +31,7 @@ ${usageCommonFlags({ noDryRun: true, noDevenv: true })}
 let depPart = "";
 let replicas = "";
 let nsInput = "";
+let assumeYes = false;
 try {
   const cli = toolCli({
     name: "kube-pod-scale",
@@ -40,12 +41,14 @@ try {
     options: {
       namespace: { type: "string" },
       n: { type: "string" },
+      yes: { type: "boolean", default: false },
     },
   });
   if (cli.common.help) usage();
   depPart = cli.positionals[0] ?? "";
   replicas = cli.positionals[1] ?? "";
   nsInput = (cli.values.namespace as string | undefined) ?? (cli.values.n as string | undefined) ?? "";
+  assumeYes = cli.values["yes"] === true;
 } catch (err) {
   logError(errorMessage(err));
   console.error("Use --help for usage information");
@@ -91,12 +94,17 @@ if (match.kind === "ambiguous") {
 const deployment = match.name;
 
 const kubeContext = currentContext();
-const confirmed = process.env.YES === "1" || process.env.FORCE_YES === "1"
+if (assumeYes) {
+  console.log(`confirmed: --yes scale deployment '${deployment}' to ${replicas} replicas in namespace ${ns} (context ${kubeContext})`);
+}
+const confirmed = assumeYes
+  ? true
+  : process.env.YES === "1" || process.env.FORCE_YES === "1"
   ? true
   : await confirm({ message: `Scale deployment '${deployment}' to ${replicas} replicas in namespace ${ns} (context ${kubeContext})?`, fallback: false });
 if (!confirmed) {
   if (process.stdin.isTTY !== true) {
-    console.error(`Refusing to proceed without confirmation (set YES=1 to skip the prompt): Scale deployment '${deployment}' to ${replicas} replicas in namespace ${ns} (context ${kubeContext})`);
+    console.error(`Refusing to proceed without confirmation (use --yes for the sanctioned non-interactive confirm): Scale deployment '${deployment}' to ${replicas} replicas in namespace ${ns} (context ${kubeContext})`);
     process.exit(EXIT_MISUSE);
   }
   console.log("Aborted.");

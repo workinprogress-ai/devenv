@@ -90,5 +90,12 @@ concrete commands where known>
 - **Reacquire after crash/compaction:** re-read the skill, then
   `tier-gate state --ledger <path>` — status, env class, approved set.
   The session never re-derives run state from thread memory.
+- **Licensed `--yes` invocations record their approval quote:** when a
+  guarded mutating wrapper runs with `--yes` (the licensed-agent
+  channel), the ledger's row for that action records the user's
+  approval quote — the conversation line that approved it — alongside
+  the wrapper's confirmation line. Ask-then-invoke only: the quote
+  precedes the invocation in the transcript; a `--yes` that failed
+  first and was re-run after asking is NOT a sanctioned sequence.
 - **Retire at run close** via the anchor repo's normal artifact
   cleanup; a ledger for a finished run is stale by definition.
