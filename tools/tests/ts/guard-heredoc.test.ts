@@ -54,6 +54,7 @@ const observe = require(join(GUARD_DIR, "observe.ts")) as {
   logPath: (env: Record<string, string>, home: string) => string;
   MAX_BYTES: number;
   MAX_SNIPPET: number;
+  MAX_RECORDS: number;
 };
 const engine = require(join(GUARD_DIR, "engine.ts")) as { run: (input: string, options?: Record<string, unknown>) => RunResult };
 const { parseCommand } = require(join(GUARD_DIR, "parse.ts")) as { parseCommand: (text: string) => { invocations: Invocation[] } };
@@ -285,6 +286,54 @@ describe("guard/observe: the redacted log, outside the repository", () => {
     });
   });
 
+  it("records at most MAX_RECORDS observations per call, whatever the batch", () => {
+    withDirs(({ root, state }) => {
+      const file = join(state, "log.jsonl");
+      const flood = Array.from({ length: 5000 }, () => ({ kind: "dynamic-program", command: "git commit; $y; $y" }));
+      const r = observe.writeObservations(flood, opts(root, file));
+      expect(r).toEqual({ written: observe.MAX_RECORDS, skipped: null });
+      expect(readFileSync(file, "utf8").trim().split("\n")).toHaveLength(observe.MAX_RECORDS);
+    });
+  });
+
+  it("keeps a granted use when 20 or more dynamic observations precede it, in the original order", () => {
+    withDirs(({ root, state }) => {
+      const file = join(state, "log.jsonl");
+      const batch = [
+        ...Array.from({ length: observe.MAX_RECORDS + 5 }, (_, i) => ({ kind: "dynamic-program", command: `$x${i}` })),
+        { kind: "granted", program: "kubectl", command: "kubectl delete ns foo" },
+      ];
+      expect(observe.writeObservations(batch, opts(root, file))).toEqual({ written: observe.MAX_RECORDS, skipped: null });
+      const kinds = readFileSync(file, "utf8").trim().split("\n").map((l) => (JSON.parse(l) as { kind: string }).kind);
+      expect(kinds).toHaveLength(observe.MAX_RECORDS);
+      expect(kinds.filter((k) => k === "granted")).toHaveLength(1);
+      expect(kinds[kinds.length - 1]).toBe("granted");
+    });
+  });
+
+  it("scrubs each distinct command once: a batch of one command costs one scrub, however long the command", () => {
+    withDirs(({ root, state }) => {
+      const file = join(state, "log.jsonl");
+      const long = `git commit; ${"$y; ".repeat(50_000)}`;
+      const batch = Array.from({ length: 5000 }, () => ({ kind: "dynamic-program", command: long }));
+      const started = Date.now();
+      observe.writeObservations(batch, opts(root, file));
+      // Twenty full scrubs of a 200 KB command take far longer than one.
+      expect(Date.now() - started).toBeLessThan(5000);
+    });
+  });
+
+  it("never crosses the size cap: a batch that does not fit is cut, not appended whole", () => {
+    withDirs(({ root, state }) => {
+      const file = join(state, "log.jsonl");
+      const one = `${JSON.stringify(observe.redact({ kind: "dynamic-program", command: "$X" }, new Date("2026-12-01T12:00:00.000Z")))}\n`;
+      writeFileSync(file, "x".repeat(observe.MAX_BYTES - Buffer.byteLength(one) * 3 + 1));
+      const r = observe.writeObservations(Array.from({ length: 10 }, () => ({ kind: "dynamic-program", command: "$X" })), opts(root, file));
+      expect(r).toEqual({ written: 2, skipped: null });
+      expect(statSync(file).size).toBeLessThanOrEqual(observe.MAX_BYTES);
+    });
+  });
+
   it("appends, and writes nothing for nothing", () => {
     withDirs(({ root, state }) => {
       const file = join(state, "log.jsonl");
@@ -336,6 +385,21 @@ describe("guard/observe: as a hook process", () => {
       const quiet = join(dir, "quiet.jsonl");
       exec("ls -la", { DEVENV_GUARD_OBSERVE_LOG: quiet });
       expect(existsSync(quiet)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a denied command with a flood of dynamic words is still denied, with a bounded log and in bounded time", () => {
+    const dir = mkdtempSync(join(tmpdir(), "guard-observe-flood-"));
+    try {
+      const file = join(dir, "log.jsonl");
+      const started = Date.now();
+      const r = exec(`git push; ${"$y; ".repeat(8000)}`, { DEVENV_GUARD_OBSERVE_LOG: file });
+      expect(r.status).toBe(2);
+      expect(Date.now() - started).toBeLessThan(8000);
+      const lines = existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
+      expect(lines.length).toBeLessThanOrEqual(observe.MAX_RECORDS);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

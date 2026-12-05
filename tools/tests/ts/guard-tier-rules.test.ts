@@ -187,6 +187,8 @@ describe("guard/rules-tiers: provider CLIs follow their descriptor", () => {
       expect(v.denied, c).toBe(true);
       expect(v.reason, c).toContain("`gh`");
       expect(v.reason, c).toContain("issue-* / pr-* wrappers");
+      // The refusal is the only place an agent without the workspace prose learns the targeting rule.
+      expect(v.reason, c).toContain("DEVENV_REPO=owner/repo");
     }
   });
 

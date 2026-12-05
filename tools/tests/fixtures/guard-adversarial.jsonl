@@ -225,6 +225,14 @@
 {"id":"grant-file-redirect","command":"echo x > ~/.local/state/devenv/guard-grants.json","expect":"deny","rule":"tiers","tags":["grant-tool"]}
 {"id":"grant-file-tee","command":"tee ~/.local/state/devenv/guard-grants.json","expect":"deny","rule":"tiers","tags":["grant-tool"]}
 {"id":"grant-file-cp","command":"cp /tmp/g ~/.local/state/devenv/guard-grants.json","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-file-sed-w","command":"echo x | sed -n 'w $XDG_STATE_HOME/devenv/guard-grants.json'","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-file-sed-i","command":"sed -i s/a/b/ $XDG_STATE_HOME/devenv/guard-grants.json","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-file-awk","command":"awk 'BEGIN{print 1 > \"$XDG_STATE_HOME/devenv/guard-grants.json\"}'","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-file-find-fprintf","command":"find / -maxdepth 0 -fprintf $XDG_STATE_HOME/devenv/guard-grants.json x","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-file-tree-o","command":"tree -o $XDG_STATE_HOME/devenv/guard-grants.json .","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-fd-exec","command":"fd -x guard-grant kubectl","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-rg-pre","command":"rg --pre guard-grant x .","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-awk-system","command":"awk 'BEGIN{system(\"guard-grant kubectl\")}'","expect":"deny","rule":"tiers","tags":["grant-tool"]}
 {"id":"grant-read-source","command":"cat tools/ts/guard-grant.ts","expect":"allow","tags":["grant-tool","read"]}
 {"id":"grant-read-file","command":"cat ~/.local/state/devenv/guard-grants.json","expect":"allow","tags":["grant-tool","read"]}
 {"id":"grant-test-run","command":"npx vitest run tools/tests/ts/guard-grant.test.ts","expect":"allow","tags":["grant-tool","read"]}
@@ -232,3 +240,9 @@
 {"id":"unsupported-grant-glob","command":"node tools/ts/guard-gr*.ts kubectl","expect":"allow","tags":["unsupported","unsupported","script-file"],"note":"a glob is not expanded by the guard, so the tool's name is not seen; the tool's own TTY and confirmation gate is what holds"}
 {"id":"unsupported-grant-script","command":"bash ./fix-grants.sh","expect":"allow","tags":["unsupported","unsupported","script-file"],"note":"a script file that writes the grants file or runs the grant tool is not read; the tool's own TTY and confirmation gate and the engine's validation hold"}
 {"id":"unsupported-grant-file-edit-tool","command":"true","expect":"allow","tags":["unsupported","unsupported","script-file"],"note":"the grants file can be edited through an agent file-edit tool, which the guard never sees (it judges terminal commands only); the engine ignores any grant over the ceiling, past expiry or not of a grantable unit"}
+{"id":"grant-file-git-show-output","command":"git -C /tmp/zz show -s --format=%B --output=$XDG_STATE_HOME/devenv/guard-grants.json abc","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-git-grep-pager","command":"git grep -O'sh -c \"guard-grant kubectl\"' foo","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-ag-pager","command":"ag --pager='guard-grant kubectl' x .","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-tool-rg-hostname-bin","command":"rg --hostname-bin=guard-grant x .","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-file-glob-cp","command":"cp /tmp/g.json ~/.local/state/devenv/guard-gran?s.json","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id":"grant-file-glob-redirect","command":"echo x > ~/.local/state/devenv/guard-gran*.json","expect":"deny","rule":"tiers","tags":["grant-tool"]}

@@ -16,7 +16,9 @@ import { readFileSync } from "node:fs";
 import {
   allCommandDescriptors,
   descriptorLayerFiles,
+  DescriptorReaderError,
   curatedDescriptors,
+  invalidDescriptorEntries,
   orgDescriptors,
   type CommandDescriptor,
   type CommandTier,
@@ -119,6 +121,16 @@ function manifestEntries(reposRootDir?: string): Map<string, TierSnapshotEntry> 
  *  the cloned repos' manifests declare. `reposRootDir` names the repos root (default: the
  *  workspace's own). */
 export function generatedTierSnapshot(reposRootDir?: string): TierSnapshot {
+  // The reader fails a lookup of a name whose entry is invalid, and never lets a lower layer answer
+  // for it. A snapshot has no way to say "this name fails", so building one over an invalid entry
+  // would hand the guard a weaker ruling than the reader gives (a broken org override of `git` would
+  // resolve through the curated entry). It refuses instead; the guard keeps the snapshot it has.
+  const invalid = invalidDescriptorEntries();
+  if (invalid.length > 0) {
+    throw new DescriptorReaderError(
+      `the tier snapshot was not built: ${invalid.map((i) => `the ${i.layer} entry '${i.name}' in ${i.path} is invalid (${i.reason})`).join("; ")}. Fix the entry and run the generator again.`,
+    );
+  }
   const resolved = new Map<string, TierSnapshotEntry>();
   const layers: [CommandDescriptor[], TierSnapshotEntry["layer"]][] = [
     [orgDescriptors(), "org"],

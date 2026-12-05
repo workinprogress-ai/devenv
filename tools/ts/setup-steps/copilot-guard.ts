@@ -17,6 +17,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { toolbox, home } from "./lib.ts";
+import { DescriptorReaderError } from "../../lib/domain/command-descriptors.ts";
 import { DESCRIPTOR_OUTPUTS, syncOutput } from "../../lib/domain/descriptor-outputs.ts";
 import { enableFlagPath, hookCommand } from "../../lib/domain/claude-guard.ts";
 import { copilotHome, hookFilePath, hookFileText, isConverged, ownershipOf } from "../../lib/domain/copilot-guard.ts";
@@ -54,11 +55,18 @@ const engine = join(root, "tools", "guard", "engine.ts");
 if (!existsSync(engine)) fail(`refusing to install: ${engine} does not exist`);
 const output = DESCRIPTOR_OUTPUTS.find((o) => o.id === "tier-snapshot");
 if (output === undefined) fail("the tier-snapshot output is not registered");
-if (syncOutput(output, false).drift.length > 0) fail(`refusing to install over a missing or stale tier snapshot; run: ${REGENERATE}`);
-const canary = runOfflineCanary(engine, "copilot");
+let drift: unknown[];
+try {
+  drift = syncOutput(output, false).drift;
+} catch (e) {
+  if (e instanceof DescriptorReaderError) fail(e.message);
+  throw e;
+}
+if (drift.length > 0) fail(`refusing to install over a missing or stale tier snapshot; run: ${REGENERATE}`);
+const command = hookCommand(root);
+const canary = runOfflineCanary(engine, "copilot", command);
 if (!canary.ok) fail(`refusing to install: the guard script failed its canary in the Copilot dialect:\n  - ${canary.problems.join("\n  - ")}`);
 
-const command = hookCommand(root);
 if (isConverged(text, command)) {
   console.log("copilot-guard: installed, unchanged");
   process.exit(0);

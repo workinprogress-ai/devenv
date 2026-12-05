@@ -98,9 +98,17 @@ describe("guard/engine: what is judged", () => {
     expectAllow(engine.run(JSON.stringify({ sessionId: "s", toolName: "view", toolArgs: { path: "x" } }), { rules: [denyAll] }));
   });
 
-  it("allows an event other than PreToolUse even when the payload is otherwise junk", () => {
-    expectAllow(engine.run(claude("anything", { hook_event_name: "SessionStart" }), { rules: [denyAll] }));
+  it("allows the known post-call events uninspected, whatever their spelling, even when the payload is otherwise junk", () => {
+    for (const event of ["PostToolUse", "PostToolUseFailure", "posttooluse", "post_tool_use", "post-tool-use-failure", "POSTTOOLUSE"]) {
+      expectAllow(engine.run(claude("anything", { hook_event_name: event }), { rules: [denyAll] }));
+    }
     expectAllow(engine.run(JSON.stringify({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: {} }), { rules: [denyAll] }));
+  });
+
+  it("inspects any other event name: an unknown, empty, misspelled or non-string event cannot skip the guard", () => {
+    for (const event of ["SessionStart", "preToolUse", "pre_tool_use", "PostToolUses", "NotAnEvent", "", 5, null, ["PostToolUse"]]) {
+      expectDeny(engine.run(claude("anything", { hook_event_name: event }), { rules: [denyAll] }));
+    }
   });
 
   it("judges a snake_case payload with no event name as PreToolUse", () => {

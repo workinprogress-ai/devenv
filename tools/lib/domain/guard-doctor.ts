@@ -51,7 +51,7 @@ function minutesLeft(ms: number): string {
 export function scriptCheck(ctx: DoctorContext): Check {
   const engine = join(ctx.root, "tools", "guard", "engine.ts");
   if (!existsSync(engine)) return { id: "script", ok: false, detail: `${engine} does not exist` };
-  const problems = LANES.flatMap((lane) => runOfflineCanary(engine, lane).problems.map((p) => `${lane} lane: ${p}`));
+  const problems = LANES.flatMap((lane) => runOfflineCanary(engine, lane, hookCommand(ctx.root)).problems.map((p) => `${lane} lane: ${p}`));
   return problems.length === 0
     ? { id: "script", ok: true, detail: "the engine refuses what it must, allows the rest, and fails closed, in the Claude and Copilot dialects" }
     : { id: "script", ok: false, detail: problems.join("; ") };

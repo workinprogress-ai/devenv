@@ -18,7 +18,7 @@ const ENGINE = join(REPO, "tools", "guard", "engine.ts");
 const scratch = mkdtempSync(join(tmpdir(), "copilot-guard-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const CMD = "node /workspaces/ws/tools/guard/engine.ts";
+const CMD = "node /workspaces/ws/tools/guard/engine.ts || exit 2";
 
 describe("copilot-guard: paths and the file", () => {
   it("the hooks directory is COPILOT_HOME when it is absolute, else ~/.copilot", () => {
@@ -66,7 +66,7 @@ describe("copilot-guard: whose file it is", () => {
 
   it("is converged only when the text is exactly what an install writes", () => {
     expect(isConverged(hookFileText(CMD), CMD)).toBe(true);
-    expect(isConverged(hookFileText("node /other/tools/guard/engine.ts"), CMD)).toBe(false);
+    expect(isConverged(hookFileText("node /other/tools/guard/engine.ts || exit 2"), CMD)).toBe(false);
     expect(isConverged(null, CMD)).toBe(false);
     expect(isConverged(`${hookFileText(CMD)} `, CMD)).toBe(false);
   });
@@ -179,7 +179,7 @@ describe("copilot-guard: the setup step as a process", () => {
     mkdirSync(join(w.hook, ".."), { recursive: true });
     const other = join(w.copilot, "hooks", "mine.json");
     writeFileSync(other, '{"version":1,"hooks":{"sessionStart":[{"bash":"echo hi"}]}}');
-    writeFileSync(w.hook, hookFileText("node /old/place/tools/guard/engine.ts"));
+    writeFileSync(w.hook, hookFileText("node /old/place/tools/guard/engine.ts || exit 2"));
     expect(run(w.env).status).toBe(0);
     expect(readFileSync(w.hook, "utf8")).toBe(hookFileText(hookCommand(REPO)));
     rmSync(w.flag);

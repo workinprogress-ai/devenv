@@ -1,0 +1,1 @@
+{"sessionId":"captured-subagent-session","timestamp":1796000000000,"cwd":"/workspaces/ws","toolCallId":"call_captured","toolName":"bash","toolArgs":{"command":"echo from-agent","description":"Echo from-agent string"},"agentId":"captured-subagent-session","agentType":"general-purpose","parentAgentId":"captured-session"}

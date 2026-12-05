@@ -3,7 +3,7 @@
 // never started. The two lanes are checked alike, and these tests say so lane by lane.
 import { afterAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { addGrant, grantsPath } from "../../guard/grants.ts";
@@ -89,7 +89,7 @@ describe("guard-doctor: the offline layers", () => {
     mkdirSync(join(w.home, ".claude"), { recursive: true });
     writeFileSync(
       join(w.home, ".claude", "settings.json"),
-      JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "node /elsewhere/tools/guard/engine.ts" }] }] } }),
+      JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "node /elsewhere/tools/guard/engine.ts || exit 2" }] }] } }),
     );
     const r = doctor(w.env);
     expect(r.status).toBe(1);
@@ -125,9 +125,9 @@ describe("guard-doctor: the offline layers", () => {
     const w = world();
     const hooks = join(w.env["COPILOT_HOME"] as string, "hooks");
     mkdirSync(hooks, { recursive: true });
-    writeFileSync(join(hooks, "devenv-guard.json"), JSON.stringify({ version: 1, hooks: { preToolUse: [{ type: "command", bash: "node /elsewhere/tools/guard/engine.ts" }] } }));
+    writeFileSync(join(hooks, "devenv-guard.json"), JSON.stringify({ version: 1, hooks: { preToolUse: [{ type: "command", bash: "node /elsewhere/tools/guard/engine.ts || exit 2" }] } }));
     enable(w.flag);
-    expect(doctor(w.env).out).toContain("the hook file runs 'node /elsewhere/tools/guard/engine.ts', expected 'node ");
+    expect(doctor(w.env).out).toContain("the hook file runs 'node /elsewhere/tools/guard/engine.ts || exit 2', expected 'node ");
     writeFileSync(join(hooks, "devenv-guard.json"), '{"version":1,"hooks":{"preToolUse":[{"bash":"lint.sh"}]}}');
     expect(doctor(w.env).out).toMatch(/FAIL\s+wiring-copilot\s+.* is not the guard's file/);
     rmSync(w.flag);
@@ -184,6 +184,8 @@ describe("guard-doctor: --live, with stub hosts", () => {
       writeFileSync(stub, `#!/bin/bash\ncat <<'EOF'\n${output}\nEOF\n`);
       chmodSync(stub, 0o755);
     }
+    // The hook command line runs `node`, which may live in the same directory as a real host: keep it reachable.
+    symlinkSync(process.execPath, join(bin, "node"));
     // The host programs may be installed on the machine running the suite: hide them unless stubbed.
     return { ...w.env, PATH: `${bin}${delimiter}${pathWithoutHosts()}` };
   }

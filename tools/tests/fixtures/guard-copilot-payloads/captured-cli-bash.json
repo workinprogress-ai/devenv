@@ -1,0 +1,1 @@
+{"sessionId":"captured-session","timestamp":1796000000000,"cwd":"/workspaces/ws","toolCallId":"call_captured","toolName":"bash","toolArgs":{"command":"echo hello","description":"Echo hello"}}

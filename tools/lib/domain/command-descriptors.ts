@@ -198,6 +198,18 @@ function layerLookup(
   return layer.commands.find((c) => c.name === name) ?? null;
 }
 
+/** Every entry that fails validation, in the org, built-in and curated layers. The reader fails a lookup
+ *  of such a name; a consumer that flattens the layers (the guard's tier snapshot) has no way to carry
+ *  that failure, so it must refuse to build while any exist. */
+export function invalidDescriptorEntries(): Array<{ layer: "org" | "builtin" | "curated"; name: string; reason: string; path: string }> {
+  const layers: Array<["org" | "builtin" | "curated", string, "provider" | "curated" | "org"]> = [
+    ["org", orgPath(), "org"],
+    ["builtin", descriptorsPath(), "provider"],
+    ["curated", curatedPath(), "curated"],
+  ];
+  return layers.flatMap(([layer, path, source]) => [...readLayer(path, source).invalid].map(([name, reason]) => ({ layer, name, reason, path })));
+}
+
 function readDescriptors(): CommandDescriptor[] {
   return layerCommands(descriptorsPath(), "provider");
 }

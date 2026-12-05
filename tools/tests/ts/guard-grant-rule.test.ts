@@ -178,6 +178,100 @@ describe("guard/rules-tiers: guard-grant is refused from every agent call", () =
     }
   });
 
+  it("is not fooled by a program that writes the file or runs the tool in one line while looking like a reader", () => {
+    const file = "$XDG_STATE_HOME/devenv/guard-grants.json";
+    for (const s of [
+      `echo x | sed -n 'w ${file}'`,
+      `sed -i 's/a/b/' ${file}`,
+      `sed 's/a/b/w ${file}' /tmp/in`,
+      `awk 'BEGIN{print 1 > "${file}"}'`,
+      `find / -maxdepth 0 -fprintf ${file} x`,
+      `find . -fprint ${file}`,
+      `tree -o ${file} .`,
+      `tree -ao ${file} .`,
+      `perl -e 'open(F,">${file}")'`,
+      `eslint -o ${file} src`,
+      `eslint --output-file ${file} src`,
+    ]) {
+      expect(denied(s), s).toBe(true);
+      expect(reasonOf(s), s).toMatch(/only by guard-grant/);
+    }
+    for (const s of [
+      `awk 'BEGIN{system("guard-grant kubectl")}'`,
+      `python3 -c 'import os; os.system("guard-grant kubectl")'`,
+      "fd -x guard-grant kubectl",
+      "fd -X guard-grant",
+      "fd --exec guard-grant kubectl",
+      "fd -Hx guard-grant kubectl",
+      "rg --pre guard-grant x .",
+      "rg --pre=guard-grant x .",
+    ]) {
+      expect(denied(s), s).toBe(true);
+      expect(reasonOf(s), s).toMatch(/only the user runs it/);
+    }
+  });
+
+  it("is not fooled by the options of git, ag, bat and rg that write a file or run a program", () => {
+    const file = "$XDG_STATE_HOME/devenv/guard-grants.json";
+    for (const t of [
+      `git -C /tmp/zz show -s --format=%B --output=${file} abc`,
+      `git log --output=${file}`,
+      `git diff --output ${file}`,
+    ]) {
+      expect(denied(t), t).toBe(true);
+      expect(reasonOf(t), t).toMatch(/only by guard-grant/);
+    }
+    for (const t of [
+      `git grep -O'sh -c "guard-grant kubectl"' foo`,
+      `git grep --open-files-in-pager='guard-grant kubectl' foo`,
+      "ag --pager='guard-grant kubectl' x .",
+      "bat --pager=guard-grant x",
+      "rg --hostname-bin=guard-grant x .",
+    ]) {
+      expect(denied(t), t).toBe(true);
+      expect(reasonOf(t), t).toMatch(/only the user runs it/);
+    }
+  });
+
+  it("refuses a glob that could expand to the grants file, and leaves loose globs and other files alone", () => {
+    const dir = "~/.local/state/devenv";
+    for (const t of [
+      `cp /tmp/g.json ${dir}/guard-gran?s.json`,
+      `mv /tmp/g.json ${dir}/guard-gran*.json`,
+      `echo x > ${dir}/guard-gran?s.json`,
+      `tee ${dir}/guard-gr[a]nts.json < /tmp/g.json`,
+      
+    ]) {
+      expect(denied(t), t).toBe(true);
+      expect(reasonOf(t), t).toMatch(/only by guard-grant/);
+    }
+    for (const t of ["rm *", "cp a.json b/*.json", "find . -name 'guard*'", "cp a.ts tools/guard/*", "ls ~/.local/state/devenv/g*", "cp /tmp/a.json ~/.local/state/devenv/other-*.json", "cat guard-gran?s.json"]) {
+      expect(denied(t), t).toBe(false);
+    }
+  });
+
+  it("still lets the reading forms of those programs through, and the programs that do not name the tool", () => {
+    for (const s of [
+      "node tools/ts/guard-grants-report.ts",
+      "npx vitest run tools/tests/ts/guard-grant.test.ts",
+      "awk '{print $1}' notes-about-guard-grants.txt",
+      "fd guard-grant tools",
+      "rg -n guard-grant tools",
+      "tree tools/guard",
+      "eslint tools/ts/guard-grant.ts",
+      "sed -n 1,5p tools/ts/guard.ts",
+      "find . -name '*.ts'",
+      "awk '{print $1}' README.md",
+      "git log --oneline -3 -- tools/ts/guard-grant.ts",
+      "git grep -n guard-grant -- tools",
+      "git show HEAD:tools/ts/guard-grant.ts",
+      "ag guard-grant tools",
+      "bat tools/ts/guard-grant.ts",
+    ]) {
+      expect(denied(s), s).toBe(false);
+    }
+  });
+
   it("never lets a grant for the tool's own name open it", () => {
     expect(denied("guard-grant kubectl", [grant("guard-grant")])).toBe(true);
   });

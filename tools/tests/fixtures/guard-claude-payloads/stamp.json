@@ -1,1 +1,1 @@
-{ "provenance": "synthetic", "derivedFrom": "docs/Command-Guard.md measured table (November 2026, Claude Code CLI 2.1.330)", "capturedFromRealHost": false }
+{ "provenance": "mixed", "synthetic": "every file without the captured- prefix, derived from docs/Command-Guard.md measured table (November 2026, Claude Code CLI 2.1.330)", "captured": { "files": "captured-*.json", "host": "Claude Code CLI 2.1.334", "date": "2026-12-05", "scrubbed": "session, prompt, tool-use and agent identifiers, paths, transcript location" }, "capturedFromRealHost": true }

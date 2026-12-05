@@ -74,6 +74,45 @@ export function namesGrantFile(word: string): boolean {
   return base === "guard-grants.json" || base === "guard-grants.json.part";
 }
 
+/** True when text, such as the program string of `awk` or `python3 -c`, mentions the grant tool as a
+ *  token: the name, optionally with a script extension, not part of a longer name
+ *  (`guard-grants.ts`, `guard-grant.test.ts` are other files). */
+export function mentionsGrantTool(text: string): boolean {
+  return /(^|[^A-Za-z0-9_.-])guard-grant(\.(ts|js|mjs|cjs|sh))?(?![A-Za-z0-9_.-])/.test(text);
+}
+
+const GRANT_FILE_NAMES = ["guard-grants.json", "guard-grants.json.part"];
+
+/** True when a glob pattern could expand to the grants file's name. A pattern with fewer than eight literal
+ *  characters (`*`, `g*`) is too loose to say anything about and is not counted. */
+function globCouldNameGrantFile(pattern: string): boolean {
+  if (!/[?*[]/.test(pattern) || pattern.replace(/[?*[\]\\]/g, "").length < 8) return false;
+  let source = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i] as string;
+    if (c === "*") source += ".*";
+    else if (c === "?") source += ".";
+    else if (c === "[" && pattern.indexOf("]", i + 2) !== -1) {
+      const end = pattern.indexOf("]", i + 2);
+      source += `[${pattern.slice(i + 1, end).replace(/^!/, "^").replace(/\\/g, "\\\\")}]`;
+      i = end;
+    } else source += c.replace(/[.+^${}()|\\[\]]/g, "\\$&");
+  }
+  try {
+    const re = new RegExp(`^${source}$`);
+    return GRANT_FILE_NAMES.some((n) => re.test(n));
+  } catch {
+    return false;
+  }
+}
+
+/** True when text mentions the grants file (or its write-in-progress file) anywhere in it, by name or
+ *  by a glob in one of its path segments that could expand to it. */
+export function mentionsGrantFile(text: string): boolean {
+  if (text.includes("guard-grants.json")) return true;
+  return text.split(/[/=\s'":,;]+/).some(globCouldNameGrantFile);
+}
+
 function grantProblem(g: unknown, now: number): string | null {
   if (typeof g !== "object" || g === null || Array.isArray(g)) return "not an object";
   const r = g as Record<string, unknown>;

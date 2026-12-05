@@ -42,10 +42,37 @@ const SCOPED_PROGRAMS = new Set(["git"]);
 // Programs that only read or inspect their arguments, so a path to the grant tool among them
 // (`cat tools/ts/guard-grant.ts`, `rg ... guard-grant.ts`) is not a way to run it. Anything else
 // that carries the tool's name as a word, a launcher or an interpreter in any form, is refused.
+// A program belongs here only if no argument makes it write a file or run another program, so
+// `sed` (`w`, `-i`), `awk` (`>`) and `find` (`-fprintf`, `-exec`) are not readers: each writes
+// arbitrary content to a file in one line. Reading the grant tool's source goes through `cat`,
+// `rg`, `grep` and `ls`. The list is best-effort, not a proof: a program stays on it unless an
+// argument that makes it write or run something is known, and NOT_READING records those arguments.
+// A reader that has one not yet known is a gap the grant tool's own terminal and typed-confirmation
+// gate still covers.
 const READERS = new Set([
   "cat", "head", "tail", "less", "more", "bat", "nl", "wc", "stat", "file", "ls", "tree", "diff", "cmp",
-  "grep", "egrep", "fgrep", "rg", "ag", "find", "fd", "sed", "awk", "echo", "printf", "git", "eslint", "prettier", "tsc",
+  "grep", "egrep", "fgrep", "rg", "ag", "fd", "echo", "printf", "git", "eslint", "prettier", "tsc",
 ]);
+
+// A reader with one of these arguments is not reading: `rg --pre` and `fd -x` run a program,
+// `tree -o` and `eslint -o` write a file. It loses its exemption for that invocation.
+const NOT_READING: Record<string, RegExp> = {
+  rg: /^--(pre|hostname-bin)(=|$)/,
+  ag: /^--pager(=|$)/,
+  bat: /^--pager(=|$)/,
+  // `git show --output=` and `git diff --output=` write a file, `git grep -O` runs a pager program.
+  git: /^(--output(=|$)|-O|--open-files-in-pager)/,
+  fd: /^(--exec(-batch)?(=|$)|-[A-Za-z]*[xX][A-Za-z]*$)/,
+  tree: /^(--output(=|$)|-[A-Za-z]*o$)/,
+  eslint: /^(--output-file(=|$)|-o$)/,
+};
+
+/** True when the invocation is a reader doing nothing but reading. */
+function isReading(inv: Invocation): boolean {
+  if (inv.program === null || !READERS.has(inv.program)) return false;
+  const flag = NOT_READING[inv.program];
+  return flag === undefined || !inv.args.some((a) => flag.test(a));
+}
 
 const GRANT_TOOL_DENY =
   "guard-grant opens a command the guard refuses, so only the user runs it, from their own terminal: no sanctioned substitute for an agent. Ask them to run it; never run it, copy it or reproduce what it does.";
@@ -55,8 +82,8 @@ const GRANT_FILE_DENY =
 
 /** True when the invocation writes the grants file: a redirection onto it, or a word of a program that is not a reader. */
 function writesGrantFile(inv: Invocation): boolean {
-  if (inv.redirects.some((r) => r.includes("guard-grants.json"))) return true;
-  return !(inv.program !== null && READERS.has(inv.program)) && inv.args.some(grants.namesGrantFile);
+  if (inv.redirects.some((r) => grants.mentionsGrantFile(r))) return true;
+  return !isReading(inv) && inv.args.some((a) => grants.namesGrantFile(a) || grants.mentionsGrantFile(a));
 }
 
 // Programs that take a whole command as one string argument and run it, some of them on a
@@ -68,7 +95,7 @@ const STRING_RUNNERS = new Set(["script", "watch", "su", "tmux", "screen", "expe
 function runsGrantTool(inv: Invocation): boolean {
   if (inv.program !== null && grants.namesGrantTool(inv.program)) return true;
   if (inv.program !== null && STRING_RUNNERS.has(inv.program) && inv.args.some((a) => a.split(/\s+/).some(grants.namesGrantTool))) return true;
-  return !(inv.program !== null && READERS.has(inv.program)) && inv.args.some(grants.namesGrantTool);
+  return !isReading(inv) && inv.args.some((a) => grants.namesGrantTool(a) || grants.mentionsGrantTool(a));
 }
 
 // Guard-owned lines appended to every refusal of a prohibited command. They are not policy text:

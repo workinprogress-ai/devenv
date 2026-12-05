@@ -3,7 +3,7 @@
 // flag and the real settings file are never read or written: every path below is a temp one.
 import { afterAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -27,7 +27,7 @@ const ENGINE = join(REPO, "tools", "guard", "engine.ts");
 const scratch = mkdtempSync(join(tmpdir(), "claude-guard-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const CMD = "node /workspaces/ws/tools/guard/engine.ts";
+const CMD = "node /workspaces/ws/tools/guard/engine.ts || exit 2";
 
 describe("claude-guard: paths", () => {
   it("the enable flag is under the config home, and the settings file under ~/.claude", () => {
@@ -35,12 +35,12 @@ describe("claude-guard: paths", () => {
     expect(enableFlagPath({}, "/h")).toBe("/h/.config/devenv/guard-enabled");
     expect(enableFlagPath({ XDG_CONFIG_HOME: "rel" }, "/h")).toBe("/h/.config/devenv/guard-enabled");
     expect(settingsPath("/h")).toBe("/h/.claude/settings.json");
-    expect(hookCommand("/r")).toBe("node /r/tools/guard/engine.ts");
+    expect(hookCommand("/r")).toBe("node /r/tools/guard/engine.ts || exit 2");
   });
 
   it("recognizes the guard's command and nothing else", () => {
     expect(isGuardCommand(CMD)).toBe(true);
-    expect(isGuardCommand("node /a/b/tools/guard/engine.ts")).toBe(true);
+    expect(isGuardCommand("node /a/b/tools/guard/engine.ts || exit 2")).toBe(true);
     for (const c of ["node /a/other.ts", "bash /a/tools/guard/engine.ts", "node tools/guard/engine.ts --x", "echo node /a/tools/guard/engine.ts", 5, null]) {
       expect(isGuardCommand(c), String(c)).toBe(false);
     }
@@ -78,7 +78,7 @@ describe("claude-guard: installing", () => {
   });
 
   it("replaces a stale guard entry (another path) instead of adding a second", () => {
-    const old = { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "node /old/tools/guard/engine.ts" }] }] } };
+    const old = { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "node /old/tools/guard/engine.ts || exit 2" }] }] } };
     const r = installGuard(old, CMD);
     expect(guardCommands(r.settings)).toEqual([CMD]);
     expect(guardMatchers(r.settings)).toEqual(["Bash"]);
@@ -147,6 +147,47 @@ describe("claude-guard: the offline canary", () => {
   });
 });
 
+describe("claude-guard: the hook command line as a host runs it", () => {
+  const payload = (command: string): string => JSON.stringify({ session_id: "s", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, cwd: REPO });
+  const sh = (command: string, input: string, env: NodeJS.ProcessEnv = process.env) => spawnSync("/bin/bash", ["-c", command], { input, encoding: "utf8", env });
+
+  it("quotes the path and is still recognized as the guard's, for a root with a space or a quote", () => {
+    for (const root of ["/a b/ws", "/it's/ws", "/plain/ws"]) {
+      const c = hookCommand(root);
+      expect(isGuardCommand(c), c).toBe(true);
+      expect(c.endsWith(" || exit 2"), c).toBe(true);
+    }
+    expect(hookCommand("/a b/ws")).toBe("node '/a b/ws/tools/guard/engine.ts' || exit 2");
+    expect(isGuardCommand("node /a b/tools/guard/engine.ts || exit 2")).toBe(false);
+    expect(isGuardCommand("node /a/tools/guard/engine.ts")).toBe(false);
+  });
+
+  it("runs the engine from a root whose path has a space, denying and allowing as the engine does", () => {
+    const root = mkdtempSync(join(scratch, "spaced root-"));
+    mkdirSync(join(root, "tools"), { recursive: true });
+    symlinkSync(join(REPO, "tools", "guard"), join(root, "tools", "guard"));
+    const command = hookCommand(root);
+    expect(sh(command, payload("git push")).status).toBe(2);
+    expect(sh(command, payload("ls")).status).toBe(0);
+  });
+
+  it("is a deny when node is missing from PATH, where a bare engine call would be exit 127", () => {
+    const empty = mkdtempSync(join(scratch, "nopath-"));
+    const r = sh(hookCommand(REPO), payload("ls"), { ...process.env, PATH: empty });
+    expect(r.status).toBe(2);
+  });
+
+  it("is a deny when the engine file is gone", () => {
+    expect(sh(hookCommand(join(scratch, "no-such-root")), payload("ls")).status).toBe(2);
+  });
+
+  it("the canary runs the installed command line: a command whose node cannot start fails it", () => {
+    expect(runOfflineCanary(ENGINE, "claude", hookCommand(REPO))).toEqual({ ok: true, problems: [] });
+    const r = runOfflineCanary(ENGINE, "claude", "node /no/such/engine.ts");
+    expect(r.ok).toBe(false);
+  });
+});
+
 describe("claude-guard: the setup step as a process", () => {
   /** A temp home, config home and descriptors root, with a snapshot the step will find fresh. */
   function world(): { env: NodeJS.ProcessEnv; home: string; flag: string; settings: string; snapshot: string } {
@@ -205,6 +246,31 @@ describe("claude-guard: the setup step as a process", () => {
     expect(gone.status).toBe(0);
     expect(gone.out).toContain("removed the guard's entries");
     expect(JSON.parse(readFileSync(w.settings, "utf8"))).toEqual({});
+  });
+
+  it("keeps the settings file's permission bits through an install and an uninstall, through a link too", () => {
+    const w = world();
+    freshSnapshot(w.env);
+    mkdirSync(join(w.settings, ".."), { recursive: true });
+    writeFileSync(w.settings, "{}\n");
+    chmodSync(w.settings, 0o600);
+    enable(w);
+    expect(run(w.env).status).toBe(0);
+    expect(statSync(w.settings).mode & 0o777).toBe(0o600);
+    rmSync(w.flag);
+    expect(run(w.env).status).toBe(0);
+    expect(statSync(w.settings).mode & 0o777).toBe(0o600);
+
+    const target = join(w.home, "dotfiles", "settings.json");
+    mkdirSync(join(target, ".."), { recursive: true });
+    writeFileSync(target, "{}\n");
+    chmodSync(target, 0o640);
+    rmSync(w.settings);
+    symlinkSync(target, w.settings);
+    enable(w);
+    expect(run(w.env).status).toBe(0);
+    expect(statSync(target).mode & 0o777).toBe(0o640);
+    expect(lstatSync(w.settings).isSymbolicLink()).toBe(true);
   });
 
   it("keeps what the user wrote, in both directions", () => {

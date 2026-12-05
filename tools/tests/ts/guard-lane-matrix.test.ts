@@ -182,6 +182,27 @@ describe("lane matrix: the fail-open canary — no input on any lane ever ends t
   });
 });
 
+describe("lane matrix: the event name cannot be used to skip the guard", () => {
+  it("a snake_case lane names a known post-call event and is let through; any other name is judged", () => {
+    for (const lane of ["claude", "claude-sub", "copilot-local"] as const) {
+      const base = LANES[lane].payload("git push") as Record<string, unknown>;
+      for (const event of ["PostToolUse", "post_tool_use"]) {
+        expect(engine.run(JSON.stringify({ ...base, hook_event_name: event })).exitCode, `${lane}: ${event}`).toBe(0);
+      }
+      for (const event of ["PreToolUse", "Unknown", "", 5]) {
+        expect(engine.run(JSON.stringify({ ...base, hook_event_name: event })).exitCode, `${lane}: ${String(event)}`).toBe(2);
+      }
+    }
+  });
+
+  it("a camelCase lane carries no event name, so a stray hook_event_name beside toolName changes nothing", () => {
+    for (const lane of ["copilot-shared", "copilot-cli", "copilot-cli-sub"] as const) {
+      const base = LANES[lane].payload("git push") as Record<string, unknown>;
+      expect(engine.run(JSON.stringify({ ...base, hook_event_name: "PostToolUse" })).exitCode, lane).toBe(2);
+    }
+  });
+});
+
 describe("lane matrix: explicit unsupported cells — what the guard does not judge, pinned", () => {
   // Each cell is a deliberate gap named in docs/Command-Guard.md. The guard judges terminal tools
   // only; these calls are allowed without inspection. If one starts being judged, this test must be
