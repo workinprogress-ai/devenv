@@ -22,7 +22,7 @@ Provisioning runs in two stages:
    the stage resolves it onto PATH — it does not install one.
 2. **TypeScript stage** (`run_setup_first_run` →
    `tools/ts/setup.ts --all`) — everything else: OS packages, dotnet, node
-   globals (pnpm/turbo), repo dependencies, and everything that composes the
+   globals (pnpm/turbo), the Copilot CLI, repo dependencies, and everything that composes the
    workspace (env vars, bashrc integration, credentials, tool symlinks,
    copilot/claude integration, side-repo syncs, package sources). It runs
    non-interactively and idempotently; every step is safe to re-run, and
@@ -262,7 +262,7 @@ Every retired bash provisioning function is now a step module invoked by
 - OS/toolchain: `apt-packages.ts` (apt-packages), `apt-repos.ts` (apt-repos),
   `apt-packages-extra.ts` (apt-packages-extra), `dotnet.ts` (dotnet),
   `dotnet-tools.ts` (dotnet-tools), `node-globals.ts` (node-globals),
-  `repo-deps.ts` (repo-deps)
+  `copilot-cli.ts` (copilot-cli), `repo-deps.ts` (repo-deps)
 - Workspace composition: `credentials.ts` (credentials),
   `bash-functions.ts` (bash-functions), `env-vars.ts` (env-vars),
   `tool-symlinks.ts` (tool-symlinks), `devenvrc.ts` (devenvrc),

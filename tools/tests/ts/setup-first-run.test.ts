@@ -71,7 +71,7 @@ describe("setup (bootstrap handoff contract)", () => {
     // order — the bash bootstrap's install_* before run_setup_first_run.
     const expectedOrder = [
       "apt-packages", "apt-repos", "apt-packages-extra", "dotnet",
-      "node-globals", "dotnet-tools", "repo-deps",
+      "node-globals", "copilot-cli", "dotnet-tools", "repo-deps",
       "credentials", "bash-functions", "env-vars", "tool-symlinks",
       "devenvrc", "bashrc", "git-config", "copilot-instructions",
       "claude-integration", "guard-snapshot", "claude-guard", "copilot-guard", "knowledge-sync", "engineering-sync",

@@ -120,6 +120,15 @@ the hook by hand (the entry ending in `tools/guard/engine.ts` in the Claude sett
 refuses commits made inside an AI session that did not come through `repo-commit`; a commit
 from a normal terminal is never affected. The full contract is in [Command-Guard](Command-Guard.md).
 
+### Agent command-line tools
+
+The bootstrap's `copilot-cli` step installs the GitHub Copilot CLI (the `@github/copilot` npm
+package, version pinned as `COPILOT_CLI_VERSION` in `.devcontainer/tool-versions.bash`) when no
+working `copilot` command is on the PATH. A `copilot` that already answers `--version` is left
+exactly as it is, whatever its source or version, so a running session never loses its command.
+Run it on its own with `setup copilot-cli`.
+The Claude Code CLI is an install-extras item: run `install-extras claude`.
+
 ### `.bashrc` file
 
 The `.bashrc` file is a file that is run every time a new terminal is opened and when vscode is first started.  It is used to set up the environment for the user.  It sets up the prompt, the aliases, environment variables, and the path.  If you want something to be run every time you open a terminal, you can add it to this file.  
@@ -218,6 +227,7 @@ The `.devcontainer/install-extras/` folder contains optional installation script
 * **`flatpak.sh`** - Installs Flatpak package manager
 * **`zsh.sh`** - Installs zsh and reuses the dev env bash configuration
 * **`tailscale.sh`** - Installs and configures Tailscale VPN with SOCKS5 proxy support
+* **`claude.sh`** - Installs the Claude Code CLI (version-pinned npm global; a working `claude` already on the PATH is left alone)
 
 ### Running Optional Installs
 

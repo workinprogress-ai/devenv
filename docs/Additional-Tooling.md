@@ -2774,6 +2774,7 @@ install-extras mongo
 - `zsh.sh` - zsh with devenv bash configuration
 - `tailscale.sh` - Tailscale VPN with SOCKS5 proxy
 - `doctl.sh` - DigitalOcean CLI tool
+- `claude.sh` - Claude Code CLI (pinned npm global; a working `claude` already on the PATH is left alone)
 
 #### DNS Hijack Setup
 

@@ -43,6 +43,14 @@ export NVM_VERSION="v0.39.5"
 # turbo (npm package version)
 export TURBO_VERSION="2.0.6"
 
+# GitHub Copilot CLI (npm package @github/copilot version). Installed only when no
+# working `copilot` command is already on the PATH.
+export COPILOT_CLI_VERSION="1.0.120"
+
+# Claude Code CLI (npm package @anthropic-ai/claude-code version), installed by the
+# install-extras claude.sh script.
+export CLAUDE_CLI_VERSION="2.1.337"
+
 # doctl (DigitalOcean CLI), pinned GitHub release
 export DOCTL_VERSION="2.7.0"
 

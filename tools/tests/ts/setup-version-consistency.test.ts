@@ -54,6 +54,11 @@ describe("setup version-pin consistency (drift guards)", () => {
       .toBe(toolVersion("TURBO_VERSION"));
   });
 
+  it("COPILOT_CLI_VERSION: copilot-cli.ts == tool-versions.bash", () => {
+    expect(tsConst("tools/ts/setup-steps/copilot-cli.ts", "COPILOT_CLI_VERSION").replaceAll('"', ""))
+      .toBe(toolVersion("COPILOT_CLI_VERSION"));
+  });
+
   it("DOTNET_CHANNELS: dotnet.ts == tool-versions.bash (same set, same order)", () => {
     const bash = toolVersion("DOTNET_CHANNELS").split(/\s+/);
     const m = tsConst("tools/ts/setup-steps/dotnet.ts", "DOTNET_CHANNELS")

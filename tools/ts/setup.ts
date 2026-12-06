@@ -99,6 +99,7 @@ const INSTALL_STEPS: InstallStep[] = [
   { kind: "install", name: "apt-packages-extra", description: "install OS packages from the specialized repositories", module: "apt-packages-extra.ts" },
   { kind: "install", name: "dotnet", description: "install the .NET SDK channels and dotnet-format", module: "dotnet.ts" },
   { kind: "install", name: "node-globals", description: "install global node packages (pnpm, turbo) onto the active node", module: "node-globals.ts" },
+  { kind: "install", name: "copilot-cli", description: "install the Copilot CLI (npm global) when no working copilot command is on the PATH", module: "copilot-cli.ts" },
   { kind: "install", name: "dotnet-tools", description: "install global dotnet tools and the HTTPS dev certificate", module: "dotnet-tools.ts" },
   { kind: "install", name: "repo-deps", description: "install repository dependencies (pnpm install, hooks suppressed)", module: "repo-deps.ts" },
 ];
