@@ -181,8 +181,8 @@ Show the draft. Revise. **Do not publish yet.**
 
 Once approved:
 
-1. Create the parent epic in the planning repo: run `issue-create` with title `"Epic: <system> roadmap"` and type `Epic`, targeting `<owner>/<planning-repo>` per the [repository targeting rules](../_shared/references/protocol-common.md#repository-targeting) — exact invocation: [issue-create](../_shared/references/protocol-common.md#issue-create). Use a placeholder body (title, blueprint link, note that the roadmap artifact follows in a comment). Epic is the correct type here by definition — a roadmap's parent coordinates multi-repo delivery, which is exactly what Epic is for (orchestration, not single deliverables).
-2. Publish the roadmap as an artifact comment on the epic: follow the shared [Artifact Identity Convention](../_conventions.md#artifact-identity-convention) with `artifact_type: roadmap` and `artifact_scope: issue-comment`. Resolve the deterministic `doc_id` with `issue-artifact-doc-id --issue <epic-number> --artifact-type roadmap --slug <system>-<NNN>` (form `dv1:<owner>/<repo>:issue-<epic-number>:roadmap:<system>-<NNN>`), stamp it into the scratch copy's `DEVENV_ARTIFACT_V1` header via `artifact-header <scratch-path> --set doc_id=<value>`, and run `issue-artifact-upsert --issue <epic-number> --body-file <scratch-path>`.
+1. Create the parent epic in the planning repo: run `issue-create` with title `"Epic: <system> roadmap"` and type `Epic`, targeting `<owner>/<planning-repo>` per the [repository targeting rules](../_shared/references/protocol-common.md#repository-targeting). Use a placeholder body (title, blueprint link, note that the roadmap artifact follows in a comment). Epic is the correct type here by definition — a roadmap's parent coordinates multi-repo delivery, which is exactly what Epic is for (orchestration, not single deliverables).
+2. Publish the roadmap as an artifact comment on the epic: follow the shared [Artifact Identity Convention](../_conventions.md#artifact-identity-convention) with `artifact_type: roadmap` and `artifact_scope: issue-comment`. Resolve the deterministic `doc_id` with `issue-artifact-doc-id` (`--artifact-type roadmap`) and the `<system>-<NNN>` slug (form `dv1:<owner>/<repo>:issue-<epic-number>:roadmap:<system>-<NNN>`), stamp it into the scratch copy's `DEVENV_ARTIFACT_V1` header via `artifact-header <scratch-path> --set doc_id=<value>`, and run `issue-artifact-upsert` for the epic.
 3. Note the epic number and artifact `doc_id` — every later roadmap skill (refine/update) addresses the roadmap by `doc_id`.
 
 ### 8. Offer to create child issues
@@ -203,7 +203,7 @@ Only on explicit approval, run the procedure in the next section.
 
 This step uses the existing `issue-create` and `issue-update` tooling. Do not invent new commands. This mandate applies to **any** issue creation performed under this skill, including user-negotiated variants of the tracking model (e.g., a single tracking issue with embedded phase/step checkboxes instead of an epic + per-repo child issues). Only the issue structure is negotiable; the tooling is not.
 
-**Embedded-task variant.** When the tracking model is a single issue with an embedded checkbox ticker in its body, the ticker and the roadmap artifact are two surfaces of one roadmap. Every roadmap change updates both in the same pass — artifact via `issue-artifact-upsert`, ticker via `issue-update --body-file` — so they never diverge. Before each republish, verify the working copy: all `### STEP-NN` headers present, step count unchanged from the published version, and anchor links resolve.
+**Embedded-task variant.** When the tracking model is a single issue with an embedded checkbox ticker in its body, the ticker and the roadmap artifact are two surfaces of one roadmap. Every roadmap change updates both in the same pass — artifact via `issue-artifact-upsert`, ticker via `issue-update` — so they never diverge. Before each republish, verify the working copy: all `### STEP-NN` headers present, step count unchanged from the published version, and anchor links resolve.
 
 ### Step A — Create child issues
 
@@ -261,7 +261,7 @@ The epic body carries the placeholder plus a markdown task list of every child i
 ...
 ```
 
-Update via `issue-update <epic-number> --body-file <temp-body-file>`, targeted at `<owner>/<planning-repo>` per the [repository targeting rules](../_shared/references/protocol-common.md#repository-targeting) — exact invocation: [issue-update](../_shared/references/protocol-common.md#issue-update).
+Update via `issue-update` on the epic, targeted at `<owner>/<planning-repo>` per the [repository targeting rules](../_shared/references/protocol-common.md#repository-targeting).
 
 ### Step C — Update the roadmap artifact with issue links
 
@@ -273,7 +273,7 @@ For each step in the scratch copy, append the issue link to the step heading and
 **Status**: ⬜ Not started
 ```
 
-Then republish: `issue-artifact-upsert --issue <epic-number> --body-file <scratch-path>`. Confirm the epic number, `doc_id`, and issue counts to the user.
+Then republish: `issue-artifact-upsert` for the epic. Confirm the epic number, `doc_id`, and issue counts to the user.
 
 ## What Happens Next
 

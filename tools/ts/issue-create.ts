@@ -40,7 +40,7 @@ import { writeStatus } from "../lib/domain/issues/graph.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.1.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-create.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-create.ts", ".ts");
 
 function showUsage(): never {
   const s = SCRIPT_NAME;
@@ -61,8 +61,10 @@ Optional:
     -b, --body TEXT             Issue body/description
     -f, --body-file FILE        Read issue body from file (markdown; '-' reads
                                 stdin; piped stdin with no flag is auto-read)
-    --type TYPE                 Issue type: a type (or alias) from issues-config.yml,
-                                case-insensitive
+    --type TYPE                 Issue type: a type (or alias) from issues-config.yml
+                                (Bug, Feature, Task, Epic), case-insensitive. Epic is for
+                                long-lived work coordinating several repos or efforts; a
+                                single deliverable is a Feature or a Task
     -l, --label LABEL           Add label (can be specified multiple times)
     -a, --assignee USER         Assign to user (can be specified multiple times)
     -m, --milestone NAME        Assign to milestone
@@ -79,7 +81,6 @@ Optional:
     --no-interactive            Skip the editor (requires --title; template body
                                 used as-is when a template is selected)
 
-Environment Variables:
 ${usageEnvBlock()}
 
 Examples:

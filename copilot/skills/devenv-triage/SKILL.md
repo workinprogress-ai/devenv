@@ -38,7 +38,7 @@ This skill recommends; it does not execute. The routing line always ends with "S
 
 Auto-detect:
 
-- **Single issue number** (`123` or `#123`) → fetch via `issue-get <n>`.
+- **Single issue number** (`123` or `#123`) → fetch via `issue-get`.
 - **Multiple issue numbers** (`123 124 125` or comma-separated) → fetch each, triage in turn, then a single batch confirmation at the end.
 - **Pasted issue text** → triage in place; skip duplicate-search step (no repo context).
 
@@ -102,7 +102,7 @@ Routing rules:
 - **docs** — gaps or errors in documentation.
 - **chore** — refactor, dependency bump, internal cleanup; no user-visible change.
 
-The native provider issue type is written via `issue-update <N> --type <Bug|Feature|Task|Epic>` (map the classification above onto the native vocabulary; aliases accepted).
+The native provider issue type is written via `issue-update --type` (Bug, Feature, Task or Epic) (map the classification above onto the native vocabulary; aliases accepted).
 
 **Epic is orchestration, not size.** Reserve the native `Epic` type for issues that are long-lived and coordinate work across multiple repos or multiple independently-delivered efforts. A large single-repo deliverable — even one with many steps or a multi-phase plan — is a **Feature**. Epics orchestrate; features deliver. When a classification is between Feature and Epic, choose Feature.
 
@@ -124,11 +124,11 @@ If priority is genuinely unclear, say so and ask one targeted question — don't
 
 ### Duplicate search
 
-Run `issue-search --state all <2-3 keywords from the issue>` — it searches titles and bodies, matches any keyword case-insensitively, and ranks by hit count. List candidates with one-line reason from the matched terms; do not auto-mark as duplicate without confirmation.
+Run `issue-search` over all states with 2-3 keywords from the issue — it searches titles and bodies, matches any keyword case-insensitively, and ranks by hit count. List candidates with one-line reason from the matched terms; do not auto-mark as duplicate without confirmation.
 
 ### Label vocabulary
 
-Before suggesting labels, read the repo's existing set: `issue-label-list --format simple` — suggest only labels that exist. If the standard triage vocabulary (`priority/P0–P3`, `size/S–XL`, `upstream-impact`, `needs-triage`, `needs-grooming`) is missing, offer to bootstrap it: `issue-label-create --seed` (idempotent; from `tools/config/labels-config.yml`). Never guess at labels — an unverified `--add-label` either fails or auto-creates junk.
+Before suggesting labels, read the repo's existing set: `issue-label-list` — suggest only labels that exist. If the standard triage vocabulary (`priority/P0–P3`, `size/S–XL`, `upstream-impact`, `needs-triage`, `needs-grooming`) is missing, offer to bootstrap it: `issue-label-create --seed` (idempotent; from `tools/config/labels-config.yml`). Never guess at labels — an unverified `--add-label` either fails or auto-creates junk.
 
 ### Drafting clarifying comments
 
@@ -157,9 +157,9 @@ Apply all? (y/n)
 
 On `y`:
 
-- **Metadata bundles (title/body/milestone/assignee/labels/triage-complete):** prefer `issue-triage <n> --label "<l1>" --label "<l2>" --milestone <m> --assignee <u> --triage-complete` — one call applies the whole bundle for an issue; for bulk sweeps pass multiple issue numbers (`issue-triage 44 45 46 --label needs-triage`). Status writes inside the tool are config-sourced and best-effort.
-- Comments: `issue-comment <n> --body-file <draft>`
-- Close as duplicate/invalid: `issue-close <n>` then post a comment via `issue-comment <n> --body "Closing as duplicate of #<other>"` (both run as one bundled apply like the rest — surface them clearly in the recommendation so the user can veto the bundle)
+- **Metadata bundles (title/body/milestone/assignee/labels/triage-complete):** prefer `issue-triage` — one call applies the whole bundle for an issue, and it takes several issue numbers for bulk sweeps. Status writes inside the tool are config-sourced and best-effort.
+- Comments: `issue-comment`
+- Close as duplicate/invalid: `issue-close` then post a comment via `issue-comment` ("Closing as duplicate of #<other>") (both run as one bundled apply like the rest — surface them clearly in the recommendation so the user can veto the bundle)
 
 On `n`: print the recommendations, do nothing, stop.
 

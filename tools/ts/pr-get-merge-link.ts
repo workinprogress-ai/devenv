@@ -11,14 +11,14 @@ import { spawnSync } from "node:child_process";
 import { EXIT_API_FAILURE, EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
-import { toolCli } from "../lib/core/cli.ts";
+import { toolCli, usageEnvBlock } from "../lib/core/cli.ts";
 import { providerRepoTarget, requireRepoTarget } from "../lib/providers/provider-core.ts";
 import { prsList } from "../lib/providers/facade/prs.ts";
 
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "pr-get-merge-link.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "pr-get-merge-link.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} [REPO_DIR]
@@ -31,7 +31,9 @@ Arguments:
 
 Options:
     -h, --help  Show this help and exit
-    -v, --version  Show version information and exit`);
+    -v, --version  Show version information and exit
+
+${usageEnvBlock()}`);
   process.exit(0);
 }
 

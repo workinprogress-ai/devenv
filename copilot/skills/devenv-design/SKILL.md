@@ -154,7 +154,7 @@ If a written solution proposal is posted to an issue comment, follow the shared 
 
 - Follow the convention's general mechanics (header placement, select→get before republish, upsert publication, duplicate-`doc_id` conflict stop) — the convention defines them; this skill only fixes `artifact_type: solution-proposal`, same-doc_id for revisions, and new doc_id for a distinct blocker-specific discussion
 - If the issue may already contain one or more solution-proposal artifacts, resolve the canonical artifact first with `issue-artifact-select` or `issue-artifact-list`, then read it with `issue-artifact-get` before republishing.
-- Use `issue-artifact-upsert --issue <N> --body-file <path>` to publish; tool extracts doc_id from file
+- Use `issue-artifact-upsert` to publish; tool extracts doc_id from file
 - Use the same doc_id when republishing revisions of the same written proposal
 - For a distinct blocker-specific design discussion on the same issue, use a new doc_id in the file header and post it as a separate artifact comment rather than overwriting an earlier proposal
 

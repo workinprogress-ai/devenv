@@ -98,13 +98,13 @@ Do not continue to Phase 1 until the grooming document exists either on disk or 
 For every grooming artifact (local file or issue comment), follow the shared [Artifact Identity Convention](../_conventions.md#artifact-identity-convention) with `artifact_type: grooming`.
 
 - Always keep the `DEVENV_ARTIFACT_V1` header at the top of the artifact body (with `doc_id` in the first 256 characters).
-- For local files (no issue target yet), set the `doc_id` by hand following the convention's local-file form — `dv1:<owner>/<repo>:local:grooming:<artifact-slug>`, slug derived from the filename stem — and stamp it into the header via `artifact-header <file> --set doc_id=<value>`. Once the grooming document is persisted to a GitHub issue, derive its issue-bound `doc_id` deterministically instead: `issue-artifact-doc-id --issue <N> --artifact-type grooming --source-file <file>`.
+- For local files (no issue target yet), set the `doc_id` by hand following the convention's local-file form — `dv1:<owner>/<repo>:local:grooming:<artifact-slug>`, slug derived from the filename stem — and stamp it into the header via `artifact-header <file> --set doc_id=<value>`. Once the grooming document is persisted to a GitHub issue, derive its issue-bound `doc_id` deterministically instead: `issue-artifact-doc-id` with `--artifact-type grooming`.
 
 If the grooming document is stored as an issue comment:
 
 - Materialize the current comment artifact to a local working copy under `.local-artifacts/` (temp folder only on explicit user request). Edit that local working copy during the session.
 - Header placement and general publication mechanics follow the shared convention and [issue-backed artifact edit protocol](../common/references/issue-backed-artifact-edit-protocol.md) — grooming-specific: republish via `issue-artifact-upsert` only (never `mcp_gitkraken_*` or generic `issue-comment` for the persisted artifact), and only after the grooming changes for this effort are settled
-- Republish with `issue-artifact-upsert --issue <N> --body-file <path>` only. Do not use `mcp_gitkraken_*` tools or generic `issue-comment` tooling for the persisted grooming artifact.
+- Republish with `issue-artifact-upsert` only (the grooming file as the body). Do not use `mcp_gitkraken_*` tools or generic `issue-comment` tooling for the persisted grooming artifact.
 - Tool automatically extracts doc_id from the file header; do not pass `--doc-id` parameter
 - Republish the finalized local working copy back to the original issue comment location only after the grooming changes for this effort are settled.
 
@@ -210,7 +210,7 @@ When creating child issues from grooming (user-gated):
 - Do not inspect wrapper source (for example `command -v issue-create` followed by `sed/cat` on the script path) during normal child-issue creation.
 - Exception: if wrapper execution fails unexpectedly, perform minimal diagnostics to unblock the run, then resume wrapper-based execution.
 - Use deterministic, non-interactive invocation (no template/editor prompts):
-  - `issue-create --title "<title>" --type "<type>" --body-file <path> --no-template`
+  - `issue-create` with the title, the approved `--type`, the body from a file, and `--no-template`
   - add optional flags as needed (`--parent`, `--label`, `--assignee`, `--milestone`, `--project`, `--blocked-by`).
 - `--parent` resolution scope: a bare `N` resolves in the TARGET repo (the
   repo the child is created in); `owner/repo#N` resolves in the named repo —
@@ -218,12 +218,12 @@ When creating child issues from grooming (user-gated):
   IDs), and the child's body records the fully-qualified parent URL. For
   epic-in-planning-repo + children-in-component-repo trees either form works;
   keep the same form within one batch. Post-hoc linking of existing issues:
-  `issue-graph-link PARENT CHILD [--unlink]` (same reference forms,
+  `issue-graph-link` (parent, child; `--unlink` removes; same reference forms,
   idempotent add; removing an absent link is a no-op).
 - Type value source is explicit:
   - if the grooming row already has an approved issue type, pass that exact value to `--type`.
     - if type is not approved yet, list the allowed issue types (see the [deterministic issue creation recipe](../_shared/references/protocol-common.md#deterministic-issue-creation)), present the allowed list, and ask the user to choose one before running `issue-create`. The **parent's type is part of that presentation** — name it alongside the allowed list so the placement rule above (Feature/Bug parents take Task children) can be applied with the choice, not after it.
-- Do not run `issue-create --help` or the raw provider CLI's issue-create help during child-issue creation flow. If command shape guidance is needed, use this section and `copilot/skills/_tools-reference.md` as the source of truth and proceed with the deterministic forms above.
+- If the call shape is needed, look it up with `issue-create --help`, never the raw provider CLI's help, and keep the deterministic forms above: `--no-template` stays.
 - Extract the created issue number from command output and update the matching attack-plan row.
 - Keep `TBD` for any row not created in the current session.
 

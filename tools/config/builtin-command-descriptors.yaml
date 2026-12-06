@@ -40,6 +40,15 @@
 # manifests; devenv ships one verb per executable by idiom, so entries here
 # are whole-command.
 #
+# Discovery fields (builtin entries):
+#   summary    — required, one line: what the tool is FOR, so an agent can find the
+#                tool that does a job. Not the call shape (that is the tool's
+#                --help) and not the caution rationale (that is `note`).
+#   bare-call  — optional, only `mutating`: calling the tool with NO arguments does
+#                its real work. Every other tool prints usage when called bare, so a
+#                new tool needs no entry. Reviewed data, confirmed by reading the
+#                tool's source; the --help test never runs a tool bare.
+#
 # Coverage is enforced: every depth-1 executable in tools/ must be declared
 # here (see tools/tests/ts/command-descriptors.test.ts) — an undeclared
 # shipped command is a merge-blocking gap, and an unknown name at lookup
@@ -52,461 +61,627 @@ commands:
   # --- operate surface: kubernetes (kube-* family; mutating verbs carry built-in confirm-guards) ---
   - name: kube-list-pods
     tier: read-only
+    summary: "List the pod names in a Kubernetes namespace."
     note: pod inventory per namespace/context
   - name: kube-logs
     tier: read-only
+    summary: "Fetch the logs of the one pod whose name matches a name part."
     note: pod log tail/follow
   - name: kube-pod-select
     tier: read-only
+    summary: "Pick one pod by name part, interactively when several match."
     note: resolve a single pod from a name fragment
   - name: kube-deployment-select
     tier: read-only
+    summary: "Pick one deployment by name part, interactively when several match."
     note: resolve a deployment from a name fragment
   - name: kube-set-context
     tier: read-only
+    summary: "Switch the active Kubernetes context by name part."
     note: list/switch kubeconfig context (client-side kubeconfig state only)
   - name: kube-events
     tier: read-only
+    summary: "Stream the events of a Kubernetes namespace or of one resource."
     note: event stream for namespace/resource (kubectl get events pass-through)
   - name: kube-describe
     tier: read-only
+    summary: "Show the detailed state of the one resource matching a name part."
     note: detailed object state (pod/deployment/statefulset via single-match)
   - name: kube-top
     tier: read-only
+    summary: "Show resource usage per pod or per node."
     note: resource usage per pod/node (kubectl top pass-through)
   - name: kube-rollout
     tier: read-only
+    summary: "Show a deployment's rollout status or history."
     note: rollout status/history only — restart/undo are refused (mutations stay out)
   - name: kube-forward-ports
     tier: mutating
+    summary: "Forward local ports to pods from a mapping file or arguments."
     note: port-forward session to a pod (client-side; ends with the process)
   - name: kube-pod-console
     tier: mutating
+    summary: "Open a shell, or run a command, on the one pod matching a name part."
     note: interactive shell into a pod
   - name: kube-pod-exec
     tier: mutating
+    summary: "Run a command inside the one pod matching a name part."
     note: exec a command in a pod
   - name: kube-intercept
     tier: mutating
+    summary: "Intercept cluster traffic into local services through telepresence."
     note: telepresence intercept (traffic rerouting; own OSS guards)
   - name: kube-pod-restart
     tier: mutating
+    summary: "Restart the one deployment matching a name part with a rolling restart."
     note: delete-to-restart a pod (confirm-guard built in)
   - name: kube-pod-scale
     tier: mutating
+    summary: "Scale the one deployment matching a name part to a replica count."
     note: replica count change (confirm-guard built in)
   - name: kube-pod-delete
     tier: destructive
+    summary: "Delete the one pod whose name matches a name part."
     note: pod deletion (confirm-guard built in; YES=1 bypass)
   # --- operate surface: terraform / mongo / docker / editor ---
   - name: terraform-plan
     tier: read-only
+    summary: "Run terraform init if needed and terraform plan in a directory."
     note: init-if-needed + plan; never applies
   - name: mongo-backup-server
     tier: read-only
+    summary: "Back up every non-built-in MongoDB database on a server with mongodump."
     note: dump to local archive (source cluster untouched)
   - name: mongo-restore-server
     tier: destructive
+    summary: "Restore a MongoDB backup onto a server, dropping what is there."
     note: mongorestore --drop into a target (own --confirm-target gate)
   - name: docker-restart
     tier: mutating
+    summary: "Restart the Docker daemon inside the dev container."
+    bare-call: mutating
     note: restarts the devcontainer Docker daemon
   - name: editor
     tier: mutating
+    summary: "Open files in the configured editor and wait for it to close."
     note: opens a file in the user's editor
   # --- prohibited: machinery / human-decided surfaces (agent-routing wall) ---
   - name: setup
     tier: prohibited
+    summary: "Run the dev container's post-install setup steps."
     note: environment provisioning (installs SDKs, writes shell files, loads credentials) — a human decides when the machine is re-provisioned; no confirm-guard makes an unattended run acceptable
   - name: git-wip
     tier: prohibited
+    summary: "Save the working tree as a WIP commit and push it."
     note: commits and pushes sweep snapshots — the exact strike class the workspace forbids for agent-initiated runs
   # --- git history / working tree ---
   - name: git-graph
     tier: read-only
+    summary: "Show a one-line decorated graph of the current history."
     note: commit history graph
   - name: git-graph-all
     tier: read-only
+    summary: "Show a one-line decorated graph of all branches and remotes."
     note: all-branches graph
   - name: git-repo
     tier: mutating
+    summary: "Alias for repo-get: clone or update an organization repository."
     note: alias for repo-get — exec's it verbatim, so it reaches every clone/update path of its target
   - name: git-update
     tier: mutating
+    summary: "Fetch tags and fast-forward the current branch from its upstream."
     note: fetch tags and pull the current branch
   - name: git-prune-branches
     tier: destructive
+    summary: "Delete local branches whose upstream is gone."
     note: delete local branches whose upstream is gone
   - name: git-merge-into
     tier: restricted
+    summary: "Fast-forward a target branch to a source branch without checking it out."
     restricted-to: [devenv-commit, devenv-open-pr, devenv-review]
     note: fast-forward a target branch to another without checking it out (-create opts in to creating a missing target); moves refs non-interactively — licensed to the merge/review lanes that own branch state, with their own gates
   - name: git-unwip
     tier: destructive
+    summary: "Soft-reset the branch to its last non-WIP commit."
     note: soft-reset the branch to its last non-WIP commit and drop WIP state
   - name: git-wip-recover
     tier: mutating
+    summary: "Inspect or restore the most recently saved WIP commit."
     note: inspect or restore a saved WIP commit from refs/wip/last
   # --- commit / staging / scratchpad (the sanctioned git mutation lanes) ---
   - name: repo-commit
     tier: restricted
+    summary: "Commit the staged changes through the editor gate (the commit skill only)."
     restricted-to: [devenv-commit]
     note: the single sanctioned commit wrapper; editor save is the permission gate — licensed to the commit skill's sessions
   - name: repo-stage
     tier: restricted
+    summary: "Stage or unstage exactly the named files or hunks (the commit skill's staging tool)."
     restricted-to: [devenv-commit]
     note: the sanitized staging surface (content selection) — same owner, same license
   - name: repo-batch-draft
     tier: read-only
+    summary: "Draft a commit-batch manifest from a plan's file claims and the changed files."
     note: plan claims × live changed set → draft commit-batch manifest
   - name: repo-scratchpad
     tier: restricted
+    summary: "Run a governed experiment on a scratch branch that never reaches the real history."
     restricted-to: [devenv-research, devenv-hunt]
     note: governed experiment sandbox (branch cuts, hook-bypassing commits) — licensed to the empowered-investigation skills
   - name: repo-bisect
     tier: mutating
+    summary: "Find the first bad commit by running a probe command over a range."
     note: git bisect walk with probe command (detached-HEAD during run)
   # --- repository management (org repos: clone/create/config) ---
   - name: repo-get
     tier: mutating
+    summary: "Clone or update an organization repository into repos/."
+    bare-call: mutating
     note: clone or update a repository from the organization
   - name: repo-get-web-url
     tier: read-only
+    summary: "Print a repository's web URL."
     note: web URL for a repository
   - name: repo-create
     tier: mutating
+    summary: "Create a new organization repository of a given type from its template."
     note: create a new repository with standardized settings
   - name: repo-update-all
     tier: mutating
+    summary: "Update every repository under repos/ in parallel."
+    bare-call: mutating
     note: update all repositories in the repos directory
   - name: repo-update-config
     tier: mutating
+    summary: "Apply the repository-type settings (rulesets, merge types, features) to a repository."
     note: apply or update repository rulesets/configuration
   - name: repo-bump-version
     tier: mutating
+    summary: "Force an empty commit in repositories to trigger a version bump."
     note: bump version in one or more repositories
   - name: repo-calc-version
     tier: read-only
+    summary: "Calculate the next version of a repository from its commits since the last tag."
     note: calculate the next version for the repository
   - name: repo-version-list
     tier: read-only
+    summary: "List a repository's version tags with their change type."
     note: version tags with change type
   - name: repo-reset-merge-config
     tier: mutating
+    summary: "Reset repositories' merge settings to the rebase-only policy."
     note: one-time org-wide reset of merge configuration
   - name: repo-cache-deepen
     tier: mutating
+    summary: "Deepen the history of a cached repository with a fetch."
     note: fetch-only deepening of a cached repository (never checks out)
   - name: repo-cache-update
     tier: mutating
+    summary: "Refresh the C# repository cache and its dependency index."
+    bare-call: mutating
     note: refresh the C# repository cache and dependency index
   # --- issue tracker ---
   - name: issue-get
     tier: read-only
+    summary: "Read one issue as JSON."
     note: fetch one issue
   - name: issue-list
     tier: read-only
+    summary: "List and filter issues."
     note: list issues
   - name: issue-search
     tier: read-only
+    summary: "Search issues by keyword."
     note: search issues
   - name: issue-select
     tier: read-only
+    summary: "Pick an issue interactively."
     note: interactive issue selection
   - name: issue-types
     tier: read-only
+    summary: "List the organization's configured issue types."
     note: list the organization's issue types
   - name: issue-label-list
     tier: read-only
+    summary: "List a repository's issue labels."
     note: list issue labels
   - name: issue-comment-list
     tier: read-only
+    summary: "List an issue's comments with their IDs."
     note: list comments on an issue
   - name: issue-artifact-list
     tier: read-only
+    summary: "List the issue comments that carry artifact headers."
     note: list issue-comment artifacts with header metadata
   - name: issue-artifact-doc-id
     tier: read-only
+    summary: "Generate the deterministic doc_id for an artifact."
     note: generate deterministic artifact doc_id values
   - name: issue-artifact-select
     tier: read-only
+    summary: "Resolve exactly one artifact comment on an issue."
     note: resolve a single issue artifact from comments
   - name: issue-artifact-get
     tier: read-only
+    summary: "Read one artifact comment by its doc_id."
     note: retrieve an artifact by doc_id (local --write-body output only)
   - name: issue-update
     tier: mutating
+    summary: "Edit an issue's title, body, labels, assignees, type or milestone."
     note: update issue fields (title, body, type, labels, …)
   - name: issue-close
     tier: mutating
+    summary: "Close or reopen issues."
     note: close or reopen issues
   - name: issue-comment
     tier: mutating
+    summary: "Add a comment to an issue."
     note: add a comment to an issue
   - name: issue-comment-update
     tier: mutating
+    summary: "Replace the body of an existing issue comment."
     note: replace the body of an existing issue comment
   - name: issue-create
     tier: mutating
+    summary: "Create an issue with labels, assignees and a project."
     note: create a new issue with labels/assignees/parent links
   - name: issue-create-batch
     tier: mutating
+    summary: "Create several issues in one pass."
     note: create multiple issues in one command
     read-only-forms: ["--dry-run"]
   - name: issue-graph-link
     tier: mutating
+    summary: "Link an issue as a sub-issue of another, or unlink it."
     note: link a child issue as sub-issue of a parent
   - name: issue-triage
     tier: mutating
+    summary: "Triage issues interactively and set their metadata."
     note: scripted metadata-bundle apply
   - name: issue-label-create
     tier: mutating
+    summary: "Create an issue label, or seed the standard label set."
     note: create an issue label (idempotent)
   - name: issue-artifact-upsert
     tier: mutating
+    summary: "Create or update an artifact comment by its doc_id."
     note: create or update an issue comment by doc_id
   # --- pull requests ---
   - name: pr-get
     tier: read-only
+    summary: "Read one pull request as JSON."
     note: fetch one PR
   - name: pr-list
     tier: read-only
+    summary: "List and filter pull requests."
     note: list PRs
   - name: pr-diff
     tier: read-only
+    summary: "Fetch a pull request's unified diff, or the diff between two refs."
     note: PR diff
   - name: pr-get-review-link
     tier: read-only
+    summary: "Print the URL of the open REVIEW pull request."
     note: review link for a PR
   - name: pr-get-merge-link
     tier: read-only
+    summary: "Print the URL of the open pull request for the current branch."
     note: merge link for a PR
   - name: pr-threads-get
     tier: read-only
+    summary: "Fetch a pull request's review threads."
     note: list PR review threads
   - name: pr-create
     tier: mutating
+    summary: "Open a pull request from the current branch."
+    bare-call: mutating
     note: create a pull request from the current branch
   - name: pr-create-for-review
     tier: mutating
+    summary: "Open a draft REVIEW pull request over a commit range."
     note: "create a draft REVIEW: pull request"
   - name: pr-merge
     tier: mutating
+    summary: "Merge the open pull request of the current branch."
+    bare-call: mutating
     note: merge an open PR from the current branch
   - name: pr-comment
     tier: mutating
+    summary: "Add a conversation comment to a pull request."
     note: add a top-level conversation comment
   - name: pr-review-comment
     tier: mutating
+    summary: "Post an inline review comment on a pull request file and line."
     note: post an inline PR review comment
   - name: pr-thread-reply
     tier: mutating
+    summary: "Reply to an inline review comment."
     note: reply to an inline review thread
   - name: pr-thread-resolve
     tier: mutating
+    summary: "Mark a pull request review thread as resolved."
     note: mark a review thread resolved
   - name: pr-cleanup-review-branches
     tier: destructive
+    summary: "Delete remote review branches older than a number of days."
+    bare-call: mutating
     note: delete remote review branches
   # --- project boards / pipelines ---
   - name: project-list-for-issue
     tier: read-only
+    summary: "List the project boards holding an issue and its status in each."
     note: projects containing an issue
   - name: project-add-issue
     tier: mutating
+    summary: "Add issues to a project board."
     note: add issues to a project
   - name: project-update-issue
     tier: mutating
+    summary: "Set the fields of an issue's card on a project board."
     note: update a project card's fields
   - name: pipelines-status
     tier: read-only
+    summary: "Report pipeline run status across the organization."
     note: pipeline status
   - name: pipelines-list
     tier: read-only
+    summary: "List pipeline definitions across the organization's repositories."
     note: list pipeline runs
   - name: pipelines-watch
     tier: read-only
+    summary: "Stream the live output of a pipeline run."
     note: watch a pipeline run
   - name: pipelines-logs
     tier: read-only
+    summary: "Read the logs of a pipeline run."
     note: read the step logs of a pipeline run
   - name: pipelines-artifacts
     tier: read-only
+    summary: "List or download the artifacts of a pipeline run."
     note: list (and download to local disk) run artifacts
   - name: pipelines-run
     tier: mutating
+    summary: "Trigger a pipeline run."
     note: trigger a provider pipeline run
   - name: pipelines-rerun
     tier: mutating
+    summary: "Re-run a pipeline run."
     note: re-run a pipeline run
   # --- artifacts / plans / skills / docs meta ---
   - name: artifact-header
     tier: mutating
+    summary: "Read, verify or update an artifact file's metadata header."
     note: parse/verify DEVENV headers; --stamp writes them
   - name: artifact-clean
     tier: destructive
+    summary: "Delete local artifact files by family, from .local-artifacts/ folders."
+    bare-call: mutating
     note: delete .local-artifacts files by family (interactive confirm by default)
   - name: artifacts-list
     tier: read-only
+    summary: "List the organization's packages, or one package's versions."
     note: list organization packages and their versions
   - name: plan-parse
     tier: read-only
+    summary: "Parse a plan file into JSON: phases, tasks, checkbox state."
     note: deterministic plan structure parsing
   - name: roadmap-parse
     tier: read-only
+    summary: "Parse a roadmap file into per-step JSON."
     note: parse a roadmap artifact into per-step truth JSON
   - name: next-id
     tier: read-only
+    summary: "Resolve the next free numeric identifier."
     note: resolve the next free numeric identifier (no file creation)
   - name: markdown-plan-complete-ac
     tier: mutating
+    summary: "Tick or untick acceptance-criteria checkboxes in a plan."
     note: mark AC checkboxes in a plan file
   - name: markdown-plan-complete-task
     tier: mutating
+    summary: "Tick or untick task checkboxes in a plan."
     note: mark task checkboxes in a plan file
   - name: skill-orient
     tier: read-only
+    summary: "Report the active plan, staging state and markers as JSON for a skill session."
     note: shared orientation stanza (read-only JSON)
   - name: devenv-marker-check
     tier: read-only
+    summary: "Scan for DEVENV markers in code and report them."
     note: deterministic DEVENV-marker and AC-comment scanning
   - name: devenv-memory-watch
     tier: read-only
+    summary: "Sample the container's memory use over time."
     note: cgroup memory sampling and culprit analysis
   - name: lint-documentation
     tier: read-only
+    summary: "Lint the documentation markdown files."
     note: markdownlint over workspace docs
   - name: lint-scripts
     tier: read-only
+    summary: "Run shellcheck over the project's shell scripts."
     note: shellcheck over shell scripts
   - name: lint-skills
     tier: read-only
+    summary: "Check the skills tree against its contract."
     note: contract checker for the skills tree
   - name: run-devenv-tests
     tier: read-only
+    summary: "Run the workspace's test suite."
     note: run the workspace test suite (verifies; may build caches)
   - name: metrics-count-code-lines
     tier: read-only
+    summary: "Count lines of code across a repository's tracked source files."
     note: count lines of code across the repository
   - name: spec-dependency-check
     tier: read-only
+    summary: "Validate specification documents and their cross-references."
     note: validate Specifications dependency graph
   - name: workflow-signal
     tier: mutating
+    summary: "Fire a workflow event for one or more issues."
+    bare-call: mutating
     note: fire workflow event signals (project state writes)
   # --- config / provider / policy / releases ---
   - name: config-read
     tier: read-only
+    summary: "Read one value from devenv.config."
     note: read one value from devenv.config
   - name: command-tier
     tier: read-only
+    summary: "Look up a command's caution tier, route and summary."
     note: resolve a command's tier from this file
   - name: guard-grant
     tier: mutating
+    summary: "Open one prohibited command for a bounded time (the user's tool, never the agent's)."
     note: the user opens one prohibited command or form of the command guard for a bounded time (needs a terminal and a typed confirmation; the guard refuses every agent call to it)
   - name: guard-doctor
     tier: mutating
+    summary: "Check that the command guard is standing and say what repairs it."
     note: check the command guard is standing (script canary, hook wiring, snapshot, grants); --live starts a real Claude call
   - name: tier-gate
     tier: read-only
+    summary: "Classify planned actions by tier for an operate run's approval gate."
     note: plan-approval gate for operate runs — classify planned actions, re-gate deltas, read run-ledger state (resolves and prints only)
   - name: provider-explain
     tier: read-only
+    summary: "Explain how the active provider's wrapper tools must be called."
     note: explain the active provider's wrapper-calling contract
   - name: policy-export
     tier: read-only
+    summary: "Export a repository ruleset as JSON, or list the rulesets."
     note: export a repository ruleset as JSON
   - name: release-list
     tier: read-only
+    summary: "List a repository's releases."
     note: list releases for the target repository
   # --- C# / NuGet toolchain ---
   - name: cs-dependencies-trace
     tier: read-only
+    summary: "Trace which cached repositories depend on a C# project."
     note: trace reverse dependencies of a repo's packages
   - name: cs-extract-snupkgs
     tier: read-only
+    summary: "Extract a .snupkg symbol package into a directory."
     note: extract a .snupkg zip
   - name: cs-open-coverage
     tier: read-only
+    summary: "Open generated coverage reports in a browser."
     note: open coverage reports in a browser
   - name: cs-references-update
     tier: mutating
+    summary: "Update the package references of every project in a repository."
+    bare-call: mutating
     note: update NuGet package references across a tree
   - name: cs-references-update-wizard
     tier: mutating
+    summary: "Run the whole NuGet dependency update for one repository."
+    bare-call: mutating
     note: single-repo dependency-update wizard
   - name: cs-dependencies-update-wizard
     tier: mutating
+    summary: "Update C# NuGet dependencies across repositories interactively."
     note: interactive multi-repo NuGet dependency updates
   - name: cs-nuget-clear-local
     tier: destructive
+    summary: "Clear the local NuGet feed and its package caches."
+    bare-call: mutating
     note: clear the local NuGet feed and package caches
   - name: cs-nuget-publish-local
     tier: mutating
+    summary: "Restore, build and pack projects into the local NuGet feed."
+    bare-call: mutating
     note: restore/build/pack csproj and push to the local feed
   # --- container / dev environment ---
   - name: debug-dependencies-up
     tier: mutating
+    summary: "Start the development dependency containers."
+    bare-call: mutating
     note: start development dependency containers (docker compose pass-through)
   - name: debug-dependencies-down
     tier: destructive
+    summary: "Stop and remove the development dependency containers."
+    bare-call: mutating
     note: stop AND remove development dependency containers
   - name: debug-use-config
     tier: mutating
+    summary: "Switch which synced app's service configuration the services use."
     note: switch the active app's services config (rewrites the CONFIG_FOLDER line in the shared default.env; lists synced apps with no argument)
   - name: debug-point-services
     tier: mutating
+    summary: "Redirect service traffic to local instances for debugging."
     note: redirect service traffic for local debugging (rewrites the active app's synced debug/client.rest.json — named services to localhost master-list ports, rest to the internal-DNS baseline; reset restores the pre-tool snapshot)
   - name: server-run-smb
     tier: mutating
+    summary: "Run or start a local Samba container."
+    bare-call: mutating
     note: run or start the local Samba container
   - name: server-run-sql
     tier: mutating
+    summary: "Run or start a local SQL Server container."
+    bare-call: mutating
     note: run or start the local SQL Server container
   - name: ci-build-local
     tier: read-only
+    summary: "Build a repository's container image into the local Docker."
     note: build the repo container image into the local Docker cache (no push)
   - name: container-enable-dotnet-debugger
     tier: mutating
+    summary: "Enable .NET debugging support in a running container."
     note: install vsdbg into a container's /remote_debugger
   - name: install-extras
     tier: mutating
+    summary: "Pick an extra from .devcontainer/install-extras and run it."
+    bare-call: mutating
     note: run an extras installer (installs binaries/packages)
   - name: tunnel-ports
     tier: mutating
+    summary: "Open SSH port forwards to a target and hold until a keypress."
     note: open SSH local port-forwards, hold until keypress
   - name: get-public-ip
     tier: read-only
+    summary: "Print the machine's public IP address."
     note: retrieve the public IP with fallbacks
   - name: debug-sync-services-config
     tier: mutating
+    summary: "Sync an app's service configuration repository for local debugging."
     note: sync an app's service config repo (config.<app>.services) into .debug/services-config/<app>
   # --- environment / desktop / fork customization ---
   - name: tooling-create-script
     tier: mutating
+    summary: "Create a new TypeScript tool from the standard template."
     note: generate a new tool script from the standard template (--force overwrites an existing file with no confirm)
   - name: devenv-add-custom-bootstrap
     tier: mutating
+    summary: "Add commands to the user's custom bootstrap script."
     note: add custom bootstrap commands (writes user script)
   - name: devenv-add-custom-startup
     tier: mutating
+    summary: "Add commands to the user's custom startup script."
     note: add custom startup commands (writes user script)
   - name: devenv-add-env-vars
     tier: mutating
+    summary: "Add or update environment variables in the user's env file."
     note: add or update environment variables (writes env files)
   - name: devenv-desktop-menu-add-folder
     tier: mutating
+    summary: "Add a folder to the desktop application menu."
     note: add a Fluxbox submenu
   - name: devenv-desktop-menu-add-shortcut
     tier: mutating
+    summary: "Add an application shortcut to the desktop menu."
     note: add a Fluxbox [exec] launcher
   - name: fork-setup
     tier: mutating
+    summary: "Add the fetch-only upstream remote and confirm the fork settings."
+    bare-call: mutating
     note: one-time upstream relationship setup (fetch-only remote)
     read-only-forms: ["--dry-run"]
   - name: fork-export
     tier: read-only
+    summary: "Export commits for transfer into a clone of the upstream repository."
     note: export a commit range for transfer (bundle to disk)
   - name: fork-sync
     tier: mutating
+    summary: "Report or apply the upstream repository's new commits."
     note: report or apply upstream's new commits (apply mode writes)

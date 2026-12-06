@@ -63,7 +63,10 @@ try {
       plan: { type: "string" },
     },
   });
-  if (cli.common.help) usage();
+  if (cli.common.help) {
+    usage();
+    process.exit(0);
+  }
   // --plan is optional: without it the tool runs in parking-lot mode (every
   // changed file unassigned). Only a present-but-valueless --plan is an error
   // (strict parse throws on the missing value → the catch below).

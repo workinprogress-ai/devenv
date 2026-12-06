@@ -35,6 +35,7 @@ const tool = require(join(GUARD_DIR, "replay-corpus.ts")) as {
   serializeCorpus: (corpus: Corpus, meta?: Record<string, unknown>) => string;
   parseCorpus: (jsonl: string) => { meta: Record<string, unknown> | null; records: Corpus["records"] };
   decide: (command: string) => boolean;
+  countUsageErrors: (jsonl: string, isTool?: (program: string) => boolean) => Map<string, number>;
 };
 
 // Credential-shaped values, assembled so no literal looks like a real secret.
@@ -436,5 +437,50 @@ describe("guard/replay-corpus: the committed corpus", () => {
       }
       expect(wrong).toEqual([]);
     });
+  });
+});
+
+describe("guard/replay-corpus: usage errors", () => {
+  const use = (id: string, command: string): string =>
+    JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name: "Bash", input: { command } }] } });
+  const result = (id: string, text: string): string =>
+    JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: text.startsWith("Exit code"), content: text }] } });
+  const tools = new Set(["issue-get", "pr-get"]);
+  const count = (lines: string[]): Record<string, number> => Object.fromEntries(tool.countUsageErrors(lines.join("\n"), (p) => tools.has(p)));
+
+  it("counts a Claude result with exit code 2, per tool", () => {
+    expect(count([use("a", "issue-get"), result("a", "Exit code 2\nUsage: issue-get N"), use("b", "issue-get 5"), result("b", "Exit code 2\nbad"), use("c", "pr-get 1"), result("c", "Exit code 2\nbad")])).toEqual({ "issue-get": 2, "pr-get": 1 });
+  });
+
+  it("ignores other exit codes, successes and programs that are not workspace tools", () => {
+    expect(count([use("a", "issue-get 1"), result("a", "Exit code 1\nnot found"), use("b", "issue-get 2"), result("b", "title: x"), use("c", "grep x y"), result("c", "Exit code 2\nbad")])).toEqual({});
+  });
+
+  it("counts a Copilot completion with exit code 2", () => {
+    const start = JSON.stringify({ type: "tool.execution_start", data: { toolCallId: "k1", toolName: "bash", arguments: { command: "pr-get" } } });
+    const done = (code: number): string => JSON.stringify({ type: "tool.execution_complete", data: { toolCallId: "k1", shellExecution: { exitCode: code } } });
+    expect(count([start, done(2)])).toEqual({ "pr-get": 1 });
+    expect(count([start, done(0)])).toEqual({});
+  });
+
+  it("does not attribute a chain's exit code to any one of its commands", () => {
+    expect(count([use("a", "issue-get 1 && pr-get 2"), result("a", "Exit code 2\nbad")])).toEqual({});
+  });
+
+  it("skips a result with no recorded command, and malformed lines", () => {
+    expect(count(["not json", result("zz", "Exit code 2\nbad")])).toEqual({});
+  });
+
+  it("the command line prints counts only: no command text and no output", () => {
+    const dir = mkdtempSync(join(tmpdir(), "usage-errors-"));
+    try {
+      writeFileSync(join(dir, "s.jsonl"), `${[use("a", "issue-get SECRETARG"), result("a", "Exit code 2\nSECRETOUT")].join("\n")}\n`);
+      const r = spawnSync("node", [join(GUARD_DIR, "replay-corpus.ts"), "usage-errors", dir], { encoding: "utf8" });
+      expect(r.status).toBe(0);
+      expect(r.stdout).toMatch(/^\s+1  issue-get$/m);
+      expect(r.stdout + r.stderr).not.toMatch(/SECRET/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

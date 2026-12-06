@@ -38,9 +38,9 @@ unset PROVIDER_NAME AZURE_DEVOPS_ORG AZURE_DEVOPS_PROJECT
 DEVENV_TOOLS="$(devenv_resolve_tools_root "${BASH_SOURCE[0]}")"
 export DEVENV_TOOLS
 
-# Worker-pool controls: default = all cores, capped for sanity;
+# Worker-pool controls: default = all cores, capped (matches vitest.config.ts maxWorkers);
 # --sequential falls back to a single worker.
-readonly MAX_PARALLEL_JOBS=8
+readonly MAX_PARALLEL_JOBS=4
 # Declare and assign separately (SC2155): a combined readonly assignment would
 # mask nproc's exit status instead of falling back to 2.
 DEFAULT_PARALLEL_JOBS="$(nproc 2>/dev/null || echo 2)"

@@ -279,9 +279,6 @@ function detectMajorBumps(before: Snapshot, after: Snapshot): { hasMajor: boolea
 // ── Main ─────────────────────────────────────────────────────────────────
 
 function main(): void {
-  requireCommandOrExit("git", undefined, EXIT_GENERAL_ERROR);
-  requireCommandOrExit("dotnet", undefined, EXIT_GENERAL_ERROR);
-
   let repoDir = "";
   let updateBranch = DEFAULT_UPDATE_BRANCH;
   let dryRun = false;
@@ -330,6 +327,10 @@ function main(): void {
     console.error("Use --help for usage information");
     process.exit(EXIT_MISUSE);
   }
+
+  // After argument parsing, so --help and usage errors never depend on the toolchain being installed.
+  requireCommandOrExit("git", undefined, EXIT_GENERAL_ERROR);
+  requireCommandOrExit("dotnet", undefined, EXIT_GENERAL_ERROR);
 
   // Resolved once, here: the per-repo steps below change directory.
   if (postUpdate !== "") {

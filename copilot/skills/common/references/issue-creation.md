@@ -28,14 +28,14 @@ If the user says no, skip to session wrap-up.
    - Note the new issue number.
    - Apply the [Artifact Identity Convention](../../_conventions.md#artifact-identity-convention) — ensure file has `doc_id: <value>` in first 256 characters.
    - Write the document to `.local-artifacts/tmpN.md` (next free number).
-   - `issue-artifact-upsert --issue <N> --body-file <that-file>`
+   - Publish the file with `issue-artifact-upsert` for issue `<N>`
    - Surface the issue URL.
 
    **If posting to an existing issue:**
    - If the issue may already host one or more artifacts of the same type, resolve the canonical artifact first with `issue-artifact-select` or `issue-artifact-list`, then load it with `issue-artifact-get` before regenerating or republishing.
    - Apply the [Artifact Identity Convention](../../_conventions.md#artifact-identity-convention) — ensure file has `doc_id: <value>` in first 256 characters.
    - Write the document to `.local-artifacts/tmpN.md` (next free number).
-   - `issue-artifact-upsert --issue <N> --body-file <that-file>`
+   - Publish the file with `issue-artifact-upsert` for issue `<N>`
    - If upsert reports a duplicate `doc_id` conflict, stop and ask the user which comment ID to keep as canonical.
    - Surface the issue URL.
 

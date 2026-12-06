@@ -23,7 +23,7 @@ function usage(): never {
 
 Parse a Plan-*.md (or Implementation_plan-*.md) deterministically.
 
-Modes:
+Modes (exactly one per invocation; two is a usage error, exit 2):
     --structure  (default) Phases with tasks and completion state:
                  {phases:[{number,title,start_line,tasks:[{id,text,done}]}],
                  acs:[{id,text,done}]}

@@ -178,7 +178,7 @@ Run `skill-orient` (read-only JSON: active plan + census, scoped TODO markers, s
 
 ### 0b. Scoped-TODO discovery (required)
 
-Run `devenv-marker-check --todo-report <working-scope>` (target repo, plan-affected paths; see [`_tools-reference.md`](../_tools-reference.md)). Every reported TODO is a prior session's cross-plan message: surface each as a session constraint in chat (file + condition), and honor it or explicitly resolve it with the user before the affected file is touched. A TODO whose condition is already satisfied is removed in the same pass; a TODO flagged as missing its discharge condition is resolved with the user in the same pass.
+Run `devenv-marker-check --todo-report` over the working scope (target repo, plan-affected paths; see [`_tools-reference.md`](../_tools-reference.md)). Every reported TODO is a prior session's cross-plan message: surface each as a session constraint in chat (file + condition), and honor it or explicitly resolve it with the user before the affected file is touched. A TODO whose condition is already satisfied is removed in the same pass; a TODO flagged as missing its discharge condition is resolved with the user in the same pass.
 
 ### 0c. Resuming or returning after a gap?
 
@@ -216,10 +216,10 @@ Ask, if not provided: issue number? Path to a plan file? Ad-hoc (no plan)? A `/d
 
 1. Check for a local `Plan-issue-<N>-*.md` under the target repo's `.local-artifacts/` first — if one exists and the user wants that exact working copy, use it. Check by direct `ls`/`test -f` of the canonical path or via `skill-orient` (step 0's output already reports the active plan path) — never by workspace search alone: `.local-artifacts/` is gitignored and invisible to default search, so an empty search result is *unknown*, not *absent* (see the one-probe rule in the [standard local markdown folder](../_conventions.md#standard-local-markdown-folder-local-artifacts)).
 2. Otherwise resolve artifact identity:
-   - If the user provided `doc_id`, use `issue-artifact-select --issue <N> --doc-id <DOC_ID>`.
-   - If not, try `issue-artifact-select --issue <N> --artifact-type plan`.
-   - If ambiguous, list candidates via `issue-artifact-list --issue <N> --artifact-type plan --pretty` and ask the user which `doc_id` to use.
-3. `mkdir -p <repo-root>/.local-artifacts` (if not already present), then fetch the selected artifact via `issue-artifact-get --issue <N> --doc-id <DOC_ID> --write-body <repo-root>/.local-artifacts/$(next-id --pattern 'Plan-issue-<N>-{N}.md' --dir <repo-root>/.local-artifacts --filename)` (the directory prefix is required — `next-id --filename` returns a bare filename, and the prefix keeps the write cwd-independent) (next free suffix, never overwrite) — the tool writes the raw markdown directly; use the `header` field in its output for metadata checks.
+   - If the user provided `doc_id`, use `issue-artifact-select` with that `--doc-id`.
+   - If not, try `issue-artifact-select` for issue `<N>` with `--artifact-type plan`.
+   - If ambiguous, list candidates via `issue-artifact-list` (`--artifact-type plan`) and ask the user which `doc_id` to use.
+3. `mkdir -p <repo-root>/.local-artifacts` (if not already present), then fetch the selected artifact with `issue-artifact-get` (`--doc-id <DOC_ID>`), writing the body to `<repo-root>/.local-artifacts/$(next-id --pattern 'Plan-issue-<N>-{N}.md' --dir <repo-root>/.local-artifacts --filename)` (the directory prefix is required — `next-id --filename` returns a bare filename, and the prefix keeps the write cwd-independent) (next free suffix, never overwrite) — the tool writes the raw markdown directly; use the `header` field in its output for metadata checks.
 4. **Work exclusively from the local file** — record its workspace-relative path as `<plan_file>` for `markdown-plan-complete-task` calls. Keep the selected `<DOC_ID>` in session context; all issue publication updates must target the same artifact comment.
 5. Record the target repo root in session context and run all repo-scoped tooling from that directory for the rest of the session segment.
 
@@ -231,14 +231,14 @@ If a plan file is used, determine whether there is an associated issue for artif
 2. Else, if filename matches `Plan-issue-<N>-*.md`, infer `<N>`.
 3. If an issue number is known, resolve the artifact identity for sync:
    - If the plan header has non-empty `doc_id`, use that as the target identity — read it via `artifact-header <plan_file> --field doc_id` (never hand-parse the header).
-   - Otherwise run `issue-artifact-select --issue <N> --artifact-type plan`; if ambiguous, list candidates and ask the user to choose `doc_id`.
+   - Otherwise run `issue-artifact-select` with `--artifact-type plan`; if ambiguous, list candidates and ask the user to choose `doc_id`.
 4. Record associated `<N>` and `<DOC_ID>` in session context for subsequent sync steps.
 
 For either GH-issue or plan-file entry paths, explicitly set terminal working directory to the target repo root before any wrapper/CLI/tool command block.
 
 When associated `<N>` + `<DOC_ID>` are known, run a **one-time artifact freshness check at session start** (not at each phase end):
 
-1. Fetch the current artifact once via `issue-artifact-get --issue <N> --doc-id <DOC_ID> --write-body /tmp/artifact-fresh.md`.
+1. Fetch the current artifact once via `issue-artifact-get`, writing the body to `/tmp/artifact-fresh.md`.
 2. Compare with the local `<plan_file>` via `diff /tmp/artifact-fresh.md <plan_file>` — identical output means fresh; any difference is drift to review (the `header.updated_at_utc` field in the tool output shows when the remote was last republished).
 3. If materially different, reconcile before starting execution (ask user whether to adopt remote, keep local, or merge).
 
@@ -839,7 +839,7 @@ Ticks happen at fixed, deterministic points in the handoff protocol — not at e
 
 **Tick-then-stop.** A user-issued hard stop does not defer ticks: work completed and verified before the stop gets ticked before the turn ends, and pending plan deltas are written or explicitly listed — see the shared [stop protocol](../_conventions.md#stop-protocol-shared). The duty survives skill switches: an incoming execution skill owes the protocol's pending actions as first business.
 
-In both cases: run `markdown-plan-complete-task <task_number>... [<plan_file>]` in a terminal — multiple task numbers can be passed in a single call. The plan file is optional if run from the plan's directory; pass it explicitly otherwise. Note briefly alongside the handback or review: *"✅ Ticked 3.1."* Do not batch to end of session. To reopen: `markdown-plan-complete-task --uncomplete <task_number>... [<plan_file>]` in a terminal — only valid for tasks ticked in the current handback cycle; for anything from a prior session, add a new task instead.
+In both cases: run `markdown-plan-complete-task` with the task numbers in a terminal — multiple task numbers can be passed in a single call. The plan file is optional if run from the plan's directory; pass it explicitly otherwise. Note briefly alongside the handback or review: *"✅ Ticked 3.1."* Do not batch to end of session. To reopen: `markdown-plan-complete-task --uncomplete` with the task numbers in a terminal — only valid for tasks ticked in the current handback cycle; for anything from a prior session, add a new task instead.
 
 This is the only plan edit the AI makes without prior confirmation. Everything else — new tasks, structural changes, wording — follows the Draft → show → confirm → write convention above.
 
@@ -858,7 +858,7 @@ For this immediate revision sync:
 
 1. Confirm with the user.
 2. Run the pre-upsert lint gate: `plan-parse <path> --lint --require-header` — errors block the sync until fixed; only an explicit user acceptance of a documented deviation bypasses.
-3. Run `issue-artifact-upsert --issue <N> --body-file <path>`.
+3. Publish the file with `issue-artifact-upsert` for issue `<N>`.
 
 If there is an associated issue + plan artifact identity (`<N>` + `<DOC_ID>`), sync that artifact comment at the end of each phase. **Do this proactively as part of declaring the phase complete — don't wait for the user to ask.**
 
@@ -872,7 +872,7 @@ Once the plan is accurate (or the user declines):
 
 1. Confirm with the user.
 2. Run the pre-upsert lint gate: `plan-parse <path> --lint --require-header` — errors block the sync until fixed (explicit user acceptance of a documented deviation is the only bypass); warnings surface for awareness.
-3. Run `issue-artifact-upsert --issue <N> --body-file <path>` to update the same artifact comment. Tool automatically extracts `doc_id` from the file header.
+3. Publish the file with `issue-artifact-upsert` for issue `<N>` to update the same artifact comment. Tool automatically extracts `doc_id` from the file header.
 
 Do not sync mid-phase **except** for the immediate sync required after a material/structural plan revision. If the session ends mid-phase, offer to sync whatever tasks were completed.
 
@@ -909,7 +909,7 @@ Pairing-specific notes:
 1. Draft the comment / issue text.
 2. Show it in chat.
 3. Wait for explicit *"yes"*.
-4. Run `issue-comment <N> --body-file <path>` (or `--body` for a one-liner) / `issue-create ...`.
+4. Post it with `issue-comment` (or file it with `issue-create`).
 
 ## Ad-Hoc Mode (no plan)
 
@@ -1001,7 +1001,7 @@ When the user signals end of session (or a phase boundary that suggests a natura
 6. **Architectural deviations discovered during execution:** if the session revealed that an upstream design artifact is wrong (a blueprint boundary didn't survive contact with the codebase, a specification item proved unmeasurable), offer to file an **upstream-impact issue** in the planning repo per the [upstream-impact filing recipe](../_shared/references/protocol-common.md#upstream-impact-filing).
 7. **Knowledge distillation (explicit request only).** Following the shared [knowledge distillation protocol](../common/references/knowledge-distillation-protocol.md): when the user explicitly asks to distill this session or calls out a specific point to add, scan for organization-specific implementation lessons (where things are wired in this org's repos, idioms of its libraries, enforced conventions — not procedural workflow rules), summarize the candidates in chat with their proposed target files, and let the user approve before anything is written to `repos/docs.copilot-knowledge`. The user reviews and commits. Never offer distillation unprompted. The same request also covers general knowledge discovered this session (emerging practices, engineering patterns) — those follow the [knowledge extraction protocol](../common/references/knowledge-extraction-protocol.md) into the `candidates/` area instead of the main body.
 8. Offer to post a status comment on the issue (if applicable) — show the draft, wait for confirmation. When a plan file backs the work, the draft ends with the `Progress:` snapshot line (see [issue artifact sync](#issue-artifact-sync)): `Progress: <done>/<total> tasks (<pct>%), phase <n> of <N> — <YYYY-MM-DD>`, values from `plan-parse --census`, never hand-counted.
-9. **Offer to retire local working copies** (y/n, never auto-delete): when the plan (or any other issue artifact used this session) was synced via `issue-artifact-upsert` and the session's work on it is done, run `artifact-clean -l <repo>` to inventory `.local-artifacts/` by family, offer deletion (ephemeral `tmpN.md` needs no confirmation; working copies and session memory do), and delete on approval via `artifact-clean`. If the user keeps them (work continues next session), leave them in `.local-artifacts/`; `/devenv-open-pr` may offer cleanup at PR time but never requires it.
+9. **Offer to retire local working copies** (y/n, never auto-delete): when the plan (or any other issue artifact used this session) was synced via `issue-artifact-upsert` and the session's work on it is done, run `artifact-clean` to inventory `.local-artifacts/` by family, offer deletion (ephemeral `tmpN.md` needs no confirmation; working copies and session memory do), and delete on approval via `artifact-clean`. If the user keeps them (work continues next session), leave them in `.local-artifacts/`; `/devenv-open-pr` may offer cleanup at PR time but never requires it.
 10. **Ending mid-plan (phases remain):** update the pair's section in the session coordination registry (`session-state-<plan-stem>.md` under the repo's `.local-artifacts/`, per the [shared contract](../common/references/session-coordination.md)) with current chunk, partial intent, working-tree provenance, and any live debate — then say so in one line. The plan holds task state; the registry holds what the plan can't. If the user wants a human-visible record too, offer the status comment (step 8) instead — never a separate handoff document.
 11. Suggest a starting point for the next session. The registry section (if written) is the next session's orientation input — 0b reads it before anything else.
 

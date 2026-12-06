@@ -26,7 +26,7 @@ Link display paths follow the [hotspot link location rule](../../_conventions.md
 
 Marker rules:
 
-- `file=` is **repo-relative** (as shown in the PR diff — what `pr-review-comment --file` expects) and carries no prefix; it usually differs from the display link above it.
+- `file=` is **repo-relative** (as shown in the PR diff — what `pr-review-comment` expects as its file argument) and carries no prefix; it usually differs from the display link above it.
 - `side=` is `RIGHT` (default — new content) or `LEFT` (original content).
 - **Postable sections** (get markers): Blocker, Concern, Nit, Praise, TODO/FIXME, and ephemeral-artifact findings. **Summary-only sections** (no markers): Summary, Missing tests, Questions for the author, and Closing — these are not single-line findings and ride in the top-level summary comment instead.
 - One marker per bullet, directly under it. For a multi-line finding use the first line and note the range in prose.

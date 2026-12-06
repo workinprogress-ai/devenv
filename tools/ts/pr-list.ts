@@ -19,7 +19,7 @@ import { authStatusOk } from "../lib/providers/facade/urls.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "pr-list.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "pr-list.ts", ".ts");
 
 const DEFAULT_FIELDS = "number,title,state,isDraft,headRefName,baseRefName,author,labels,createdAt,updatedAt,url";
 
@@ -41,7 +41,6 @@ Filters:
     --head BRANCH               Filter by source branch
     --limit N                   Max number of PRs to return (default: 30)
 
-Environment Variables:
 ${usageEnvBlock()}
 
 Examples:

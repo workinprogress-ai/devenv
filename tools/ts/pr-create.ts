@@ -19,7 +19,7 @@ import { logError } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { gitCheck, gitInherit, wipRangeGuard } from "../lib/core/git.ts";
-import { toolCli } from "../lib/core/cli.ts";
+import { toolCli, usageEnvBlock } from "../lib/core/cli.ts";
 import { conventionalCommitsOk } from "../lib/core/commit-format.ts";
 import { checkTargetRepo, providerRepoTarget, requireRepoTarget } from "../lib/providers/provider-core.ts";
 import { prsCreate, prsList } from "../lib/providers/facade/prs.ts";
@@ -31,7 +31,7 @@ import { signalPrEventsForPr } from "../lib/domain/events.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "pr-create.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "pr-create.ts", ".ts");
 
 function usage(): never {
   // Help is requested output: stdout, exit 0.
@@ -55,6 +55,8 @@ function usage(): never {
   console.log("  -v, --version        Show version information and exit");
   console.log("  -V, --verbose        Enable verbose output (debug logging)");
   console.log("  --devenv             Safety override for devenv-repo operations");
+  console.log("");
+  console.log(usageEnvBlock());
   process.exit(0);
 }
 

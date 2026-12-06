@@ -17,7 +17,7 @@ import { logError } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { gitCheck, gitInherit } from "../lib/core/git.ts";
-import { toolCli } from "../lib/core/cli.ts";
+import { toolCli, usageEnvBlock } from "../lib/core/cli.ts";
 import { providerRepoTarget, requireRepoTarget } from "../lib/providers/provider-core.ts";
 import { prsCreate } from "../lib/providers/facade/prs.ts";
 import { extractUrl } from "../lib/providers/facade/urls.ts";
@@ -25,7 +25,7 @@ import { extractUrl } from "../lib/providers/facade/urls.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "pr-create-for-review.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "pr-create-for-review.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} <PR_DESCRIPTION> [REPO_DIR] [FROM_COMMIT] [TO_COMMIT]
@@ -42,7 +42,9 @@ Arguments:
 
 Options:
     -h, --help        Show this help and exit
-    -v, --version     Show version information and exit`);
+    -v, --version     Show version information and exit
+
+${usageEnvBlock()}`);
   process.exit(0);
 }
 

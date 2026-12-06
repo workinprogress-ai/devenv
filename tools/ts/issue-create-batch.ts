@@ -23,7 +23,7 @@ import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logDebug, logError, logInfo } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { issueNumberFromRef } from "../lib/domain/issues/refs.ts";
 import { childOfMap } from "../lib/domain/issues/types.ts";
 import { providerRepoTarget, requireRepoTarget } from "../lib/providers/provider-core.ts";
@@ -33,7 +33,7 @@ import { spawnSync } from "node:child_process";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.1.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-create-batch.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-create-batch.ts", ".ts");
 
 function showUsage(): never {
   const s = SCRIPT_NAME;
@@ -99,6 +99,8 @@ defaults:
     project: "Q3 2026"
     body: "Default body"
     body_file: "path/to/default-body.md"
+
+${usageEnvBlock()}
 
 Examples:
         ${s} --issue "Feature A" --type Feature

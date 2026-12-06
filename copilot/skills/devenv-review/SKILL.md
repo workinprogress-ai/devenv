@@ -31,8 +31,8 @@ If the user wants the AI to *write* or refactor code, use `/devenv-pair`, or `/d
 
 The user provides one of:
 
-- **A PR number** — e.g. `123`. Fetch via `pr-get N --pretty` (title, body, base/head refs, author, labels, draft state). Fetch the diff via `pr-diff N`.
-- **Two refs** — e.g. `--base master --head my-feature`. Use `pr-diff --base BASE --head HEAD`. This is the preferred mode for pre-PR branch reviews.
+- **A PR number** — e.g. `123`. Fetch via `pr-get` (title, body, base/head refs, author, labels, draft state). Fetch the diff via `pr-diff`.
+- **Two refs** — e.g. `--base master --head my-feature`. Use `pr-diff` with `--base` and `--head`. This is the preferred mode for pre-PR branch reviews.
 - **Nothing** — ambiguous: resolve by what the working tree shows. **Uncommitted changes present** (staged or unstaged) → propose **uncommitted-diff mode** (diff of HEAD vs working tree + index, via `git diff HEAD`): "You have uncommitted changes — review those (for commit), or the branch vs default?" via structured interview; proceed on answer. **Clean tree** → default to current-branch-vs-default mode (announce it). `/devenv-commit branch` or a branch name given → branch mode, no ask.
 - **A tour ledger** — a `tour-ledger-<topic>.md` the user names, or one detected by source match. Detect-and-ask, verification and citation follow the [tour ledger handoff](../common/references/tour-ledger-handoff.md): a plan-backed ledger's findings enter the plan-encoded fold-in, a PR-backed ledger's findings the posting path below, each through this skill's own gates.
 - **`--plan <path>`** — plan-encoded review: the plan being executed encodes a dedicated Review phase. The diff source is still auto-detected (PR / refs / default); the plan file supplies the fold-in target. The path may be omitted — see the detection ladder in step 8.
@@ -54,7 +54,7 @@ When a review completes with changes merged or approved-for-merge, signal `workf
 ### 1. Load context
 
 - For PR mode: capture title, body, author, labels, draft status, base/head refs.
-- For all modes: get the changed file list (`pr-diff --name-only` or `git diff --name-only`).
+- For all modes: get the changed file list (`pr-diff` in its names-only form, or `git diff --name-only`).
 - Get the unified diff. If the diff exceeds ~1500 changed lines, warn the user and ask whether to proceed or narrow scope (e.g. specific files).
 - If PR is in draft state, note it in the summary but proceed (drafts are valid review targets when explicitly requested).
 
@@ -143,14 +143,14 @@ When the user says post:
 
 1. Re-read the saved file (the edited version is the source of truth — never post from memory or from what was printed to chat).
 2. Parse remaining `@post:` markers; strip the marker comments from all bodies.
-3. For each marker: `pr-review-comment <PR> --file <repo-relative-path> --line <N> --body-file <extracted-body>` — one standalone inline thread per finding, each with its own thread URL in the output. Re-confirm with the user before the batch if the count exceeds ~8, or use `--dry-run` on any finding whose path/line looks stale relative to the current diff.
-4. **Summary comment is the user's discretion:** if the file still contains a top-level Summary section, offer to post it via `pr-comment <PR> --body-file` (extracted, minus findings — the inline threads carry those); if the user deleted it, skip. Same confirm-first rule.
+3. For each marker: `pr-review-comment` with the file, line and extracted body — one standalone inline thread per finding, each with its own thread URL in the output. Re-confirm with the user before the batch if the count exceeds ~8, or use `--dry-run` on any finding whose path/line looks stale relative to the current diff.
+4. **Summary comment is the user's discretion:** if the file still contains a top-level Summary section, offer to post it via `pr-comment` (extracted, minus findings — the inline threads carry those); if the user deleted it, skip. Same confirm-first rule.
 5. Report back the list of posted thread URLs (and summary-comment URL if posted). Failures are surfaced individually — one failed thread does not abort the batch; ask whether to retry.
 6. Offer to retire the file (y/n) per the standard local-markdown retirement rule — the PR now carries the findings.
 
 **Inline posting requires PR mode.** Review threads attach to a PR diff; branch-diff mode (two refs / no-args) can only offer the top-level summary comment via `pr-comment`. The `@post` markers are still written in branch mode — they activate if the branch later becomes a PR and the review is re-run.
 
-Tooling: inline threads are created via `pr-review-comment PR --file PATH --line N --body TEXT|--body-file FILE [--side RIGHT|LEFT]` (standalone — no pending review object needed), read via `pr-threads-get`, replied to via `pr-thread-reply`.
+Tooling: inline threads are created via `pr-review-comment` (standalone — no pending review object needed), read via `pr-threads-get`, replied to via `pr-thread-reply`.
 
 ### 8. Plan-encoded review (`--plan <path>`, path optional)
 
@@ -176,7 +176,7 @@ Announce which plan was resolved before reviewing.
 1. **Summary + local artifact.** Write the full findings report to the `.local-artifacts/tmpN.md` working file (mandatory — the user's reviewable record) and present every finding's **number**, severity, and file:line in chat as a one-liner, pointing to the file for full detail; the fold-in interview proposes approvals **by finding number** (F1…Fn, per the shared protocol's numbering rule). The file is the durable round record; the user may edit findings there directly.
 2. **Fold-in interview.** Then run the set-approval interview via `vscode_askQuestions`: propose the approved findings as plan-task encodings (blockers, concerns, missing tests; nits only when the user opts in — praise never folds in). The user approves, edits, or rejects the proposed set. If the user stops the interview, they may edit the working file directly and tell you to restart the fold-in from the edited file — never fold from memory when they have stopped to edit.
 3. **Edit the plan.** Apply only the approved encodings to the plan file as new tasks in the plan's Review phase, using the plan's normal numeric task numbering (e.g. `4.2`, `4.3` — the Review phase is an ordinary phase; its number is whatever position it holds; new tasks take the next free number **below the phase's reserved `.100+` gate range** — the gate/closeout tasks, which never move or renumber; when the phase had already closed, uncheck its gate tasks so they re-execute over the new work — gate reopen is how a closed phase re-closes). Carry the round number in the task title (`Review round 2: fix X`) or a round-summary task, never in the task ID — plan tooling (`plan-parse`, `markdown-plan-complete-task`) only accepts dotted numeric IDs. Each task gets `Files:` where applicable, `depends on` where needed, and an `Additional context:` bullet citing the finding (file:line, severity). Mark each folded finding's origin in the round record (folded / rejected with reason).
-4. **Issue-backed sync.** If the plan was published as an issue artifact comment, offer to re-upsert: run `plan-parse <path> --lint --require-header` first (errors block), then `issue-artifact-upsert --issue <N> --body-file <path>` on explicit confirmation.
+4. **Issue-backed sync.** If the plan was published as an issue artifact comment, offer to re-upsert: run `plan-parse <path> --lint --require-header` first (errors block), then `issue-artifact-upsert` for issue `<N>` on explicit confirmation.
 5. **Convergence decision.** Compute the round's yield and present it (rejected findings per the exclusion rule above do not count). The cycle repeats only with the user's permission in both directions — it is never self-terminated:
    - **Below the bar** — any non-rejected Blocker, or ≥ 5 non-rejected Concerns: offer the next round (recommended; next round re-runs on the updated cumulative diff).
    - **Converged** — 0 Blockers and ≤ 4 Concerns: recommend closing the Review phase in the plan (tick the round's tasks, record the yield summary and decision, and cite the round's findings working file `.local-artifacts/tmpN.md` in the summary so the findings stay findable), and offer another round anyway if the user wants deeper assurance — their explicit choice.

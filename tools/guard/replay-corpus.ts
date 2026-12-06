@@ -24,6 +24,8 @@
 //   compare [PATH...]                judge each raw command and its scrubbed form and
 //                                    report where they differ, without printing raw text
 //   scan FILE                        run the secret scan over a file
+//   usage-errors [PATH...]           count workspace tool invocations that ended in a misuse exit
+//                                    (code 2), per tool: names and counts only
 // PATH is a transcript file or a directory searched for *.jsonl; with none given the
 // local Claude and Copilot session folders are used.
 //
@@ -39,6 +41,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { RunOptions } from "./engine.ts";
 import type * as EngineModule from "./engine.ts";
+import type { Invocation, ParseResult } from "./parse.ts";
 
 const require = createRequire(import.meta.url);
 
@@ -98,6 +101,69 @@ export function extractCommands(text: unknown): TerminalCommand[] {
     }
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Usage errors
+// ---------------------------------------------------------------------------
+
+/** The exit code a workspace tool returns for a misuse of its command line. */
+const MISUSE_EXIT = 2;
+
+/**
+ * Per workspace tool, how many invocations in a transcript ended with a misuse exit (code 2).
+ * A result is matched to its command through the tool-call id, in both the Claude and the Copilot
+ * shapes. Only a command that is a single invocation counts, because the exit code of a chain does
+ * not say which of its commands failed. The return value holds tool names and counts: no command
+ * text and no output line ever leaves this function.
+ */
+export function countUsageErrors(text: unknown, isTool: (program: string) => boolean = isWorkspaceTool): Map<string, number> {
+  const pending = new Map<string, string>();
+  const counts = new Map<string, number>();
+  const settle = (id: unknown, exitCode: number | null): void => {
+    if (typeof id !== "string") return;
+    const command = pending.get(id);
+    pending.delete(id);
+    if (command === undefined || exitCode !== MISUSE_EXIT) return;
+    const { invocations } = require("./parse.ts").parseCommand(command) as ParseResult;
+    const only = invocations.length === 1 ? (invocations[0] as Invocation).program : null;
+    if (only !== null && isTool(only)) counts.set(only, (counts.get(only) ?? 0) + 1);
+  };
+  for (const line of String(text).split("\n")) {
+    if (line.trim() === "") continue;
+    let d: unknown;
+    try {
+      d = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!isObject(d)) continue;
+    const message = d["message"];
+    const content: unknown[] = isObject(message) && Array.isArray(message["content"]) ? message["content"] : [];
+    for (const c of content) {
+      if (!isObject(c)) continue;
+      if (c["type"] === "tool_use" && c["name"] === "Bash" && isObject(c["input"]) && typeof c["input"]["command"] === "string" && typeof c["id"] === "string") pending.set(c["id"], c["input"]["command"]);
+      if (c["type"] === "tool_result") {
+        const m = typeof c["content"] === "string" ? /^Exit code (\d+)/.exec(c["content"]) : null;
+        settle(c["tool_use_id"], m === null ? 0 : Number(m[1]));
+      }
+    }
+    const data = d["data"];
+    if (!isObject(data)) continue;
+    if (d["type"] === "tool.execution_start" && TERMINAL_TOOLS.has(data["toolName"]) && isObject(data["arguments"]) && typeof data["arguments"]["command"] === "string" && typeof data["toolCallId"] === "string") {
+      pending.set(data["toolCallId"], data["arguments"]["command"]);
+    }
+    if (d["type"] === "tool.execution_complete") {
+      const shell = data["shellExecution"];
+      settle(data["toolCallId"], isObject(shell) && typeof shell["exitCode"] === "number" ? shell["exitCode"] : null);
+    }
+  }
+  return counts;
+}
+
+/** The depth-1 entries of the workspace's tools folder: every command an agent can call by bare name. */
+function isWorkspaceTool(program: string): boolean {
+  return existsSync(join(import.meta.dirname, "..", program)) && !program.includes("/");
 }
 
 // ---------------------------------------------------------------------------
@@ -491,6 +557,7 @@ function usage(): void {
   process.stdout.write(`Usage: replay-corpus.ts extract [--out FILE] [--word REGEX]... [--repos-dir DIR]... [PATH...]
        replay-corpus.ts compare [--word REGEX]... [--repos-dir DIR]... [PATH...]
        replay-corpus.ts scan [--word REGEX]... [--repos-dir DIR]... FILE
+       replay-corpus.ts usage-errors [PATH...]
 
 Build, compare and scan the command guard's replay corpus. Reads transcripts
 read-only; only scrubbed text is ever written or printed. With no PATH, the local
@@ -501,6 +568,8 @@ Claude (~/.claude/projects) and Copilot (~/.copilot/session-state) folders are u
   compare   judge each raw command and its scrubbed form with the engine and report
             where the decisions differ, plus every denied command (scrubbed).
   scan      run the secret scan over FILE; exit 1 when it finds anything.
+  usage-errors  count, per workspace tool, the invocations that ended with a misuse
+            exit (code 2). Prints tool names and counts only, never a command or output.
 
   The local git identity (each part of user.name, the local part of user.email) is
   always blanked and scanned for.
@@ -519,6 +588,14 @@ function main(argv: string[]): number {
   const arg = (i: number): string => rest[i] ?? "";
   if (cmd === undefined || cmd === "--help" || cmd === "-h") {
     usage();
+    return 0;
+  }
+  if (cmd === "usage-errors") {
+    const total = new Map<string, number>();
+    for (const f of collect(rest)) for (const [tool, n] of countUsageErrors(readFileSync(f, "utf8"))) total.set(tool, (total.get(tool) ?? 0) + n);
+    const rows = [...total].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    for (const [tool, n] of rows) process.stdout.write(`${String(n).padStart(5)}  ${tool}\n`);
+    process.stdout.write(`${rows.reduce((a, r) => a + r[1], 0)} usage error(s) across ${rows.length} tool(s)\n`);
     return 0;
   }
   if (cmd === "scan") {

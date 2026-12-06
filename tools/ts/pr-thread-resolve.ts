@@ -19,7 +19,7 @@ import { authStatusOk } from "../lib/providers/facade/urls.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "pr-thread-resolve.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "pr-thread-resolve.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} THREAD_ID [OPTIONS]
@@ -37,7 +37,6 @@ Arguments:
 Options:
 ${usageCommonFlags()}
 
-Environment Variables:
 ${usageEnvBlock()} (not needed —
                                 thread IDs are globally unique)
 

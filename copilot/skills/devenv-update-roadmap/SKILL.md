@@ -53,7 +53,7 @@ A STEP may link **one or more issues** (canonical `org/repo#N`, one per line und
 | 5 | All closed without merge | ❌ Cancelled |
 
 **Plan progress annotation.** When a linked issue has a plan artifact
-(`issue-artifact-select --issue N --artifact-type plan`), run `plan-parse` on it
+(`issue-artifact-select` with `--artifact-type plan`), run `plan-parse` on it
 and append the annotation to the status line:
 
 ```
@@ -72,7 +72,7 @@ otherwise → not-started; all-closed-unmerged → cancelled.
 
 ### 1. Load and parse the roadmap
 
-- Pull the artifact to a session scratch copy: `issue-artifact-get --issue <N> --doc-id "$DOC_ID" --write-body <repo-root>/.local-artifacts/roadmap-sync.md` (see Inputs).
+- Pull the artifact to a session scratch copy: `issue-artifact-get` for `$DOC_ID`, writing the body to `<repo-root>/.local-artifacts/roadmap-sync.md` (see Inputs).
 - Run `roadmap-parse <scratch-copy>` to get per-step JSON (issues, dependencies, and the
   step's Status as written — `roadmap-parse` passes each step's existing **Status** line through
   and computes nothing; you derive the new status from issue and PR state below). For each `### STEP-NN: ...` heading, read the **Issues** field.
@@ -88,7 +88,7 @@ For each step that has a linked issue, run:
 issue-get <issue-number> --pretty
 ```
 
-`issue-get` returns the issue's open/closed state and labels — **not** merge state or linked PRs. Get merge state from `pr-get <PR_NUMBER>` (`mergeStateStatus`, `state`) after locating candidate PRs: list them with `pr-list --state all`, then `pr-get <PR_NUMBER>` each candidate and scan PR bodies for `Closes #N` / `Fixes #N` references (that is where closing keywords live — not in issue comments; `pr-list` does not return bodies).
+`issue-get` returns the issue's open/closed state and labels — **not** merge state or linked PRs. Get merge state from `pr-get` (`mergeStateStatus`, `state`) after locating candidate PRs: list them with `pr-list` (all states), then `pr-get` each candidate and scan PR bodies for `Closes #N` / `Fixes #N` references (that is where closing keywords live — not in issue comments; `pr-list` does not return bodies).
 
 Capture for each:
 
@@ -137,7 +137,7 @@ After computing both diffs (status changes + missing issues), surface them to th
 
 On approval, update the **Status** line of each affected step in the scratch copy — no revision-history entry; the issue comment's edit history records when the sync happened.
 
-Also update the parent epic body: re-run `issue-update <epic-number> --body-file <path>` with the regenerated task list, where `[ ]` becomes `[x]` for completed steps. Show the diff before applying. Then republish the roadmap artifact: `issue-artifact-upsert --issue <epic-number> --body-file <scratch-path>`. Before each republish, verify the working copy: all `### STEP-NN` headers present, step count unchanged from the published version, and anchor links resolve. When the roadmap uses a single tracking issue with an embedded checkbox ticker instead of an epic + child issues, the ticker body is the surface this step updates — artifact and ticker change in one pass.
+Also update the parent epic body: re-run `issue-update` on the epic with the regenerated task list, where `[ ]` becomes `[x]` for completed steps. Show the diff before applying. Then republish the roadmap artifact: `issue-artifact-upsert` for the epic. Before each republish, verify the working copy: all `### STEP-NN` headers present, step count unchanged from the published version, and anchor links resolve. When the roadmap uses a single tracking issue with an embedded checkbox ticker instead of an epic + child issues, the ticker body is the surface this step updates — artifact and ticker change in one pass.
 
 ### 6. (Optional) Create missing issues
 
@@ -164,10 +164,10 @@ Output a short summary:
 
 Uses existing tooling only:
 
-- `issue-get N --pretty` — fetch issue state and labels (not merge state or linked PRs)
+- `issue-get` — fetch issue state and labels (not merge state or linked PRs)
 - `pr-list` / `pr-get` — fetch PR state when needed
-- `issue-create --title <title> --body-file <path>` — create missing issues (resolve the target repo per the [repository targeting rules](../_shared/references/protocol-common.md#repository-targeting); [exact invocation](../_shared/references/protocol-common.md#issue-create))
-- `issue-update <N> --body-file <path>` — update parent epic body
+- `issue-create` — create missing issues (resolve the target repo per the [repository targeting rules](../_shared/references/protocol-common.md#repository-targeting))
+- `issue-update` — update parent epic body
 - `issue-artifact-select` / `issue-artifact-get` / `issue-artifact-upsert` — pull and republish the roadmap artifact
 
 Do **not** invent new commands. If a needed capability isn't in tooling, surface it to the user as a tooling gap and stop.

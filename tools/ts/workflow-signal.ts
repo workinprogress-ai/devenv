@@ -29,7 +29,7 @@ import { select } from "../lib/ui/prompts.ts";
 assertNodeFloor();
 
 const VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "workflow-signal");
+const SCRIPT_NAME = basename(process.argv[1] ?? "workflow-signal", ".ts");
 
 /** Entry-point root: real tools/internal by default; the
  * WORKFLOW_SIGNAL_TOOLS test seam overrides only where events are looked

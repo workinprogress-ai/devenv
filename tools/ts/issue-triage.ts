@@ -21,7 +21,7 @@ import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logError, logInfo, logWarn } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { checkTargetRepo, requireRepoTarget, providerRepoTarget } from "../lib/providers/provider-core.ts";
 import { issuesEdit } from "../lib/providers/facade/issues.ts";
 import { fireEvent } from "../lib/domain/issues/graph.ts";
@@ -29,7 +29,7 @@ import { fireEvent } from "../lib/domain/issues/graph.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-triage.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-triage.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} [OPTIONS]
@@ -52,6 +52,8 @@ CLI Apply Mode:
         --assignee USER     Add assignee
         --label NAME        Add a label (repeatable)
         --triage-complete   Fire the triage-complete event
+
+${usageEnvBlock()}
 `);
   process.exit(0);
 }

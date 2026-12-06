@@ -39,6 +39,13 @@ export interface CommandDescriptor {
   name: string;
   tier: CommandTier;
   note?: string;
+  /** Builtin only: one line saying what the tool is for, so an agent can find the tool that does a job.
+   *  Discovery data. A tool's call shape belongs to its `--help`, and the caution rationale to `note`. */
+  summary?: string;
+  /** Builtin only: `mutating` declares that calling the tool with no arguments does its real work. Every
+   *  other tool prints usage when called bare. A reviewed declaration, confirmed by reading the source;
+   *  the `--help` test never runs a tool bare, so it cannot verify this. */
+  "bare-call"?: "mutating";
   /**
    * Flag shapes where the provider declares the invocation provably demotes
    * to read-only (e.g. "--dry-run"). The declared tier is the ceiling: the
@@ -255,6 +262,13 @@ function descriptorProblem(d: CommandDescriptor): string | null {
   }
   if (d.route !== undefined && typeof d.route !== "string") return "route must be a string";
   if (d.egress !== undefined && typeof d.egress !== "boolean") return "egress must be true or false";
+  if (d.summary !== undefined && (typeof d.summary !== "string" || d.summary.trim() === "" || d.summary.includes("\n"))) {
+    return "summary must be one non-empty line";
+  }
+  if (d["bare-call"] !== undefined) {
+    if (d["bare-call"] !== "mutating") return "bare-call must be 'mutating' (the only exception; every other tool prints usage when called bare)";
+    if (d.tier === "read-only") return "bare-call: mutating contradicts a read-only tier";
+  }
   if (d.tier === "restricted") {
     if (!Array.isArray(d["restricted-to"]) || (d["restricted-to"] ?? []).length === 0) {
       return "restricted requires a non-empty restricted-to license — a license-less restricted is a prohibited command";

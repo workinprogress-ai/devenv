@@ -52,7 +52,7 @@ Classification rules:
 
 > **Powers are mode-scoped.** Verify mode runs under the aggressive-measures gate (below) — probes, instrumentation, consented code modification. Diagnose mode is read-oriented: trace, read, check history; no probes or instrumentation by default. When a diagnose stalls because read-only tracing hit its limit, escalate to aggressive measures as an **internal mode switch** — announce it, obtain consent under the same gate (the consent boundary travels with the measures, not the skill), then continue with runtime evidence.
 
-> **Scoped-TODO discovery (all modes, before investigation).** Run `devenv-marker-check --todo-report <target-scope>` before the hunt begins. Every reported TODO is a prior session's cross-plan message: surface it in chat and honor its condition — or explicitly resolve it with the user — before touching that file. A condition-satisfied TODO is removed in the same pass.
+> **Scoped-TODO discovery (all modes, before investigation).** Run `devenv-marker-check --todo-report` over the target scope before the hunt begins. Every reported TODO is a prior session's cross-plan message: surface it in chat and honor its condition — or explicitly resolve it with the user — before touching that file. A condition-satisfied TODO is removed in the same pass.
 
 > **Aggressive-measures gate, recovery-route rule, scope fence.** The hunter runs under the shared [Empowered-Investigation Gate](../common/references/empowered-investigation-gate.md): just-in-time consent outlining what/why, category announcement before destructive-class actions, disapproval rejects the measure not the hunt, and no self-run mutating git commands. Mode-scoped deltas: scratch harnesses and repros go under `tmp/devenv-hunt-<topic>-<YYYY-MM-DD>/` per the gate's [deterministic scratch-location rule](../common/references/empowered-investigation-gate.md#scratch-artifact-locations-deterministic) (one session top folder, each harness in its own subfolder — never `.local-artifacts/`); temporary in-repo code carries `FIXME:DEVENV[bug-hunt]: ...` markers; exhausted alternates end the trail as **blocked**; a prohibited command the sanctioned route does not cover goes through the gate's [grant-request rung](../common/references/empowered-investigation-gate.md#grant-request-rung) (the user runs the printed `guard-grant` command), never around the guard.
 >
@@ -124,7 +124,7 @@ One line only — then straight to framing. Never in written artifacts.
 Accept one of:
 
 - **Observation + expectation** (verify entry) → formalize the oracle (below).
-- **issue number** → `issue-get <N> --pretty`, read `body` and `comments`. Extract: reported symptoms, affected area, reproduction steps, stack traces, error messages. Classify: does the issue establish the bug's existence (→ diagnose) or merely suspect it (→ verify)?
+- **issue number** → `issue-get`, read `body` and `comments`. Extract: reported symptoms, affected area, reproduction steps, stack traces, error messages. Classify: does the issue establish the bug's existence (→ diagnose) or merely suspect it (→ verify)?
 - **Free-text description** → use as-is. Same classification question. Ask for reproduction steps or error output if thin.
 - **A prior hunt report** (`bug-hunt-*.md`, typically FOUND) → findings input: skip existence, confirm root cause, go to fix planning.
 
@@ -301,7 +301,7 @@ After the findings report, two independent captures are offered — both, either
 
 **Sync to an issue — one of three dispositions.**
 
-1. **Existing issue** — the bug came from, or relates to, an open issue: offer to post the findings as a comment via `issue-comment <N> --body-file <path>`; show the draft, wait for `y / edit / skip`.
+1. **Existing issue** — the bug came from, or relates to, an open issue: offer to post the findings as a comment via `issue-comment`; show the draft, wait for `y / edit / skip`.
 2. **Create an issue** — the bug has no home: offer to file one (`issue-create` with the findings as the body: symptom, root cause, evidence links, recommended resolution, effort estimate, failing-test-first sequence); show title + body draft, wait for confirmation before filing.
 3. **Local only** — keep it out of GitHub entirely; the report (if captured) is the sole record.
 

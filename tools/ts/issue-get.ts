@@ -12,14 +12,14 @@ import { EXIT_API_FAILURE, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logError } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { checkTargetRepo, requireRepoTarget, providerRepoTarget } from "../lib/providers/provider-core.ts";
 import { issuesView } from "../lib/providers/facade/issues.ts";
 
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-get.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-get.ts", ".ts");
 
 const DEFAULT_FIELDS = "number,title,parent,issueType,body,state,labels,assignees,milestone,author,createdAt,updatedAt,closedAt,url,comments";
 
@@ -33,6 +33,8 @@ ${usageCommonFlags({ noDryRun: true })}
     --pretty                    Pretty-print JSON output (default: compact)
     --format FIELD              Print one field as raw text (title, body, state,
                                 url, number, author, labels) — replaces jq -r pipelines
+
+${usageEnvBlock()}
 
 Examples:
     ${SCRIPT_NAME} 123

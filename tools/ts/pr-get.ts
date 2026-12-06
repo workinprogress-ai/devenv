@@ -19,7 +19,7 @@ import { authStatusOk } from "../lib/providers/facade/urls.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "pr-get.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "pr-get.ts", ".ts");
 
 const DEFAULT_FIELDS =
   "number,title,body,state,isDraft,headRefName,baseRefName,author,labels,assignees,reviewRequests,milestone,mergeable,mergeStateStatus,url,createdAt,updatedAt,closedAt,mergedAt,comments,reviews";
@@ -36,7 +36,6 @@ Options:
 ${usageCommonFlags({ noDryRun: true })}
     --pretty                    Pretty-print JSON output (default: compact)
 
-Environment Variables:
 ${usageEnvBlock()}
 
 Examples:

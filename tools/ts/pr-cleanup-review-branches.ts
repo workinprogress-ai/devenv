@@ -17,7 +17,7 @@ import { spawnSync } from "node:child_process";
 import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { providerRepoTarget } from "../lib/providers/provider-core.ts";
 import { prsList } from "../lib/providers/facade/prs.ts";
 import { remoteToSpec } from "../lib/providers/facade/urls.ts";
@@ -25,7 +25,7 @@ import { remoteToSpec } from "../lib/providers/facade/urls.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "pr-cleanup-review-branches.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "pr-cleanup-review-branches.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} [--dry-run] [REPO_DIR] [DAYS_OLD]
@@ -41,7 +41,10 @@ Arguments:
     DAYS_OLD    Age threshold in days (default: 30)
 
 Options:
-${usageCommonFlags({ noDevenv: true })}`);
+${usageCommonFlags({ noDevenv: true })}
+
+${usageEnvBlock()}
+`);
   process.exit(0);
 }
 

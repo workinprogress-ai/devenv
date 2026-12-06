@@ -16,7 +16,7 @@ import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logError } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage, logWarn } from "../lib/core/logging.ts";
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { checkTargetRepo, requireRepoTarget, providerRepoTarget } from "../lib/providers/provider-core.ts";
 import { issueTypeNames, resolveIssueType } from "../lib/domain/issues/types.ts";
 import { issuesList, issuesView } from "../lib/providers/facade/issues.ts";
@@ -26,7 +26,7 @@ assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
 const DEFAULT_LIMIT = 200;
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-select.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-select.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} [OPTIONS]
@@ -48,6 +48,8 @@ ${usageCommonFlags({ noDryRun: true })}
 Output:
     Prints selected issue number(s) to stdout, one per line.
     Returns exit code 1 if selection is cancelled.
+
+${usageEnvBlock()}
 `);
   process.exit(0);
 }

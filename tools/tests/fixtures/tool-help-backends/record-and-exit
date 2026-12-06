@@ -1,0 +1,5 @@
+#!/bin/sh
+# A recording stand-in for a backend program (git, gh, az, kubectl, ...). It does nothing but note
+# that it was called, so a tool whose --help reaches a backend is caught without the backend running.
+printf '%s %s\n' "$(basename "$0")" "$*" >> "${DEVENV_HELP_TEST_RECORD:?}"
+exit 0

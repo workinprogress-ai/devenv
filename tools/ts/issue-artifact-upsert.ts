@@ -32,7 +32,7 @@ import { fetchIssueComments, findDocId, headerField, type CommentRecord } from "
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-artifact-upsert.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-artifact-upsert.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} [OPTIONS]

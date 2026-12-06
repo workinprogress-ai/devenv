@@ -139,7 +139,7 @@ is a guard, not a convention. `tools/tests/ts/bootstrap-functions.test.ts`
 ```
 
 The runner executes the vitest lane (`tests/ts/`). Jobs default to `nproc`,
-capped by `MAX_PARALLEL_JOBS` (currently 8); `--jobs` sizes the worker pool
+capped by `MAX_PARALLEL_JOBS` (currently 4, matching `maxWorkers` in `vitest.config.ts`); `--jobs` sizes the worker pool
 (`--sequential` runs single-worker) so a full sweep cannot exhaust the
 container's thread limit.
 

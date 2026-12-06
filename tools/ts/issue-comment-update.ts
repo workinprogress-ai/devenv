@@ -15,7 +15,7 @@ import { EXIT_MISUSE, EXIT_API_FAILURE } from "../lib/core/exit-codes.ts";
 import { logError, logInfo } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { rejectAttribution } from "../lib/core/attribution-gate.ts";
 import { resolveBodySource } from "../lib/core/body-source.ts";
 import { checkTargetRepo, requireRepoTarget, providerRepoTarget } from "../lib/providers/provider-core.ts";
@@ -24,7 +24,7 @@ import { issuesCommentGet, issuesCommentEdit } from "../lib/providers/facade/iss
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.1.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-comment-update.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-comment-update.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} COMMENT_ID [OPTIONS]
@@ -47,6 +47,8 @@ Comment Source (one required):
     -b, --body TEXT             New comment text (inline)
     -f, --body-file FILE        Read new comment body from file (markdown; '-'
                                 reads stdin; piped stdin with no flag is auto-read)
+
+${usageEnvBlock()}
 
 Examples:
     ${SCRIPT_NAME} 12345678 --body "Updated content"

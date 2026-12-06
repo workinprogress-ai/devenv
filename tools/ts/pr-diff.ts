@@ -19,7 +19,7 @@ import { prsDiff } from "../lib/providers/facade/prs.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "pr-diff.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "pr-diff.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} PR_NUMBER [OPTIONS]
@@ -41,7 +41,6 @@ Options:
 ${usageCommonFlags({ noDryRun: true })}
     --name-only                 List changed file paths only (no diff content)
 
-Environment Variables:
 ${usageEnvBlock()}
 
 Examples:

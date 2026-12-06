@@ -53,7 +53,7 @@ Issue artifact selection rules:
 
 - If `<doc_id>` is provided, use that exact artifact.
 - If no `<doc_id>` is provided and exactly one `plan` artifact exists (or one `implementation-plan` artifact), use it.
-- If multiple artifacts exist, list candidates via `issue-artifact-list --issue <N> --artifact-type plan --pretty` (artifacts may be typed `implementation-plan`; list both types if one is suspected) and ask the user which `doc_id` to refine.
+- If multiple artifacts exist, list candidates via `issue-artifact-list` (`--artifact-type plan`) (artifacts may be typed `implementation-plan`; list both types if one is suspected) and ask the user which `doc_id` to refine.
 
 **Auto-detection rule:** if the argument matches `^[0-9]+$`, treat as issue number; otherwise treat as a file path. If both could plausibly apply, ask the user which they meant.
 
@@ -83,8 +83,8 @@ Small, surgical edits without a revision interview.
 
 | Operation | Supported in surgical mode? |
 |---|---|
-| Mark task `[x]` | yes — apply via `markdown-plan-complete-task <id> <plan_file>` (deterministic; never retype the line) |
-| Mark task `[ ]` (undo) | via `markdown-plan-complete-task <id> <plan_file> --uncomplete`; only if it was ticked in the current session (e.g. by mistake); prior-session checkboxes refuse — suggest adding a new task instead |
+| Mark task `[x]` | yes — apply via `markdown-plan-complete-task` (deterministic; never retype the line) |
+| Mark task `[ ]` (undo) | via `markdown-plan-complete-task --uncomplete`; only if it was ticked in the current session (e.g. by mistake); prior-session checkboxes refuse — suggest adding a new task instead |
 | Answer/resolve an open question | yes |
 | Append a short note to a task line | yes |
 | Add one new task at the end of a phase | yes |
@@ -104,8 +104,8 @@ Then apply the shared hard rules (Step 3), write (Step 5), and report (Step 6) w
 
 ### 1. Load and parse the existing plan
 
-- Read the source (file or `issue-artifact-get --write-body` output).
-- Run `plan-parse <plan_file> --structure` for the authoritative phase/task inventory (phase headings, task lines, IDs, completion state in one JSON — no hand-scanning); `--census` for per-phase completion; `--anchors` for the file-path existence scan.
+- Read the source (file or `issue-artifact-get` body output).
+- Run `plan-parse --structure` for the authoritative phase/task inventory (phase headings, task lines, IDs, completion state in one JSON — no hand-scanning); `--census` for per-phase completion; `--anchors` for the file-path existence scan.
 - If the source is an issue artifact, materialize it to a local working copy under `.local-artifacts/` before editing (temp folder only on explicit user request). Use that local working copy for all iterations in this refinement effort, and keep its `doc_id` in context for republish.
 
 - The highest task number per phase and highest phase number come from the `plan-parse` output (max `id` / max `number`) — no manual arithmetic.
@@ -266,7 +266,7 @@ Also run a decision-package parity check for every semantic decision/question to
 ### 5. Write the result
 
 - For file input: overwrite the file in place. The user can `git diff` to review and revert if needed.
-- For issue input: write and refine against the local working copy first, then offer to push that same local file back to the same issue artifact comment: "Update issue #N plan artifact with the refined plan? (`issue-artifact-upsert --issue N --body-file <path>` )" Wait for explicit yes before running. Before the upsert, run the pre-upsert lint gate: `plan-parse <path> --lint --require-header` — errors block until fixed (explicit user acceptance of a documented deviation is the only bypass); warnings surface for awareness.
+- For issue input: write and refine against the local working copy first, then offer to push that same local file back to the same issue artifact comment: "Update issue #N plan artifact with the refined plan? (`issue-artifact-upsert`)" Wait for explicit yes before running. Before the upsert, run the pre-upsert lint gate: `plan-parse --lint --require-header` — errors block until fixed (explicit user acceptance of a documented deviation is the only bypass); warnings surface for awareness.
 
 For this publish step, once issue number and local working copy are established, run the known `issue-artifact-upsert` path directly. Do not add ad-hoc `--help`, `command -v`, or routine dry-run checks unless a real ambiguity or command failure appears.
 
@@ -297,7 +297,7 @@ Summarise inline:
 - **Batching surgical confirmations** — each surgical edit gets its own y/n; the user must be able to decline one without rejecting all.
 - **Growing the surgical limit** — more than 3 edits means revision mode; don't stretch surgical mode to avoid the interview.
 - **Patching an intent-only plan** — if the assessment classified the plan intent-only, do not apply light patches; extract intent and re-plan.
-- **Over-checking the artifact publish step** — once issue, `doc_id`, and file are known, do not run ad-hoc `--help` / `command -v` preflights instead of executing the known upsert command.
+- **Over-checking the artifact publish step** — once issue, `doc_id`, and file are known, do not run `--help` / `command -v` preflights instead of executing the known upsert command; look up `--help` only when the call shape is not known.
 
 ## Sibling skills
 

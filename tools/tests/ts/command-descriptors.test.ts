@@ -86,6 +86,21 @@ describe("command-descriptors reader", () => {
     }
   });
 
+  it("every builtin tool has a one-line summary", () => {
+    const missing = allCommandDescriptors()
+      .filter((d) => d.source === "provider" && (typeof d.summary !== "string" || d.summary.trim() === "" || d.summary.includes("\n")))
+      .map((d) => d.name);
+    expect(missing).toEqual([]);
+  });
+
+  it("bare-call is declared only as mutating, and only where the tier is not read-only", () => {
+    const declared = allCommandDescriptors().filter((d) => d["bare-call"] !== undefined);
+    for (const d of declared) {
+      expect(d["bare-call"], d.name).toBe("mutating");
+      expect(d.tier, d.name).not.toBe("read-only");
+    }
+  });
+
   it("has no duplicate declarations", () => {
     const names = allCommandDescriptors().map((c) => c.name);
     expect(new Set(names).size).toBe(names.length);
@@ -339,16 +354,28 @@ describe("command-tier CLI", () => {
   it("prints the tier with provenance for a known command", () => {
     const r = run(["kube-pod-scale"]);
     expect(r.status).toBe(0);
-    expect(r.out.trim()).toBe("mutating\tbuiltin\tkube-pod-scale");
+    expect(r.out.trim()).toMatch(/^mutating\tbuiltin\tkube-pod-scale\tsummary: Scale the one deployment/);
+  });
+
+  it("ends a builtin answer with the tool's summary, and with bare-call when the tool declares it", () => {
+    const plain = run(["kube-pod-scale"]).out.trim().split("\t");
+    expect(plain.slice(0, 3)).toEqual(["mutating", "builtin", "kube-pod-scale"]);
+    expect(plain.at(-1)).toMatch(/^summary: \S/);
+    expect(plain.some((c) => c.startsWith("bare-call"))).toBe(false);
+    const declared = allCommandDescriptors().find((d) => d["bare-call"] === "mutating");
+    expect(declared).toBeDefined();
+    const cols = run([declared?.name ?? ""]).out.trim().split("\t");
+    expect(cols.at(-1)).toBe("bare-call: mutating");
+    expect(cols.at(-2)).toMatch(/^summary: \S/);
   });
 
   it("resolves the effective tier for an invocation via -- ARGS", () => {
     const r = run(["issue-create-batch", "--", "--dry-run", "manifest.yaml"]);
     expect(r.status).toBe(0);
-    expect(r.out.trim()).toBe("read-only\tbuiltin\tissue-create-batch");
+    expect(r.out.trim()).toMatch(/^read-only\tbuiltin\tissue-create-batch\tsummary: /);
     const r2 = run(["issue-create-batch", "--", "--create", "manifest.yaml"]);
     expect(r2.status).toBe(0);
-    expect(r2.out.trim()).toBe("mutating\tbuiltin\tissue-create-batch");
+    expect(r2.out.trim()).toMatch(/^mutating\tbuiltin\tissue-create-batch\tsummary: /);
   });
 
   it("a bare flag without -- is parser-rejected and surfaced (never silently demoted)", () => {
@@ -394,6 +421,14 @@ describe("command-tier CLI", () => {
       expect(unknown.status).toBe(1);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("--list gives every builtin tool its one-line summary as the fifth column", () => {
+    const rows = run(["--list"]).out.trim().split("\n").map((l) => l.split("\t"));
+    for (const d of allCommandDescriptors()) {
+      const row = rows.find((r) => r[1] === d.name && r[2] === "builtin");
+      expect(row?.[4], d.name).toBe(d.summary);
     }
   });
 

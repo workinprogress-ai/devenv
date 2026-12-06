@@ -17,14 +17,14 @@ import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logError } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { checkTargetRepo, requireRepoTarget, providerRepoTarget } from "../lib/providers/provider-core.ts";
 import { issuesComments } from "../lib/providers/facade/issues.ts";
 
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-comment-list.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-comment-list.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} ISSUE_NUMBER [OPTIONS]
@@ -51,6 +51,8 @@ Output Fields (per comment):
     bodyPreview  First 256 characters of the comment body (omitted when --full is set)
     body         Complete comment body (only present when --full is set)
     url          Direct link to the comment
+
+${usageEnvBlock()}
 
 Examples:
     ${SCRIPT_NAME} 42

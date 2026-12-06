@@ -107,9 +107,9 @@ For deleted steps with linked issues, do **not** auto-close them — surface a l
 
 ### 6. Write the result
 
-Republish the scratch copy to the same artifact: `issue-artifact-upsert --issue <epic-number> --body-file <scratch-path>`. The user can review via the issue's comment edit history and re-edit if needed.
+Republish the scratch copy to the same artifact: `issue-artifact-upsert` for the epic. The user can review via the issue's comment edit history and re-edit if needed.
 
-Before publishing, verify the working copy against the published artifact: all `### STEP-NN` headers present, step count unchanged (unless the refinement deliberately adds/removes steps), and anchor links resolve — working-copy edits are the error surface. If the parent issue carries an embedded checkbox ticker in its body (single-tracking-issue roadmaps), the ticker is a second surface of the same roadmap: update it in the same pass (`issue-get` → edit → `issue-update --body-file`) so ticker and artifact never diverge.
+Before publishing, verify the working copy against the published artifact: all `### STEP-NN` headers present, step count unchanged (unless the refinement deliberately adds/removes steps), and anchor links resolve — working-copy edits are the error surface. If the parent issue carries an embedded checkbox ticker in its body (single-tracking-issue roadmaps), the ticker is a second surface of the same roadmap: update it in the same pass (`issue-get` → edit → `issue-update`) so ticker and artifact never diverge.
 
 ### 7. Surface downstream impacts
 

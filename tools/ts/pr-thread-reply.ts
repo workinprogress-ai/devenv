@@ -27,7 +27,7 @@ import { authStatusOk, remoteToSpec } from "../lib/providers/facade/urls.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.1.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "pr-thread-reply.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "pr-thread-reply.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} PR_NUMBER --comment-id COMMENT_ID [OPTIONS]
@@ -53,7 +53,6 @@ Reply Source (one required):
                                 piped stdin with no flag is auto-read)
     -e, --edit                  Open \\$EDITOR to compose reply
 
-Environment Variables:
 ${usageEnvBlock()}
     EDITOR                      Editor to use with --edit (default: nano)
 

@@ -56,7 +56,7 @@ For code review you do yourself, use `/devenv-review`. For CI failures, fix them
 
 **Input auto-detection:** `^[0-9]+$` → PR number. An existing `.md` file path → document mode. Otherwise → PR auto-detection from the current branch. When the argument is a number that is also a file (`42` vs `42.md`), the file wins only if it exists as given; state which mode you resolved to before proceeding.
 
-1. **PR mode:** detect PR number (from argument, or `pr-list --head <current-branch> --limit 1 | jq -r '.[0].number'`), run `pr-threads-get <N>` (unresolved only), and if 0 threads report "No unresolved review threads." and stop. `pr-threads-get` stays the source of truth for threads. A `tour-ledger` keyed `pr-threads:<N>` or `pr:<N>` that holds unused findings is offered per the [tour ledger handoff](../common/references/tour-ledger-handoff.md): its marks are matched to the loaded threads by file and line and never create a second thread, and its other findings join as document-mode items.
+1. **PR mode:** detect PR number (from argument, or `pr-list` filtered to the current branch), run `pr-threads-get` (unresolved only), and if 0 threads report "No unresolved review threads." and stop. `pr-threads-get` stays the source of truth for threads. A `tour-ledger` keyed `pr-threads:<N>` or `pr:<N>` that holds unused findings is offered per the [tour ledger handoff](../common/references/tour-ledger-handoff.md): its marks are matched to the loaded threads by file and line and never create a second thread, and its other findings join as document-mode items.
 
    **Document mode:** read the feedback document and convert it to the same thread model:
    - Parse findings from the document's sections. A saved `/devenv-review` report maps directly: 🛑 Blocker → C-complex (blockers need direction), ⚠️ Concern → C-complex, 💭 Nit → A, ✅ Praise → E, "Questions for the author" → B, "Missing tests" → C-clear when the gap is localized (add the test) else C-complex, "TODO/FIXME left in the diff" → C-clear.
@@ -131,7 +131,7 @@ For each thread in order:
 
 1. Read the relevant file section.
 2. Apply the change.
-3. **PR mode only:** mark resolved via `pr-thread-resolve <THREAD_ID>` using the GraphQL node ID from `pr-threads-get`. **Document mode:** skip this step — nothing to resolve.
+3. **PR mode only:** mark resolved via `pr-thread-resolve` using the GraphQL node ID from `pr-threads-get`. **Document mode:** skip this step — nothing to resolve.
 4. Log it (one line): `✅ format.ts:12 — removed blank line → resolved` (PR mode) / `✅ format.ts:12 — removed blank line` (document mode)
 
 After all automatic threads are done, show a compact batch summary:
@@ -180,7 +180,7 @@ How do you want to handle this? (reply / fix / both / skip / mark complete)
 
 Present this per-thread ask via the structured interview per the shared [direct query style](../_conventions.md#direct-query-style-questions-and-selections) when the choice is bounded — the template above demonstrates content, not format.
 
-**Shortcut resolution:** If the user says *"just mark complete"*, *"mark complete"*, or *"mark resolved"* — for **the current thread only** — skip the action flow: resolve immediately via `pr-thread-resolve <THREAD_ID>` and move to the next thread. This covers threads the user has handled elsewhere or wants to close without discussion. It is not a blanket instruction for all remaining threads.
+**Shortcut resolution:** If the user says *"just mark complete"*, *"mark complete"*, or *"mark resolved"* — for **the current thread only** — skip the action flow: resolve immediately via `pr-thread-resolve` and move to the next thread. This covers threads the user has handled elsewhere or wants to close without discussion. It is not a blanket instruction for all remaining threads.
 
 **Handling each surfaced thread based on user direction:**
 

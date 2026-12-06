@@ -53,7 +53,7 @@ Auto-detect the argument left-to-right: **repo path(s)** (`repos/`, `./`, or `/`
 
 If a focus area is given, announce it before starting and concentrate Phase 1/2 investigation on those files. The mental model still covers the full system.
 
-If an issue number is given: fetch the body with `issue-get N --pretty`, extract guiding instructions (scope, dimension overrides, file exclusions), announce them, and set the output filename to `TECH_DEBT_AUDIT-N.md`.
+If an issue number is given: fetch the body with `issue-get`, extract guiding instructions (scope, dimension overrides, file exclusions), announce them, and set the output filename to `TECH_DEBT_AUDIT-N.md`.
 
 **Output location:** the [standard local markdown folder](../_conventions.md#standard-local-markdown-folder-local-artifacts) — single repo → `<repo-root>/.local-artifacts/TECH_DEBT_AUDIT[-NNN].md`; multiple repos → `<workspace>/.local-artifacts/TECH_DEBT_AUDIT[-NNN].md`.
 

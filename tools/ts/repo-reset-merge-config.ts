@@ -17,7 +17,7 @@ import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { EXIT_API_FAILURE, EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { configGetRaw } from "../lib/core/config.ts";
 import { logError, logInfo, logWarn } from "../lib/core/logging.ts";
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { selfRoot } from "../lib/core/self-root.ts";
 import { gitCapture } from "../lib/core/git.ts";
 import { wipRangeScan } from "../lib/core/git.ts";
@@ -50,7 +50,10 @@ Target selection (exactly one of):
 Options:
   --apply            Apply the configuration (default: dry-run report only)
   --limit <n>        Max org repositories to scan in --all mode (default 1000)
-${usageCommonFlags({ noDryRun: true, noDevenv: true })}`);
+${usageCommonFlags({ noDryRun: true, noDevenv: true })}
+
+${usageEnvBlock()}
+`);
   process.exit(status);
 }
 

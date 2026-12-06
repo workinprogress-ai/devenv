@@ -4,7 +4,7 @@
   "components": {
     "instructions": {
       "path": "copilot/copilot-instructions.md",
-      "ceiling": 39389
+      "ceiling": 39384
     },
     "agents": {
       "path": "AGENTS.md",

@@ -43,7 +43,7 @@ Exception: direct-plan mode is valid when the user intentionally wants to create
 
 1. **Source material** (one or more of):
 
-- Issue (number or URL) — fetch with `issue-get N --pretty` and `issue-comment-list N --full`; use both the issue body and comments as source material
+- Issue (number or URL) — fetch with `issue-get` and `issue-comment-list`; use both the issue body and comments as source material
 - Pasted user story / specifications text
 - Complete spec / RFC / design doc / issue body
 - Linked design docs or files in `planning.*` repos
@@ -290,7 +290,7 @@ Use the [plan template](./references/plan-template.md). Follow:
 before `## Phases` as a table: one row per phase with anchor-linked name, the planner's **Complexity** rating (Simple / Straightforward / Moderate / Complex / Very Complex), **Recommendation** (Delegation / Supervised / Pairing), and a one-line Focus. Each phase header then repeats its row's rating and recommendation as `**Complexity:**` and `**Recommendation:**` lines — **required in every phase header, not optional decoration** (vocabulary and the header lines live in the [template](./references/plan-template.md)); a reader who jumps straight to a phase body sees its handling recommendation without scrolling back to the TOC. The executing session confirms the recommendations with the user at commissioning — building the per-phase execution agenda from them — and a plan whose phases skew Supervised should surface the agenda's `supervised` mode (handback per task or tight cluster) for those phases.
 - `## Phases` is the human-facing execution section: each phase gets goal, end-state vision, suggested strategies, AC links, watch-outs / decisions, deliverables, its task list, and an optional **Phase Notes** block
 - **Phase Notes** is per-phase, reproduction-grade execution knowledge — how the work is or will be implemented where the how is non-obvious (chosen approaches and why alternatives fail, pathways, gotchas, precedents, constraint interactions). Include only what passes the reproduction test (needed to redo the work from scratch — a fork, a re-plan, a redo after revert) and the currency test (still true at plan completion — present-tense state; never edit dates, run-scoped test/build/coverage counts, or per-run narration — those belong in execution handbacks). It is phase- and task-scoped: the `## Appendix` remains plan-level (upstream design context, plan-wide contracts and constraints), and `## Pending Questions` remains plan-level unresolved questions. Resolve pending questions as early as possible during plan creation. Unresolved items are allowed only for implementation-level details or explicit user deferral.
-- Once the target repository is known, run `devenv-marker-check --todo-report <repo>` during the convention scan and surface any scoped `TODO:DEVENV[plan-key]:` markers with their discharge conditions in the plan's orientation/context section — execution will be required to honor them.
+- Once the target repository is known, run `devenv-marker-check --todo-report` during the convention scan and surface any scoped `TODO:DEVENV[plan-key]:` markers with their discharge conditions in the plan's orientation/context section — execution will be required to honor them.
 - When contract-first phases temporarily reduce meaningful coverage (for example because interfaces, schema holders, or placeholder adapters land before their implementations), the plan may use temporary coverage-exclusion mechanisms only when truly necessary. If it does, include explicit cleanup/removal tasks in a later phase and require `FIXME:DEVENV[plan-key]: ...` markers at the code locations that need real implementation or coverage restoration.
 - Every unresolved decision that can block execution must appear in both places:
   - `## Phases` under the relevant phase's **Watch Outs / Decisions**
@@ -391,7 +391,7 @@ If the user doesn't answer and moves on (for example straight into `/devenv-dele
 Only after explicit confirmation:
 
 1. Verify the plan file has `DEVENV_ARTIFACT_V1` header with `doc_id: <value>` in first 256 characters and `artifact_type: plan`.
-2. Run the pre-upsert lint gate: `plan-parse <path-to-plan> --lint --require-header` — errors block the upsert until fixed (the user may explicitly accept publishing with errors as a documented deviation; never silently). Warnings surface for awareness.
+2. Run the pre-upsert lint gate: `plan-parse --lint --require-header` — errors block the upsert until fixed (the user may explicitly accept publishing with errors as a documented deviation; never silently). Warnings surface for awareness.
 3. Upsert the artifact comment:
 
 ```bash

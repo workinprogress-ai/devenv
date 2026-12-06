@@ -9,7 +9,7 @@ import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logError } from "../lib/core/logging.ts";
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { ensureProviderAuth, checkTargetRepo, providerOrgGet, providerRepoTarget, requireRepoTarget } from "../lib/providers/provider-core.ts";
 import { orgReleasesList } from "../lib/providers/facade/org.ts";
 
@@ -29,6 +29,8 @@ Options:
 ${usageCommonFlags({ noDryRun: true })}
     -f, --format FORMAT         Output format: table (default), json, simple
     -n, --limit NUMBER          Max releases to show (default: 20)
+
+${usageEnvBlock()}
 
 Examples:
     release-list

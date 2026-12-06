@@ -19,7 +19,7 @@ Announce briefly when you drop one: *"Dropped a forward comment — [MyWorker.cs
 
 Run after all implementation phases, before Cleanup. The `[AC-N]` DEVENV comments are removed in Cleanup — run the gate while they're still present.
 
-- Scan: `devenv-marker-check --ac <repo-root>`
+- Scan: `devenv-marker-check --ac`
 - **Objectively verifiable:** tick via `markdown-plan-complete-ac AC-N [<plan_file>]`; state the evidence.
 - **Requires judgment:** present to user: *"AC-3 — [text]: can you confirm this is satisfied?"*; tick after confirmation.
 - **No matching comment:** surface it: *"AC-4 has no implementation comment — was it addressed?"*; let user decide (tick, defer, or new task).

@@ -17,7 +17,7 @@ import { EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logError } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { checkTargetRepo, requireRepoTarget, providerRepoTarget } from "../lib/providers/provider-core.ts";
 import { formatTable } from "../lib/ui/panels.ts";
 import { issuesList } from "../lib/providers/facade/issues.ts";
@@ -26,7 +26,7 @@ import { resolveIssueType } from "../lib/domain/issues/types.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-list.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-list.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} [OPTIONS]
@@ -47,6 +47,8 @@ Output:
     -n, --limit NUMBER          Limit number of results (default: 30)
     --web                       Open results in web browser
 ${usageCommonFlags({ noDryRun: true })}
+
+${usageEnvBlock()}
 
 Examples:
     ${SCRIPT_NAME}

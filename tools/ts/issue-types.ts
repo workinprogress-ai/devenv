@@ -24,7 +24,7 @@ import { orgIssueTypes } from "../lib/providers/facade/issues.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-types.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-types.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} [OPTIONS]

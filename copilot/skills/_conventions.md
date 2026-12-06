@@ -103,7 +103,7 @@ All local markdown that is NOT a shipped repo file lives in `.local-artifacts/` 
 
 | Family | Examples | Source of truth after the session |
 |---|---|---|
-| **Working copies of issue-published artifacts** | `Plan-issue-<N>-*.md`, `Grooming-*.md`, roadmap/spec scratch copies pulled via `issue-artifact-get --write-body` | The GitHub issue artifact — the local file is disposable once published |
+| **Working copies of issue-published artifacts** | `Plan-issue-<N>-*.md`, `Grooming-*.md`, roadmap/spec scratch copies pulled via `issue-artifact-get` | The GitHub issue artifact — the local file is disposable once published |
 | **Session memory** | `session_memory-*.md` (all planning-skill suffixes) | None — never published; retired when the skill's work completes |
 | **Tour ledgers** | `tour-ledger-<topic>.md` written by `/devenv-chat` tours | None — never published; other skills read the findings, so check they are used before retiring it (`artifact-clean --tour`, confirmed per file) |
 | **Ephemeral markdown** | `tmpN.md` scratch files | None — consume-and-forget |
@@ -113,7 +113,7 @@ Rules:
 - **One glob.** Working-copy probes check `<repo>/.local-artifacts/` (e.g. `.local-artifacts/Plan-issue-42-*.md`), not the repo root.
 - **One ignore.** `.local-artifacts/` is committed to no repo; every repo's `.gitignore` (including all `template.*` repos) carries the entry.
 - **One probe.** Existence checks for files in this folder are never answered by workspace search alone — the folder is gitignored, so default search tools return empty on it. Verify by direct filesystem check (`ls`/`test -f` on the canonical path), `skill-orient` (reports the active plan path), or `artifact-clean -l` (full family inventory). An empty search result on a convention path means *unknown*, not *absent*.
-- **Offer-to-retire at wrap-up.** When an artifact is republished to its issue (`issue-artifact-upsert`) or a skill session that owns local files ends, list the stale `.local-artifacts/` files and offer deletion (y/n) — never auto-delete. Use [`artifact-clean`](./_shared/references/protocol-common.md#artifact-clean) for the sweep: it groups files into the families below, drops `tmpN.md` without confirmation, and confirms everything else. After publication the issue copy is authoritative; see the [issue-backed artifact edit protocol](#issue-backed-artifact-edit-protocol).
+- **Offer-to-retire at wrap-up.** When an artifact is republished to its issue (`issue-artifact-upsert`) or a skill session that owns local files ends, list the stale `.local-artifacts/` files and offer deletion (y/n) — never auto-delete. Use `artifact-clean` for the sweep: it groups files into the families below, drops `tmpN.md` without confirmation, and confirms everything else. After publication the issue copy is authoritative; see the [issue-backed artifact edit protocol](#issue-backed-artifact-edit-protocol).
 - **Out of scope:** deliverable-style docs that are the skill's own product — spike docs (`spike-NNN-*.md`), bug-hunt reports (`bug-hunt-*.md`), and technical-debt audits (`TECH_DEBT_AUDIT*.md`) live in `.local-artifacts/` with everything else but are retained deliverables, not cleanup fodder; specs/blueprints written into planning repos (`docs/Specifications/` etc.) are shipped files. Cleanup sweeps must not touch any of these.
 
 ## Issue-backed artifact edit protocol
@@ -373,7 +373,7 @@ For recurring policy text, use short references to shared snippets rather than r
 
 Recommended snippet references (paths shown as they appear **inside a skill folder** — they resolve after pasting, not in place; as literal text on this line they are examples, not live links):
 
-- **Tool help policy**: use the snippet `Use the shared [Tool help policy](../_conventions.md#shared-boilerplate-snippets) and [_tools-reference.md](../_tools-reference.md) instead of running ad-hoc --help during execution.` — shown as inline code; paste into a skill body to make the links live there.
+- **Tool help policy**: use the snippet `Use the shared [Tool help policy](../_conventions.md#shared-boilerplate-snippets) and [_tools-reference.md](../_tools-reference.md).` — shown as inline code; paste into a skill body to make the links live there. The policy it points to: `command-tier --list` is the roster of tools (one summary line each); look up a call shape you do not already know with `<tool> --help`, which is side-effect free; never run a tool bare to see what it does.
 - **Catalog pointer**: "See the [Skills catalog](./common/references/skills-catalog.md) for the full list and decision tree."
 - **Diagnostic mode**: "When the user requests diagnostics for undesirable output/action, follow the shared [Diagnostic Mode Protocol](common/references/diagnostic-mode-protocol.md) and write `DIAGNOSTIC_REPORT.md` under `.local-artifacts/` at the active project root."
 - **Skill feedback**: "When the user asks how a skill could be improved with no defect alleged, follow the shared [Skill Feedback Protocol](common/references/skill-feedback-protocol.md) and write `IMPROVEMENT_REPORT.md` under `.local-artifacts/` at the active project root. Zero findings is a valid result."

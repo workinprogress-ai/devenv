@@ -23,7 +23,7 @@ import { providerRepoTarget, requireRepoTarget } from "../lib/providers/provider
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.1.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-artifact-doc-id.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-artifact-doc-id.ts", ".ts");
 
 const ARTIFACT_TYPES = [
   "spike", "research", "redesign", "design", "blueprint", "requirements",

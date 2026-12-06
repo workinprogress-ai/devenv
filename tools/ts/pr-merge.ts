@@ -18,7 +18,7 @@ import { logError, logInfo, logWarn } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { gitCheck, gitInherit, wipRangeGuard } from "../lib/core/git.ts";
-import { toolCli } from "../lib/core/cli.ts";
+import { toolCli, usageEnvBlock } from "../lib/core/cli.ts";
 import { conventionalCommitsOk } from "../lib/core/commit-format.ts";
 import { siblingInvocation } from "../lib/core/sibling.ts";
 import { checkTargetRepo, providerRepoTarget, requireRepoTarget } from "../lib/providers/provider-core.ts";
@@ -29,7 +29,7 @@ import { signalPrEvents } from "../lib/domain/events.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "pr-merge.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "pr-merge.ts", ".ts");
 
 const MERGE_METHODS = ["squash", "merge", "rebase"] as const;
 
@@ -46,6 +46,7 @@ Arguments:
 
 Options:
   --issue <number>        Issue number this PR addresses (optional)
+  --select                Pick the issue interactively (needs a terminal)
   --no-issue-id           Explicitly indicate this PR has no associated issue
   --method <method>       Merge method (squash, merge, rebase; default: rebase)
   --base <branch>         Target branch (default: repository's default branch)
@@ -62,6 +63,8 @@ Options:
   -v, --version           Show version information and exit
   -V, --verbose           Enable verbose output (debug logging)
   --devenv                Safety override for devenv-repo operations
+
+${usageEnvBlock()}
 `);
   process.exit(exitCode);
 }

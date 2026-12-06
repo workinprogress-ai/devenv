@@ -22,7 +22,7 @@ import { authStatusOk, remoteToSpec } from "../lib/providers/facade/urls.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "pr-threads-get.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "pr-threads-get.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} PR_NUMBER [OPTIONS]
@@ -39,7 +39,6 @@ ${usageCommonFlags({ noDryRun: true })}
     --pretty                    Pretty-print JSON output (default: compact)
     --all                       Include resolved threads (default: unresolved only)
 
-Environment Variables:
 ${usageEnvBlock()}
 
 Output:

@@ -29,7 +29,13 @@ through `markdownlint-cli2` **and** `markdown-link-check` in the
    terminal hangs the session. Use `resolveBodySource` (`lib/core/body-source.ts`).
 5. **`--help` must work without auth, network, or positional arguments** —
    handle it before any validation or provider authentication, and run
-   nothing at module load that needs a host.
+   nothing at module load that needs a host. The rule is tested for every
+   tool (`tools/tests/ts/tool-help.test.ts`): `--help` runs in a sandbox with
+   recording stand-ins for `git`, `gh`, `az`, `kubectl` and the other host
+   programs, and must exit 0, print a usage line naming the tool (not its `.ts`
+   file), name every shared environment variable the tool reads (`DEVENV_REPO`
+   first) and reach no host program. Print the complete call shape: usage,
+   options, arguments, environment variables read.
 6. **Fail on a rejected promise**: top-level `main()` ends in
    `.then(code => process.exit(code), err => { logError(...); process.exit(1) })`
    so an unhandled failure never exits 0 (the template shows the shape).
@@ -451,7 +457,21 @@ executable — an undeclared command is a merge-blocking gap, and an unknown
 name at lookup time is an explicit "unknown", never a silent default tier.
 **Adding a tool? Add its descriptor in the same change.**
 
-Consumers: `command-tier NAME` (the universal tier oracle — resolves a command's tier wherever it is declared: devenv's own commands first, then the cloned repos' `.devenv/manifest.yaml` layer, subcommand-aware for multi-verb executables such as `srs`; `command-tier NAME -- ARGS` resolves the effective tier for a concrete invocation; `--list` prints both layers) and `lib/domain/command-descriptors.ts` (`resolveTier`, `commandTier`, `effectiveTier`, `allCommandDescriptors`; it reads and merges the descriptor layers and picks the answering layer) with `lib/domain/tier-resolve.ts` (the one resolver: given the answering entry, its layer and an invocation it returns the tier, route and license; it imports nothing and reads no file, so the command guard resolves through the same function over the tier snapshot, which carries the manifest layer too; in that layer a subcommand is a one-word form and may demote below a destructive or restricted executable) and `lib/domain/repo-manifests.ts` (the manifest reader). Precedence mirrors the devenvrc PATH rule: a repo tool never shadows a devenv tool of the same name. A tier answer changes with what is cloned — correct by construction, since only cloned tools can run. An unmanifested extension command is an explicit unknown (the pattern-judgment lane) and a census-gap signal. The operate skill consumes the oracle through `ops-orient`, which reads both layers and the `[ops]` config to emit the toolbox map. The operate skill's execution-plan lane also consumes the oracle through `tier-gate` (`check` / `delta` / `state` over `lib/domain/tier-gate.ts` + `lib/domain/run-ledger.ts`): its plan-approval gate classifies planned actions against the destructive/restricted/prohibited tiers — one danger vocabulary, no second definition — and diffs a proposed plan against a run ledger's approved set (the re-gate delta: benign edits never re-gate; new dangerous actions and changed args on gated commands do). `tier-gate` is read-only by design; the writing session owns the run-ledger file.
+**Discovery fields of a builtin entry.** `summary` is required: one line saying
+what the tool is *for*, so an agent can find the tool that does a job
+(`command-tier NAME` prints it). It is not the call shape, which the tool's own
+`--help` owns (the `--help` contract above, tested), and not the caution
+rationale, which stays in `note`. `bare-call: mutating` is the one optional
+exception to a rule every tool follows: **a tool called with no arguments
+prints usage and does nothing else.** A tool whose bare call does its real work
+(for example `git-update`, which fetches and pulls) declares the exception in
+its descriptor, so an agent that reads the entry knows never to probe it bare.
+It is reviewed data, confirmed by reading the tool's source: the `--help` test
+never runs a tool bare, so it cannot verify the declaration, and a new tool
+prints usage when called bare unless it declares otherwise. Renaming such a
+tool to require an explicit verb is a separate change.
+
+Consumers: `command-tier NAME` (the universal tier oracle — resolves a command's tier wherever it is declared: devenv's own commands first, then the cloned repos' `.devenv/manifest.yaml` layer, subcommand-aware for multi-verb executables such as `srs`; `command-tier NAME -- ARGS` resolves the effective tier for a concrete invocation; `--list` prints every layer, and a builtin tool's row ends with its one-line `summary`, so it is also the roster of what each tool is for) and `lib/domain/command-descriptors.ts` (`resolveTier`, `commandTier`, `effectiveTier`, `allCommandDescriptors`; it reads and merges the descriptor layers and picks the answering layer) with `lib/domain/tier-resolve.ts` (the one resolver: given the answering entry, its layer and an invocation it returns the tier, route and license; it imports nothing and reads no file, so the command guard resolves through the same function over the tier snapshot, which carries the manifest layer too; in that layer a subcommand is a one-word form and may demote below a destructive or restricted executable) and `lib/domain/repo-manifests.ts` (the manifest reader). Precedence mirrors the devenvrc PATH rule: a repo tool never shadows a devenv tool of the same name. A tier answer changes with what is cloned — correct by construction, since only cloned tools can run. An unmanifested extension command is an explicit unknown (the pattern-judgment lane) and a census-gap signal. The operate skill consumes the oracle through `ops-orient`, which reads both layers and the `[ops]` config to emit the toolbox map. The operate skill's execution-plan lane also consumes the oracle through `tier-gate` (`check` / `delta` / `state` over `lib/domain/tier-gate.ts` + `lib/domain/run-ledger.ts`): its plan-approval gate classifies planned actions against the destructive/restricted/prohibited tiers — one danger vocabulary, no second definition — and diffs a proposed plan against a run ledger's approved set (the re-gate delta: benign edits never re-gate; new dangerous actions and changed args on gated commands do). `tier-gate` is read-only by design; the writing session owns the run-ledger file.
 
 **`guard-grant` output and exit codes.** `guard-grant UNIT [DURATION]` is the user's
 tool for opening one prohibited, grantable command or form of the command guard

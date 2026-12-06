@@ -19,7 +19,7 @@ import { EXIT_GENERAL_ERROR, EXIT_MISUSE, EXIT_API_FAILURE } from "../lib/core/e
 import { logError, logInfo } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { rejectAttribution } from "../lib/core/attribution-gate.ts";
 import { resolveBodySource } from "../lib/core/body-source.ts";
 import { issueTypeNames, resolveIssueType } from "../lib/domain/issues/types.ts";
@@ -36,7 +36,7 @@ import {
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-update.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-update.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} ISSUE_NUMBER [OPTIONS]
@@ -61,6 +61,8 @@ Options:
     --remove-blocked-by N       Un-record N (repeatable; removing an absent
                                 link is a no-op)
 ${usageCommonFlags()}
+
+${usageEnvBlock()}
 
 Examples:
     ${SCRIPT_NAME} 123 --title "Updated title"

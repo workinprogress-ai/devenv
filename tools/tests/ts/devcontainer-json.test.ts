@@ -116,6 +116,20 @@ describe("devcontainer.json", () => {
     expect(actual).toBe(expected);
   });
 
+  it("the --help entry approves exactly '<tool> --help' for every builtin tool except guard-grant", () => {
+    const entry = devcontainer((d: DC) => {
+      const approve = d["customizations"]["vscode"]["settings"]["chat.tools.terminal.autoApprove"];
+      return Object.keys(approve).filter((k) => approve[k] && k.startsWith("/^(")).join("\n");
+    });
+    expect(entry.split("\n")).toHaveLength(1);
+    const re = new RegExp(entry.slice(1, entry.lastIndexOf("/")));
+    const names = allCommandDescriptors().map((c) => c.name);
+    for (const n of names) expect(re.test(`${n} --help`), n).toBe(n !== "guard-grant");
+    for (const bad of ["issue-get --help --pretty", "issue-get --help; rm -rf x", "issue-get --help && git push", "issue-get", "issue-get -h", "issue-get  --help", "x issue-get --help", "issue-get --help\nrm x", "git-wip --help | sh"]) {
+      expect(re.test(bad), bad).toBe(false);
+    }
+  });
+
   it("the generated auto-approve set holds only read-only tiers and never egress", () => {
     // The generation rules asserted at the source: every generated entry
     // must resolve read-only through the tier oracle (in-process — the
@@ -512,7 +526,7 @@ describe("devcontainer.json", () => {
     const re = devcontainer((d: DC) => {
       const approve = d["customizations"]["vscode"]["settings"]["chat.tools.terminal.autoApprove"];
       const keys = Object.keys(approve).filter((k) => approve[k]);
-      return keys.filter((k) => k.startsWith("/"))[0]!.slice(1, -1);
+      return keys.filter((k) => k.startsWith("/^git "))[0]!.slice(1, -1);
     });
     const ok = [
       "git diff", "git diff --stat HEAD~1", "git diff --name-only HEAD..origin/master",

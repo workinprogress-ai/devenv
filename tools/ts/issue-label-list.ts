@@ -13,14 +13,14 @@ import { EXIT_API_FAILURE, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logError } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { checkTargetRepo, requireRepoTarget, providerRepoTarget } from "../lib/providers/provider-core.ts";
 import { issuesLabelList } from "../lib/providers/facade/issues.ts";
 
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-label-list.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-label-list.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} [OPTIONS]
@@ -33,6 +33,8 @@ Options:
 ${usageCommonFlags({ noDryRun: true })}
     -f, --format FORMAT         Output format: table (default), json, simple
     -s, --search TERM           Filter labels by substring (case-insensitive)
+
+${usageEnvBlock()}
 
 Examples:
     ${SCRIPT_NAME}

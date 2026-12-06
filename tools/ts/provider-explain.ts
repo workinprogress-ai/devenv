@@ -24,7 +24,7 @@ import { providerExplain } from "../lib/providers/facade/explain.ts";
 
 assertNodeFloor();
 
-const SCRIPT_NAME = basename(process.argv[1] ?? "provider-explain");
+const SCRIPT_NAME = basename(process.argv[1] ?? "provider-explain", ".ts");
 
 function showUsage(): void {
   console.log(`Usage: ${SCRIPT_NAME} [FAMILY]

@@ -22,14 +22,14 @@ import { logError, logInfo } from "../lib/core/logging.ts";
 import { resolveToolsRoot } from "../lib/core/self-root.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { checkTargetRepo, requireRepoTarget, providerRepoTarget } from "../lib/providers/provider-core.ts";
 import { issuesLabelList, issuesLabelCreate, issuesLabelUpdate } from "../lib/providers/facade/issues.ts";
 
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-label-create.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-label-create.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} NAME [--color HEX] [--description TEXT] [OPTIONS]
@@ -47,6 +47,8 @@ ${usageCommonFlags()}
                                 instead of skipping
     --seed                      Create the standard triage vocabulary from
                                 tools/config/labels-config.yml (ignores NAME)
+
+${usageEnvBlock()}
 
 Examples:
     ${SCRIPT_NAME} "area/auth" --color 1d76db --description "Authentication area"

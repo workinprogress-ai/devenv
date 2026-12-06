@@ -19,6 +19,7 @@ import { EXIT_GENERAL_ERROR, EXIT_MISUSE, EXIT_READER_FAILURE } from "../lib/cor
 import {
   DescriptorReaderError,
   allCommandDescriptors,
+  descriptorWithLayer,
   curatedDescriptors,
   orgDescriptors,
   resolveTier,
@@ -47,8 +48,10 @@ the effective tier — demoted on provider-declared read-only forms
 route (the sanctioned substitute for the job — the substitution
 chain). Output: tier + provenance + license/route when present, plus a
 trailing "egress" column when the command carries network data flow. A
-prohibited answer ends with the declared form that refused it (when a form
-did) and "grantable" or "not grantable".
+prohibited answer then carries the declared form that refused it (when a
+form did) and "grantable" or "not grantable". A builtin tool's answer ends
+with "summary: ..." (what the tool is for) and, for the few tools whose bare
+call does real work, "bare-call: mutating".
 Unknown names exit 1 — an unjudged command, never a default tier.
 A layer or entry that cannot be read (unparseable file, invalid entry,
 tier word outside the vocabulary) exits 6 — distinct from unknown, so a
@@ -56,8 +59,9 @@ broken reader is never mistaken for an undeclared command.
 
 Options:
 ${usageCommonFlags({ noDryRun: true, noDevenv: true })}
-  --list                  Print every declaration from both layers
-                          (tier<TAB>command<TAB>source<TAB>note)`);
+  --list                  Print every declaration from every layer
+                          (tier<TAB>command<TAB>source<TAB>note, and for a builtin
+                          tool a fifth column: its one-line summary of what it is for)`);
 }
 
 let name = "";
@@ -118,7 +122,7 @@ try {
 try {
   if (list) {
     for (const c of allCommandDescriptors()) {
-      console.log(`${c.tier}\t${c.name}\tbuiltin\t${c.note ?? ""}`);
+      console.log(`${c.tier}\t${c.name}\tbuiltin\t${c.note ?? ""}\t${c.summary ?? ""}`);
     }
     for (const c of curatedDescriptors()) {
       console.log(`${c.tier}\t${c.name}\tcurated\t${c.note ?? ""}`);
@@ -167,7 +171,10 @@ try {
     resolution.tier === "prohibited"
       ? `${resolution.matchedForm !== undefined ? `\tform: ${resolution.matchedForm}` : ""}\t${resolution.grantable === true ? "grantable" : "not grantable"}`
       : "";
-  console.log(`${resolution.tier}\t${resolution.source}\t${resolution.matched}${extra}${egress}${refusal}`);
+  // What the tool is for, and whether a bare call does its work: the builtin layer's own declaration.
+  const declared = resolution.source === "builtin" ? descriptorWithLayer(resolution.matched)?.descriptor : undefined;
+  const discovery = `${declared?.summary !== undefined ? `\tsummary: ${declared.summary}` : ""}${declared?.["bare-call"] !== undefined ? `\tbare-call: ${declared["bare-call"]}` : ""}`;
+  console.log(`${resolution.tier}\t${resolution.source}\t${resolution.matched}${extra}${egress}${refusal}${discovery}`);
 } catch (err) {
   console.error(errorMessage(err));
   process.exit(err instanceof DescriptorReaderError ? EXIT_READER_FAILURE : EXIT_GENERAL_ERROR);

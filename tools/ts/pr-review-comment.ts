@@ -23,7 +23,7 @@ import { authStatusOk } from "../lib/providers/facade/urls.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "pr-review-comment.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "pr-review-comment.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} PR_NUMBER --file PATH --line N [OPTIONS] (--body TEXT | --body-file FILE)
@@ -46,7 +46,6 @@ Comment Source (one required):
     -b, --body TEXT             Comment text (inline)
     -F, --body-file FILE        Read comment from file
 
-Environment Variables:
 ${usageEnvBlock()}
 
 Examples:

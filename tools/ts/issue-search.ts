@@ -16,7 +16,7 @@ import { EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logError, logWarn } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { checkTargetRepo, requireRepoTarget, providerRepoTarget } from "../lib/providers/provider-core.ts";
 import { issueTypeNames, resolveIssueType } from "../lib/domain/issues/types.ts";
 import { issuesList } from "../lib/providers/facade/issues.ts";
@@ -24,7 +24,7 @@ import { issuesList } from "../lib/providers/facade/issues.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-search.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-search.ts", ".ts");
 
 interface SearchHit {
   number: number;
@@ -53,6 +53,8 @@ Output:
     -n, --limit NUMBER          Maximum results (default: 30)
     --fetch-limit N             Issues to fetch before ranking (default: 200)
 ${usageCommonFlags({ noDryRun: true })}
+
+${usageEnvBlock()}
 
 Examples:
     ${SCRIPT_NAME} token expiry

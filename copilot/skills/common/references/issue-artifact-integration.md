@@ -30,7 +30,7 @@ issue-artifact-list --issue <N> --artifact-type <TYPE> --pretty
 
 Selection rules:
 
-1. If the user provided `doc_id`, use `issue-artifact-select --issue <N> --doc-id <DOC_ID>`.
+1. If the user provided `doc_id`, use `issue-artifact-select` with `--doc-id <DOC_ID>`.
 2. If exactly one artifact matches, use it.
 3. If multiple artifacts match and the skill allows latest-wins behavior, use `--latest`.
 4. Otherwise, show candidates and ask the user which `doc_id` to use.
@@ -58,7 +58,7 @@ issue-artifact-upsert --issue <N> --body-file <repo-root>/.local-artifacts/<arti
 
 If the user explicitly asks for a temp-folder working copy instead, `/tmp` is acceptable — but `.local-artifacts/` is the default (see the [standard local markdown folder](../../_conventions.md#standard-local-markdown-folder-local-artifacts)).
 
-When the local working copy is already the session source of truth, the minimal correct write path is `issue-artifact-upsert`. The tool automatically extracts `doc_id` from the file header. Piped stdin also works (`cat artifact.md | issue-artifact-upsert --issue <N>`), as does `--body-file -`; interactively, the tool offers an fzf picker over `.local-artifacts/` when invoked with no source flag. Use `issue-artifact-list` or `issue-artifact-select` only to resolve real ambiguity, not as a mandatory preflight before every save.
+When the local working copy is already the session source of truth, the minimal correct write path is `issue-artifact-upsert`. The tool takes `doc_id` from the file header; its body sources are in its `--help`. Use `issue-artifact-list` or `issue-artifact-select` only to resolve real ambiguity, not as a mandatory preflight before every save.
 
 ## Creating a new artifact identity
 
@@ -107,4 +107,4 @@ issue-create \
 - **Surface the result** after running (issue number, comment URL, artifact `doc_id`, or conflict payload).
 - **Do not rely on manual comment matching** when deterministic artifact tooling exists.
 - **If duplicate `doc_id` conflict is reported, stop and ask the user which comment ID is canonical.**
-- **Do not run `command -v` or ad-hoc `--help` as a publication preflight** when the wrapper and stable invocation are already documented in [`../_tools-reference.md`](../../_tools-reference.md) and the workflow has already been established in the current session.
+- **Do not run `command -v` or `--help` as a publication preflight** when the invocation is already known from this session's workflow; look up `--help` only when the call shape is not known.

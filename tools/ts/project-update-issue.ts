@@ -8,7 +8,7 @@
 //              --safe tolerates "in no projects" as success.
 // Requirements: Node >= 23.6 (native type-stripping execution)
 
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
@@ -45,7 +45,10 @@ Options:
 ${usageCommonFlags({ noDryRunShort: true })}
 
 Note: the issue must already be in the project; field names and values must
-match exactly (case-sensitive).`);
+match exactly (case-sensitive).
+
+${usageEnvBlock()}
+`);
   process.exit(0);
 }
 

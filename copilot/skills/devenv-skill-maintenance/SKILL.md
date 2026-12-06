@@ -89,17 +89,17 @@ Validated findings (diagnostic errata, evidence-passing improvement candidates) 
 Rules:
 
 1. **Only validated findings are filed.** Anything rejected under the evidence bar is never filed.
-2. **Deduplicate before proposing a filing.** Search first (`issue-search` with keywords from the finding; `issue-list --state open` for a scope scan); if an open issue already covers the finding, reference it instead of filing a duplicate.
+2. **Deduplicate before proposing a filing.** Search first (`issue-search` with keywords from the finding; `issue-list` (open issues) for a scope scan); if an open issue already covers the finding, reference it instead of filing a duplicate.
 3. **Check the local dedup ledger** (`/memories/repo/skill-findings-ledger.md`) before proposing — a finding recorded there as filed or refused should not be re-proposed without new evidence.
 4. **Record the outcome in the ledger** after the user decides: issue URL (if filed) or the refusal with a one-line reason. Refusals are recorded so the same candidate is not re-raised when the user has already declined it.
 5. The issue body is self-contained: symptom/evidence, affected files, suggested maintenance targets, and the report path if a `DIAGNOSTIC_REPORT.md`/`IMPROVEMENT_REPORT.md` backs it.
 
 ## Fixing from devenv issues
 
-A devenv issue describing a skill-system problem is a first-class intake: fetch it with `issue-get <N>`, treat its body as the diagnostic input, and run the normal repair process (evidence bar, smallest patch, governance sync). Adaptations:
+A devenv issue describing a skill-system problem is a first-class intake: fetch it with `issue-get`, treat its body as the diagnostic input, and run the normal repair process (evidence bar, smallest patch, governance sync). Adaptations:
 
 1. Validate the issue's claims against the current files exactly as a pasted diagnostic — issues can be stale relative to code already fixed.
-2. After a user-approved repair from an issue, close the loop on the issue itself (with approval): post a summary comment via `issue-comment <N> --body ...` (what changed, which files), then close via `issue-close close <N> --reason completed`. Never close an issue the repair did not actually resolve.
+2. After a user-approved repair from an issue, close the loop on the issue itself (with approval): post a summary comment via `issue-comment` (what changed, which files), then close via `issue-close` with reason `completed`. Never close an issue the repair did not actually resolve.
 3. Record the repair in the local ledger (`/memories/repo/skill-findings-ledger.md`) so the same finding is not re-raised.
 
 ## Repair process

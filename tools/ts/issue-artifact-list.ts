@@ -22,7 +22,7 @@ import { listArtifacts, type Artifact } from "../lib/domain/artifacts.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-artifact-list.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-artifact-list.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} [OPTIONS]

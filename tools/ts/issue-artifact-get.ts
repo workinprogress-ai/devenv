@@ -25,7 +25,7 @@ import { fetchIssueComments, findDocId, parseHeaderJson, type CommentRecord } fr
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.1.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-artifact-get.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-artifact-get.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} [OPTIONS]

@@ -49,7 +49,7 @@ ls .local-artifacts/Plan-*.md 2>/dev/null
 If any exist:
 
 1. **Warn the user.** These are working files; their content should live in the associated issue, not in the commit history.
-2. **Determine whether the plan is already in the issue.** If a parent issue is detectable (from branch name, plan body, etc.), fetch it via `issue-get <N> --pretty` and check whether the plan content is there.
+2. **Determine whether the plan is already in the issue.** If a parent issue is detectable (from branch name, plan body, etc.), fetch it via `issue-get` and check whether the plan content is there.
 3. **Offer to save it.** If the plan is not in the issue, offer to post it as a comment:
 
    ```
@@ -150,7 +150,7 @@ User can opt into draft mode explicitly ("open as draft", "draft PR"). If they d
 2. Build draft title and body.
 3. Show the full draft in chat.
 4. Ask for edits / confirmation: "Open this PR? (y/n/edit)"
-5. On `y`: invoke `pr-create "<title>" --issue <N> --body-file <draft>` (add `--draft` if requested; use `--no-issue` if no parent issue was found).
+5. On `y`: invoke `pr-create` with the title, parent issue and body draft (draft form if requested; `--no-issue` if no parent issue was found).
    **Partial-branch mode:** when only a prefix of the branch's commits is
    merge-ready (the rest is WIP), offer opening from a merge branch via
    `--at <hash-or-title>` (or `--at pick` to choose interactively) — it creates

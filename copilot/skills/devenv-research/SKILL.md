@@ -35,7 +35,7 @@ If the user wants production code, use `/devenv-pair` (collaborative) or `/deven
 The user provides one of:
 
 - **A free-form question / problem statement** — e.g. "can we use library X for our message bus?" or "what's the perf cost of serializing every event through Y?"
-- **An issue number** — e.g. `42`. Fetch the issue body via `issue-get N --pretty`; the body describes the question.
+- **An issue number** — e.g. `42`. Fetch the issue body via `issue-get`; the body describes the question.
 - **A structured handoff block** — plan-encoded research tasks (`owner: User`) and grooming research handoffs deliver the question, why it matters, constraints, and a return route. Honor the block as the question source and the stated return route as the findings destination.
 
 **Auto-detection rule:** `^[0-9]+$` → issue number; otherwise treat as free-form. Ambiguous → ask.
@@ -44,7 +44,7 @@ The user provides one of:
 
 ### 1. Frame the question
 
-Before any in-repo inspection or modification, run `devenv-marker-check --todo-report <target-scope>`. Every reported TODO is a prior session's cross-plan message: surface it in chat and honor its condition — or explicitly resolve it with the user — before that file is touched.
+Before any in-repo inspection or modification, run `devenv-marker-check --todo-report` over the target scope. Every reported TODO is a prior session's cross-plan message: surface it in chat and honor its condition — or explicitly resolve it with the user — before that file is touched.
 
 Confirm the intake before investigating — a structured interview (option-style queries), three parts:
 
@@ -181,14 +181,14 @@ If yes:
    **If creating a new issue:**
    - Run `issue-create` per the [deterministic issue creation recipe](../_shared/references/protocol-common.md#deterministic-issue-creation), resolving the target `<owner>/<repo>` per the [repository targeting rules](../_shared/references/protocol-common.md#repository-targeting). For research findings the type is normally `Task` unless the user says otherwise.
    - Note the new issue number.
-   - Apply the [Artifact Identity Convention](../_conventions.md#artifact-identity-convention): derive the `doc_id` with `issue-artifact-doc-id --issue <N> --artifact-type research --source-file <research-NNN-<topic>.md>` and put `doc_id: <value>` in the first 256 characters of the findings file itself (`research-NNN-<topic>.md`, written in step 4 — never a `tmpN.md` copy, which carries no `doc_id` and is never upserted).
-   - `issue-artifact-upsert --issue <N> --body-file <path to research-NNN-<topic>.md>`
+   - Apply the [Artifact Identity Convention](../_conventions.md#artifact-identity-convention): derive the `doc_id` with `issue-artifact-doc-id` with `--artifact-type research` and put `doc_id: <value>` in the first 256 characters of the findings file itself (`research-NNN-<topic>.md`, written in step 4 — never a `tmpN.md` copy, which carries no `doc_id` and is never upserted).
+   - `issue-artifact-upsert` for issue `<N>` with the findings file
    - Surface the issue URL.
 
    **If posting to an existing issue:**
    - Apply the [Artifact Identity Convention](../_conventions.md#artifact-identity-convention) (`issue-artifact-doc-id … --artifact-type research`; `doc_id: <value>` in the first 256 characters of `research-NNN-<topic>.md` itself).
    - If the issue may already contain one or more research artifacts, resolve the canonical artifact first with `issue-artifact-select` or `issue-artifact-list`, then read it with `issue-artifact-get` before republishing.
-   - `issue-artifact-upsert --issue <N> --body-file <path to research-NNN-<topic>.md>`
+   - `issue-artifact-upsert` for issue `<N>` with the findings file
    - If upsert reports a duplicate `doc_id` conflict, stop and ask the user which comment ID to keep as canonical.
    - Surface the issue URL.
 

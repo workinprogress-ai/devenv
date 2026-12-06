@@ -17,14 +17,14 @@ import { EXIT_GENERAL_ERROR, EXIT_MISUSE, EXIT_API_FAILURE } from "../lib/core/e
 import { logError, logInfo } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { checkTargetRepo, requireRepoTarget, providerRepoTarget } from "../lib/providers/provider-core.ts";
 import { issueGraphLink, issueGraphUnlink, issuesExists } from "../lib/providers/facade/issues.ts";
 
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-graph-link.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-graph-link.ts", ".ts");
 
 /** A parent/child reference: bare `N` (target repo) or `owner/repo#N`. */
 interface IssueRef {
@@ -58,6 +58,8 @@ ${usageCommonFlags({ noDryRun: true })}
 Cross-repo references (owner/repo#N) are supported on both sides: the
 sub-issue API takes global node IDs. References without a repo resolve
 against the target repository.
+
+${usageEnvBlock()}
 
 Examples:
     ${SCRIPT_NAME} 50 51

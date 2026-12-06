@@ -19,14 +19,14 @@ import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logError, logInfo } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { checkTargetRepo, requireRepoTarget, providerRepoTarget } from "../lib/providers/provider-core.ts";
 import { issuesClose, issuesReopen, issuesExists } from "../lib/providers/facade/issues.ts";
 
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-close.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-close.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} [close|reopen] ISSUE_NUMBER... [OPTIONS]
@@ -42,6 +42,8 @@ ${usageCommonFlags()}
     -c, --comment TEXT          Add a comment when closing/reopening
     -r, --reason REASON         Close reason (completed|not planned); close only
     --select                    Interactively select issues (requires a TTY)
+
+${usageEnvBlock()}
 
 Examples:
     ${SCRIPT_NAME} 123

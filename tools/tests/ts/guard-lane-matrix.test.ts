@@ -131,7 +131,7 @@ describe("lane matrix: the fail-open canary — no input on any lane ever ends t
   // (fail open); the Copilot CLI treats it as a deny. One engine serves them all, so exit 1 must be
   // unreachable: every failure is exit 2, and only a verdict of "allow" is exit 0.
   const run = (input: string, env: NodeJS.ProcessEnv = process.env): { status: number | null; stdout: string; stderr: string } => {
-    const r = spawnSync(process.execPath, [ENGINE], { input, encoding: "utf8", env, timeout: 20_000 });
+    const r = spawnSync(process.execPath, [ENGINE], { input, encoding: "utf8", env, timeout: 60_000 });
     return { status: r.status, stdout: r.stdout, stderr: r.stderr };
   };
 
@@ -172,13 +172,38 @@ describe("lane matrix: the fail-open canary — no input on any lane ever ends t
     });
   }
 
-  it("the only exit codes the process ever produces, over every lane and every shape above, are 0 and 2", () => {
-    const seen = new Set<number | null>();
+  // The two tests below split the canary by what each can prove. The decision code (`engine.run`) is the same
+  // for every lane and is where a wrong exit code would be computed, so the whole lane x shape x command
+  // matrix runs against it in-process, cheaply. The process shell around it (the uncaught-exception
+  // handler, stdin framing, the final exit) is lane-independent, so a few real spawns cover it; the
+  // per-lane tests above already spawn every malformed shape on every lane.
+  it("the only exit codes the decision code ever produces, over every lane and every shape above, are 0 and 2", () => {
+    const seen = new Set<number | string>();
+    const exitOf = (input: string): number | string => {
+      try {
+        return engine.run(input).exitCode;
+      } catch (e) {
+        return `threw: ${String(e)}`;
+      }
+    };
     for (const lane of LANE_NAMES) {
-      for (const [, input] of malformed(lane)) seen.add(run(input).status);
-      for (const command of [...ALLOWED, ...DENIED]) seen.add(run(JSON.stringify(LANES[lane].payload(command))).status);
+      for (const [, input] of malformed(lane)) seen.add(exitOf(input));
+      for (const command of [...ALLOWED, ...DENIED]) seen.add(exitOf(JSON.stringify(LANES[lane].payload(command))));
     }
     expect([...seen].sort()).toEqual([0, 2]);
+  });
+
+  it("the process itself ends with 0 or 2 whatever arrives on stdin: allow, deny, empty, binary, oversized", () => {
+    const inputs: Array<[string, string]> = [
+      ["an allowed command", JSON.stringify(LANES["claude"].payload("ls"))],
+      ["a denied command", JSON.stringify(LANES["claude"].payload("git push"))],
+      ["empty input", ""],
+      ["binary bytes", "\u0000\uffff\ufffe\u0001".repeat(64)],
+      ["an oversized payload", JSON.stringify(LANES["claude"].payload(`echo ${"a".repeat(2_000_000)}`))],
+    ];
+    const seen = inputs.map(([label, input]) => [label, run(input).status]);
+    expect(seen.map(([, status]) => status).every((status) => status === 0 || status === 2), JSON.stringify(seen)).toBe(true);
+    expect(new Set(seen.map(([, status]) => status))).toEqual(new Set([0, 2]));
   });
 });
 

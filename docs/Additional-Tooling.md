@@ -3112,7 +3112,7 @@ githook backing scripts, CI-only checkers, lifecycle event entry points.
 - **`devenv-generate-descriptor-outputs`** — regenerates every file derived from the caution-vocabulary
   descriptor layers, from one source of truth. The outputs are the entries of the registry in
   `lib/domain/descriptor-outputs.ts` (a new generated file is a new entry, not a new tool):
-  `autoapprove` (the `chat.tools.terminal.autoApprove` entries in `.devcontainer/devcontainer.json`) and
+  `autoapprove` (the `chat.tools.terminal.autoApprove` entries in `.devcontainer/devcontainer.json`, including one anchored entry that approves exactly `<tool> --help` for every built-in tool except `guard-grant`: the bare form only, so any further argument falls back to the tool's own tier) and
   `tier-snapshot` (the command guard's `tools/guard/tiers.json`: the resolved organization, built-in
   and curated layers plus the cloned repos' manifest layer — one entry per command name from the layer
   that answers for it (a manifest never answers for a name a higher layer declares, and a name two repos

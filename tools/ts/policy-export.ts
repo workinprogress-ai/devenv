@@ -10,7 +10,7 @@ import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logError, logInfo } from "../lib/core/logging.ts";
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { ensureProviderAuth, checkTargetRepo, providerOrgGet, providerRepoTarget, requireRepoTarget } from "../lib/providers/provider-core.ts";
 import { orgRulesetsList, orgRulesetGet } from "../lib/providers/facade/org.ts";
 
@@ -28,6 +28,8 @@ repository's rulesets (id, name, enforcement) instead. Read-only.
 Options:
     -o, --output FILE           Write JSON to FILE instead of stdout
 ${usageCommonFlags({ noDryRun: true })}
+
+${usageEnvBlock()}
 
 Examples:
     policy-export

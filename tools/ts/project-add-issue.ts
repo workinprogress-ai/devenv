@@ -7,7 +7,7 @@
 //              issue: the first unresolvable field aborts that issue's setup.
 // Requirements: Node >= 23.6 (native type-stripping execution)
 
-import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
@@ -35,6 +35,8 @@ Arguments:
 Options:
   --field NAME=VALUE      Set a single-select field on the card (repeatable)
 ${usageCommonFlags()}
+
+${usageEnvBlock()}
 
 Examples:
   project-add-issue "Team Board" 123 124

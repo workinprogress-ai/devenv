@@ -29,7 +29,7 @@ import { issuesComment } from "../lib/providers/facade/issues.ts";
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.1.0";
-const SCRIPT_NAME = basename(process.argv[1] ?? "issue-comment.ts");
+const SCRIPT_NAME = basename(process.argv[1] ?? "issue-comment.ts", ".ts");
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} ISSUE_NUMBER [OPTIONS]
@@ -48,7 +48,6 @@ Comment Source (one required):
                                 piped stdin with no flag is auto-read)
     -e, --edit                  Open $EDITOR to compose comment
 
-Environment Variables:
 ${usageEnvBlock()}
 
 Examples:
