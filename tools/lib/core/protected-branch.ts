@@ -1,11 +1,11 @@
 // protected-branch.ts — the one definition of "protected branch" shared by the
 // tools that publish or rewrite remote history (git-wip, git-unwip): the
 // remote's default branch (when origin/HEAD is known), master, main, develop,
-// trunk, and release/*.
+// trunk, release/*, and the channels/* release channels.
 
 import { branchMatchesPattern, getDefaultBranch, gitCheck } from "./git.ts";
 
-export const PROTECTED_BRANCH_PATTERNS: readonly string[] = ["master", "main", "develop", "trunk", "release/*"];
+export const PROTECTED_BRANCH_PATTERNS: readonly string[] = ["master", "main", "develop", "trunk", "release/*", "channels/*"];
 
 /** Whether a branch name is protected. `branch` is a plain branch name (no
  * `refs/heads/` or remote prefix). */

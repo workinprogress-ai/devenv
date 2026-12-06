@@ -2,7 +2,7 @@ name: Devenv Tests
 
 on:
   push:
-    branches: [ main, master, release/*, beta/* ]
+    branches: [ main, master, release/*, beta/*, channels/** ]
     paths:
       - 'tools/**'
       - '.devcontainer/**'
@@ -20,7 +20,7 @@ on:
       - '.husky/**'
       - '.github/workflows/**'
   pull_request:
-    branches: [ main, master, release/*, beta/* ]
+    branches: [ main, master, release/*, beta/*, channels/** ]
     paths:
       - 'tools/**'
       - '.devcontainer/**'

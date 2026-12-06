@@ -545,7 +545,7 @@ A test failure or update error stops the sweep at that repo; nothing is committe
 
 ### `git update`
 
-Updates the current repository with interactive options for handling uncommitted changes.
+Fetches tags and pulls the current branch when it is strictly behind its upstream. When the remote history was rewritten (a maintainer fork sync), it resets to the new remote when the clone has nothing unique, or replays local commits on top with rebase when it does; a conflicting rebase aborts with the branch untouched. Takes no arguments and never switches branches — `devenv-update` (above) is the devenv wrapper that adds the post-update actions.
 
 ```bash
 git update
@@ -553,10 +553,10 @@ git update
 
 **Features:**
 
-- Interactive prompts for stashing or discarding uncommitted changes
-- Automatically switches to default branch
-- Pulls latest changes
-- Returns to original branch if applicable
+- Fetches tags, then fast-forwards the current branch to its upstream
+- Refuses a dirty tree before any reset or rebase
+- Fork-sync aware: reset when there is nothing local to keep, rebase replay when there is
+- Emits `GIT_UPDATE_SCAN_BASE=<sha>` after a rewritten-history update (the scan base for the `Devenv-Action` trailer check)
 
 ## Pull Request Management
 
@@ -2838,11 +2838,67 @@ Both scripts take their paths from environment variables, defaulting to the syst
 Updates the devenv repository to the latest version from the git host. Uses
 `git-update` internally, so a rewritten fork master (a maintainer fork sync) is
 handled the same way as the shell-start update check: reset when the clone has
-nothing unique, replay via rebase when it does.
+nothing unique, replay via rebase when it does. Works on every branch — the
+released `master` channel, a `channels/beta` or `channels/canary` release
+channel, or a private branch: each updates from its own upstream.
 
 ```bash
 devenv-update
 ```
+
+**Switching channels** — pass `--channel <name>` (short form `-c`; names:
+`master`, `beta`, `canary`):
+
+```bash
+devenv-update --channel beta      # master -> channels/beta
+devenv-update --channel canary    # jump to the bleeding edge
+devenv-update --channel master    # go back to released
+```
+
+Switch behavior follows the direction of the switch:
+
+- **Forward** (the target's remote tip descends from your current HEAD —
+  e.g. `master` → `beta`): the target branch is checked out, updated, and the
+  new commits are scanned for `Devenv-Action` trailers exactly like a normal
+  update — bootstrap re-runs, restart/recreate guidance included.
+- **Backward** (anything else — the target is older or the tips diverged):
+  the target branch is checked out and reset to its remote tip, the trailer
+  scan and bootstrap are skipped, and a **container rebuild is always
+  required** (`Dev Containers: Rebuild Container`). The container's
+  provisioned state matches the channel you came from, never the one you went
+  back to.
+
+Refusals: an unknown channel name, a missing value, or extra arguments exit
+with usage (status 2); uncommitted or untracked changes refuse the switch
+before anything moves (status 1).
+
+See [Channels](./Channels.md) for the full channel model, including running
+multiple channels side by side.
+
+### `devenv-channel-promote`
+
+Advances one release channel to another, fast-forward only — the maintainers'
+promotion tool (canary → beta, beta → master). The destination branch moves to
+the source channel's tip; the source is untouched, and your working tree and
+checked-out branch are never involved: users on a channel receive the change
+via `devenv-update`.
+
+```bash
+devenv-channel-promote canary beta          # print the planned advance
+devenv-channel-promote beta master --push   # perform it
+```
+
+Default: prints the planned advance and the equivalent push command, changing
+nothing. `--push` performs a normal fast-forward push (`git push origin
+channels/<source>:channels/<destination>`), which the server independently
+rejects if the update would not be a fast-forward.
+
+Refusals: unknown channel names, wrong argument counts, `master` as a source
+(nothing is more released than master), and a destination channel that is not
+behind the source — each with guidance; a fast-forward check runs after a
+fetch, so the decision is always made against the remote's current tips.
+
+See [Channels](./Channels.md) for the promotion workflow.
 
 ### `devenv-add-env-vars`
 

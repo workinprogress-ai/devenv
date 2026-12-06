@@ -283,6 +283,20 @@ describe("scripts/git-wip", () => {
     expect(r.out).toContain("protected branch");
   });
 
+  it("git-wip refuses on channels/* release-channel branches", () => {
+    // channels/* is a protected branch family: a WIP snapshot (which bypasses
+    // hooks and pushes) must never land on a release channel.
+    git(["checkout", "-q", "-b", "channels/beta"]);
+    git(["push", "-q", "-u", "origin", "HEAD"]);
+    writeFileSync(join(TEST_REPO, "work.txt"), "work\n");
+    const r = wipRaw(["--allow-non-tty", "should refuse"]);
+    // Protected-branch refusal is a conflict-class exit (EXIT_CONFLICT).
+    expect(r.status).toBe(3);
+    expect(r.out).toContain("protected branch 'channels/beta'");
+    // Nothing was committed on the channel branch.
+    expect(head()).toBe("initial");
+  });
+
   it("git-unwip skips force-push when remote tip is not a WIP commit", () => {
     git(["checkout", "-q", "-b", "feature/test"]);
     git(["push", "-q", "-u", "origin", "HEAD"]);

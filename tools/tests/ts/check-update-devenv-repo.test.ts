@@ -108,6 +108,8 @@ beforeEach(() => {
   mkdirSync(join(CLONE, "tools/lib"), { recursive: true });
   cpSync(join(ROOT, ".devcontainer/check-update-devenv-repo.sh"), join(CLONE, ".devcontainer/check-update-devenv-repo.sh"));
   cpSync(join(ROOT, ".devcontainer/post-update.bash"), join(CLONE, ".devcontainer/post-update.bash"));
+  // The checker sources the channel helpers for branch-kind classification.
+  cpSync(join(ROOT, ".devcontainer/channel-helpers.bash"), join(CLONE, ".devcontainer/channel-helpers.bash"));
   // The rewrite classifier is TS (lib/core/git.ts); the script imports it
   // from the clone's own tools tree — copy the core lib dir the classifier
   // and its imports need.
@@ -167,7 +169,7 @@ describe("check-update-devenv-repo", () => {
     expect(r.out).toBe("");
   });
 
-  it("behind on a non-master branch: warns to update by hand, exit 0", () => {
+  it("behind on a private branch: offers the update naming the branch kind; unattended read fails closed", () => {
     git(["checkout", "-q", "-b", "feature"], CLONE);
     git(["push", "-q", "origin", "feature"], CLONE);
     spawnSync("git", ["clone", "-q", "-b", "feature", ORIGIN, OTHER], { encoding: "utf8", env: { ...process.env, ...IDENTITY } });
@@ -175,8 +177,37 @@ describe("check-update-devenv-repo", () => {
     git(["push", "-q", "origin", "feature"], OTHER);
     git(["fetch", "-q", "origin"], CLONE);
     const r = runCheck("");
+    // The update offer now names the branch kind (a private branch) instead
+    // of refusing to help; with stdin exhausted the read fails and the
+    // script exits 1 (the same decline path as answering "n").
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("a private branch (feature)");
+    expect(logContent()).toBe("");
+  });
+
+  it("behind on a private branch, answering y: updates and completes, exit 0", () => {
+    git(["checkout", "-q", "-b", "feature"], CLONE);
+    git(["push", "-q", "origin", "feature"], CLONE);
+    spawnSync("git", ["clone", "-q", "-b", "feature", ORIGIN, OTHER], { encoding: "utf8", env: { ...process.env, ...IDENTITY } });
+    git(["commit", "-q", "--allow-empty", "-m", "feature change"], OTHER);
+    git(["push", "-q", "origin", "feature"], OTHER);
+    git(["fetch", "-q", "origin"], CLONE);
+    const r = runCheck("y", { GIT_UPDATE_PULL: "1" });
     expect(r.status).toBe(0);
-    expect(r.out).toContain("different on the remote");
+    expect(r.out).toContain("a private branch (feature)");
+    expect(r.out).toContain("Update complete.");
+  });
+
+  it("behind on a channel branch: offers the update naming the channel", () => {
+    git(["checkout", "-q", "-b", "channels/beta"], CLONE);
+    git(["push", "-q", "origin", "channels/beta"], CLONE);
+    spawnSync("git", ["clone", "-q", "-b", "channels/beta", ORIGIN, OTHER], { encoding: "utf8", env: { ...process.env, ...IDENTITY } });
+    git(["commit", "-q", "--allow-empty", "-m", "beta change"], OTHER);
+    git(["push", "-q", "origin", "channels/beta"], OTHER);
+    git(["fetch", "-q", "origin"], CLONE);
+    const r = runCheck("");
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("the beta channel");
     expect(logContent()).toBe("");
   });
 

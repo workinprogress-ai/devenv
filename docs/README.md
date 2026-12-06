@@ -114,6 +114,11 @@ Reference material that lives next to the code it describes:
   - Environment variables
   - SSH agent forwarding
   - VS Code configuration
+- **[Release Channels](./Channels.md)**
+  - The canary / beta / master channel model
+  - Updating within a channel and switching channels
+  - Running multiple channels side by side
+  - Channel promotion (maintainers)
 - **[Bootstrap Customization](./Bootstrap-Customization.md)**
   - Bootstrap task runners and override patterns
   - User-custom startup scripts

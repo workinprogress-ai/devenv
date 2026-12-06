@@ -104,14 +104,13 @@ if [ "$LOCAL_HASH" != "$BASE_HASH" ]; then
     exit 0
 fi
 
-# ── Non-master branch ──────────────────────────────────────────────────────
-if [ "$CURRENT_BRANCH" != "master" ]; then
-    echo "WARNING: The current branch ${CURRENT_BRANCH} is different on the remote."
-    echo "You must manually update this branch (e.g., by running 'git pull') to get the latest changes."
-    exit 0;
-fi
+# ── Branch-kind gate ───────────────────────────────────────────────────────
+# Channel branches (channels/*) flow through the same update offer as master;
+# every other branch (a private branch) does too — but the message names the
+# kind so the user knows what they are updating.
+# shellcheck source=./channel-helpers.bash
+source "$script_folder/channel-helpers.bash"
 
-# ── Master branch ──────────────────────────────────────────────────────────
 # Uncommitted changes: refuse only now that an update is actually on offer, so a
 # dirty tree does not nag on every start while the repo is up to date.
 if [ -n "$(git status --porcelain)" ]; then
@@ -120,7 +119,7 @@ if [ -n "$(git status --porcelain)" ]; then
     exit 1
 fi
 
-echo "Changes detected on the remote master branch for the development environment."
+echo "Changes detected on the remote ${CURRENT_BRANCH} branch ($(devenv_branch_kind_label "$CURRENT_BRANCH")) for the development environment."
 read -rp "Do you want to update? (y/n): " answer
 case $answer in
     [Yy]* ) ;;

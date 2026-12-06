@@ -171,6 +171,9 @@ commands:
     tier: mutating
     summary: "Fetch tags and fast-forward the current branch from its upstream."
     note: fetch tags and pull the current branch
+  - name: devenv-channel-promote
+    tier: prohibited
+    note: advance one release channel to another fast-forward-only; plan by default, --push performs it
   - name: git-prune-branches
     tier: destructive
     summary: "Delete local branches whose upstream is gone."
