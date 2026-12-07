@@ -5,8 +5,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildEvalWorkspace, verifyIsolation, REFUSED_CLIS, type EvalWorkspace } from "../evals/workspace-builder.ts";
-import { CALL_LOG } from "../evals/stub-provider/install.ts";
+import { buildEvalWorkspace, verifyIsolation, REFUSED_CLIS, type EvalWorkspace } from "../../lib/eval/workspace-builder.ts";
+import { CALL_LOG } from "../../lib/eval/stub-provider/install.ts";
 
 const made: EvalWorkspace[] = [];
 afterAll(() => made.forEach((w) => w.dispose()));

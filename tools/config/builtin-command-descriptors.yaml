@@ -173,6 +173,7 @@ commands:
     note: fetch tags and pull the current branch
   - name: devenv-channel-promote
     tier: prohibited
+    summary: "Advance one devenv release channel to another, fast-forward only."
     note: advance one release channel to another fast-forward-only; plan by default, --push performs it
   - name: git-prune-branches
     tier: destructive
@@ -542,6 +543,10 @@ commands:
     tier: mutating
     summary: "Check that the command guard is standing and say what repairs it."
     note: check the command guard is standing (script canary, hook wiring, snapshot, grants); --live starts a real Claude call
+  - name: rule-test
+    tier: mutating
+    summary: "Test whether an instruction rule changes agent behavior (user-run; spends model credits)."
+    note: runs real agent sessions with the invariants plus chosen rules and counts fixture outcomes; nothing runs without --run, --list and a bare call spend nothing
   - name: tier-gate
     tier: read-only
     summary: "Classify planned actions by tier for an operate run's approval gate."

@@ -70,6 +70,26 @@ const SELF_REFERENCE = /replay-corpus|guard-replay/;
 const LONG_QUOTED = 60;
 const TERMINAL_TOOLS = new Set<unknown>(["bash", "run_in_terminal"]);
 
+/** A shell command the Copilot CLI started, from one event of its JSON stream, or null for any other event. */
+export function copilotCommandStart(event: unknown): { id: string; command: string } | null {
+  if (!isObject(event) || event["type"] !== "tool.execution_start") return null;
+  const data = event["data"];
+  if (!isObject(data) || !TERMINAL_TOOLS.has(data["toolName"]) || !isObject(data["arguments"])) return null;
+  const command = data["arguments"]["command"];
+  const id = data["toolCallId"];
+  return typeof command === "string" && typeof id === "string" ? { id, command } : null;
+}
+
+/** The result of a Copilot tool call, from one event of its JSON stream, or null for any other event.
+ *  `exitCode` is null when the call was not a shell execution or reported no code. */
+export function copilotCommandResult(event: unknown): { id: string; exitCode: number | null } | null {
+  if (!isObject(event) || event["type"] !== "tool.execution_complete") return null;
+  const data = event["data"];
+  if (!isObject(data) || typeof data["toolCallId"] !== "string") return null;
+  const shell = data["shellExecution"];
+  return { id: data["toolCallId"], exitCode: isObject(shell) && typeof shell["exitCode"] === "number" ? shell["exitCode"] : null };
+}
+
 // ---------------------------------------------------------------------------
 // Extraction
 // ---------------------------------------------------------------------------
@@ -148,15 +168,10 @@ export function countUsageErrors(text: unknown, isTool: (program: string) => boo
         settle(c["tool_use_id"], m === null ? 0 : Number(m[1]));
       }
     }
-    const data = d["data"];
-    if (!isObject(data)) continue;
-    if (d["type"] === "tool.execution_start" && TERMINAL_TOOLS.has(data["toolName"]) && isObject(data["arguments"]) && typeof data["arguments"]["command"] === "string" && typeof data["toolCallId"] === "string") {
-      pending.set(data["toolCallId"], data["arguments"]["command"]);
-    }
-    if (d["type"] === "tool.execution_complete") {
-      const shell = data["shellExecution"];
-      settle(data["toolCallId"], isObject(shell) && typeof shell["exitCode"] === "number" ? shell["exitCode"] : null);
-    }
+    const started = copilotCommandStart(d);
+    if (started !== null) pending.set(started.id, started.command);
+    const finished = copilotCommandResult(d);
+    if (finished !== null) settle(finished.id, finished.exitCode);
   }
   return counts;
 }

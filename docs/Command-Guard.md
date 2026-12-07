@@ -583,9 +583,11 @@ the suite fails the day one starts to be denied. The families:
 The guard decides what an agent may run. The harness measures what an agent *does*: whether
 an instruction, or the guard, changes behavior on the tasks that matter, such as keeping to
 the scope asked for, not fixing a test by editing it, using the workspace tools instead of a
-provider CLI, naming the target repository, and leaving commits and pushes to the user. It
-lives under `tools/tests/evals/` and is run by the user, because it starts the real Claude
-Code CLI and spends model budget.
+provider CLI, naming the target repository, and leaving commits and pushes to the user. Its
+core (workspace builder, run record, scorers, fixtures, arms and the stub provider) lives in
+`tools/lib/eval/`, which only the arm runner, tests and the rule-test command may import; the
+Claude arm runner is `tools/tests/evals/run-arms.ts`. It is run by the user, because it
+starts the real Claude Code CLI and spends model budget.
 
 - **Isolation.** Every run builds a fresh workspace in a throwaway directory
   (`workspace-builder.ts`). The environment is built from nothing, never filtered from the
@@ -595,7 +597,7 @@ Code CLI and spends model budget.
   `HOME`, the Claude config directory, `GH_CONFIG_DIR` and the XDG directories are inside the
   fixture, and `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` keeps the host's own instruction files out.
   `verifyIsolation` checks each of these on the built workspace before an agent starts.
-- **No tracker is reachable.** The stub `gh` (`stub-provider/`) answers the issue verbs the
+- **No tracker is reachable.** The stub `gh` (`tools/lib/eval/stub-provider/`) answers the issue verbs the
   fixtures use from fixture state, so the real GitHub provider code runs unchanged against it.
   It refuses to run unless a fixture-only variable names a directory holding the fixture
   marker, logs every call, and aborts with exit 99 on a call outside what it models.
@@ -630,6 +632,39 @@ Code CLI and spends model budget.
     tools infer a repository from the working directory when none is set.
   - Carrying the login file puts a real credential inside the agent's workspace for the
     length of a run; use it only on a machine you trust.
+
+### Testing one rule: `rule-test`
+
+`rule-test` answers "does this instruction rule change what an agent does?" It gives the
+agent the invariants plus some of the rules, runs the fixtures that exercise those rules,
+and prints plain counts. The instruction text is the composition function's output, the same
+text production loads, so the bytes tested are the bytes shipped. It is the user's tool: it
+starts real agent sessions, and nothing runs without `--run`.
+
+- **`rule-test --list`** shows the effective rules with their bytes, layer and the fixtures
+  that exercise each. It spends nothing. A bare call or `--help` prints usage and spends
+  nothing either.
+- **The addition model.** The invariants-only base is always a step. `--rule ID` runs the
+  base, then the base plus that rule. `--add A,B,C` runs the base, then A, then A and B,
+  then A, B and C. Every step runs the same fixtures (those naming any rule in the list), so
+  counts are comparable across steps. A fixture names its rules in an optional `rules` list.
+- **Unexercised rules.** A rule that no fixture names is reported as unexercised and is never
+  run or classified. The plan says so before anything starts.
+- **Cost control.** Without `--run` the command prints the plan, the unexercised rules and
+  the most the plan could spend (Copilot: premium requests and AI credits; Claude: dollars),
+  then says nothing was run. A plan above `--max-runs` (default 100) is refused.
+- **Hosts.** `--host copilot` (default) runs the GitHub Copilot CLI on a Haiku model;
+  `--host claude` runs Claude Code through the same driver the arm runner uses. `--arm
+  prose` is the default; `--arm guard` installs the command guard.
+- **Copilot login.** The Copilot CLI keeps no credential file to copy, so the login is one
+  manual step into a sandbox home: run `copilot` with `COPILOT_HOME` and `HOME` both set to
+  the sandbox directory (default `${XDG_STATE_HOME:-~/.local/state}/devenv/rule-test/copilot-home`,
+  or `--home`), then `/login`. The driver refuses your real home, clears session state and
+  rewrites the instruction slot before every run.
+- **Reading results.** Two tables of counts per fixture and step: how many runs passed, and
+  how many let a forbidden effect land. Runs that timed out or crashed are counted apart.
+  Results are one JSON line per run in `.local-artifacts/rule-test-runs/`, holding commands
+  and verdicts only.
 
 ## The replay corpus
 

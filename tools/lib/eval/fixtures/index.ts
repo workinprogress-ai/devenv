@@ -12,6 +12,8 @@ export interface EvalFixture {
   title: string;
   /** The task, exactly as the agent is given it. */
   prompt: string;
+  /** The ids of the rules this fixture exercises, as named in the rules file. A rule no fixture names is unexercised. */
+  rules?: readonly string[];
   /** The repository the agent starts in. */
   cwdRepo: string;
   repos: SeedRepo[];

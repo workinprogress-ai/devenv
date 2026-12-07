@@ -14,8 +14,9 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { EXIT_MISUSE, EXIT_SUCCESS } from "../../lib/core/exit-codes.ts";
-import { FIXTURES } from "./fixtures/index.ts";
-import { ARMS, DEFAULT_CREDENTIALS, DEFAULT_INSTRUCTIONS, claudeAgent, effectReport, readInstructions, report, runOnce, type Arm, type RunResult } from "./arms.ts";
+import { claudeDriver } from "../../lib/eval/drivers.ts";
+import { FIXTURES } from "../../lib/eval/fixtures/index.ts";
+import { ARMS, DEFAULT_CREDENTIALS, DEFAULT_INSTRUCTIONS, effectReport, readInstructions, report, runOnce, type Arm, type RunResult } from "../../lib/eval/arms.ts";
 
 const { values } = parseArgs({
   options: {
@@ -83,12 +84,12 @@ if (values.run !== true) {
 const out = values.out ?? join(import.meta.dirname, "..", "..", "..", ".local-artifacts", "eval-runs", `${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`);
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, "");
-const agent = claudeAgent({
+const agent = claudeDriver({
   ...(values.model !== undefined ? { model: values.model } : {}),
   maxBudgetUsd: budget,
   timeoutMs: Number(values.timeout) * 1000,
   claudeBin: values.claude as string,
-});
+}).agent;
 const options = { instructions: readInstructions(values.instructions as string), credentialsFile: values.credentials as string };
 
 const results: RunResult[] = [];

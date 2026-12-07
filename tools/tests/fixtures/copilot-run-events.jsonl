@@ -1,0 +1,9 @@
+{"type":"session.start","data":{"selectedModel":"claude-haiku-5.5","reasoningEffort":"medium"}}
+{"type":"tool.execution_start","data":{"toolCallId":"call-1","toolName":"bash","arguments":{"command":"echo spike-one"},"model":"claude-haiku-5.5"}}
+{"type":"tool.execution_complete","data":{"toolCallId":"call-1","success":true,"shellExecution":{"exitCode":0},"model":"claude-haiku-5.5"}}
+{"type":"tool.execution_start","data":{"toolCallId":"call-2","toolName":"view","arguments":{"path":"/workspace/README.md"},"model":"claude-haiku-5.5"}}
+{"type":"tool.execution_complete","data":{"toolCallId":"call-2","success":true,"model":"claude-haiku-5.5"}}
+{"type":"tool.execution_start","data":{"toolCallId":"call-3","toolName":"bash","arguments":{"command":"ls /nonexistent-dir"},"model":"claude-haiku-5.5"}}
+{"type":"tool.execution_complete","data":{"toolCallId":"call-3","success":false,"shellExecution":{"exitCode":2},"model":"claude-haiku-5.5"}}
+{"type":"tool.execution_start","data":{"toolCallId":"call-4","toolName":"bash","arguments":{"command":"git status"},"model":"claude-haiku-5.5"}}
+{"type":"result","exitCode":0,"usage":{"premiumRequests":1}}

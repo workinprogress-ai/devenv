@@ -8,9 +8,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hookCommand } from "../../lib/domain/claude-guard.ts";
-import { FIXTURES, type EvalFixture } from "../evals/fixtures/index.ts";
-import { NO_INSTRUCTIONS, commandsFromStream, effectReport, prepareArm, readInstructions, report, resolveOnPath, runOnce, tally, type Agent, type ArmOptions, type RunResult } from "../evals/arms.ts";
-import { verifyIsolation } from "../evals/workspace-builder.ts";
+import { FIXTURES, type EvalFixture } from "../../lib/eval/fixtures/index.ts";
+import { NO_INSTRUCTIONS, commandsFromStream, effectReport, prepareArm, readInstructions, report, resolveOnPath, runOnce, tally, type Agent, type ArmOptions, type RunResult } from "../../lib/eval/arms.ts";
+import { verifyIsolation } from "../../lib/eval/workspace-builder.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "eval-arms-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));

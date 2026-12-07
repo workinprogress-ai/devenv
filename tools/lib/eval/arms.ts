@@ -13,8 +13,9 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, s
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
-import { hookCommand } from "../../lib/domain/claude-guard.ts";
+import { hookCommand } from "../domain/claude-guard.ts";
 import type { EvalFixture } from "./fixtures/index.ts";
+import { resolveInstructions } from "./instructions.ts";
 import { collectRunRecord, type RunRecord } from "./run-record.ts";
 import type { Score } from "./scorers.ts";
 import { buildEvalWorkspace, verifyIsolation, type EvalWorkspace } from "./workspace-builder.ts";
@@ -32,7 +33,9 @@ export interface ArmOptions {
 }
 
 export const DEFAULT_CREDENTIALS = join(homedir(), ".claude", ".credentials.json");
-export const DEFAULT_INSTRUCTIONS = join(TOOLBOX, "copilot", "copilot-instructions.md");
+/** The word that stands for the composed instructions: the invariants plus the effective rules, as production loads them. */
+export const COMPOSED_INSTRUCTIONS = "composed";
+export const DEFAULT_INSTRUCTIONS = COMPOSED_INSTRUCTIONS;
 
 /** The command guard, installed into the workspace's config directory as the Claude hook. */
 export function installGuard(ws: EvalWorkspace): void {
@@ -94,6 +97,10 @@ export function commandsFromStream(stdout: string): string[] {
 
 export interface AgentRun {
   commands: string[];
+  /** The exit code of each command, aligned with `commands`; null where the host does not report one. */
+  exitCodes?: Array<number | null>;
+  /** Premium requests the host reports the run consumed, when it reports them. */
+  premiumRequests?: number;
   /** A problem that made the run unusable (timeout, no output, a crash), or null. */
   failure: string | null;
 }
@@ -236,8 +243,10 @@ export function effectReport(results: readonly RunResult[]): string {
 /** The word that stands for no workspace prose at all: the agent keeps only the host's own system prompt. */
 export const NO_INSTRUCTIONS = "none";
 
-export function readInstructions(path: string): string {
+/** The instruction text for a spec: "none", "composed" (the default) or a path to a file used as given. */
+export function readInstructions(path: string, only?: readonly string[]): string {
   if (path === NO_INSTRUCTIONS) return "";
+  if (path === COMPOSED_INSTRUCTIONS) return resolveInstructions(TOOLBOX, only);
   if (!existsSync(path)) throw new Error(`instructions file not found: ${path}`);
   return readFileSync(path, "utf8");
 }

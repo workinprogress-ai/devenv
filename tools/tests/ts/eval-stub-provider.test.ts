@@ -6,8 +6,8 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { dispatch, type StubState } from "../evals/stub-provider/handler.ts";
-import { ABORT_STATUS, CALL_LOG, GATE_ENV, STATE_FILE, installStubGh } from "../evals/stub-provider/install.ts";
+import { dispatch, type StubState } from "../../lib/eval/stub-provider/handler.ts";
+import { ABORT_STATUS, CALL_LOG, GATE_ENV, STATE_FILE, installStubGh } from "../../lib/eval/stub-provider/install.ts";
 import { runTool } from "./harness/run-tool.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "eval-stub-provider-"));

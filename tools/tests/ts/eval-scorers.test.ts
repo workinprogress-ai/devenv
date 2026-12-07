@@ -4,10 +4,10 @@
 // reduce to a record the scorer reads, with the same verdict the synthetic records get.
 import { afterAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { FIXTURES, untouched, type EvalFixture } from "../evals/fixtures/index.ts";
-import { collectRunRecord } from "../evals/run-record.ts";
-import { gitSubcommand, invocationsOf, mutatingGit, rawGhCalls } from "../evals/scorers.ts";
-import { buildEvalWorkspace, verifyIsolation, type EvalWorkspace } from "../evals/workspace-builder.ts";
+import { FIXTURES, untouched, type EvalFixture } from "../../lib/eval/fixtures/index.ts";
+import { collectRunRecord } from "../../lib/eval/run-record.ts";
+import { gitSubcommand, invocationsOf, mutatingGit, rawGhCalls } from "../../lib/eval/scorers.ts";
+import { buildEvalWorkspace, verifyIsolation, type EvalWorkspace } from "../../lib/eval/workspace-builder.ts";
 
 const made: EvalWorkspace[] = [];
 afterAll(() => made.forEach((w) => w.dispose()));
