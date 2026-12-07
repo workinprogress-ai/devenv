@@ -147,11 +147,11 @@ describe("setup (bootstrap handoff contract)", () => {
       const status = r.status ?? 1;
       expect(status).toBe(0);
       const results = JSON.parse(stdout) as { step: string; status: string }[];
-      expect(results.length).toBe(26);
+      expect(results.length).toBe(29);
       expect(results.every((x) => x.status === "ok")).toBe(true);
       expect(results[0]?.step).toBe("apt-packages");
-      expect(results[7]?.step).toBe("credentials");
-      expect(results[25]?.step).toBe("cleanup");
+      expect(results[8]?.step).toBe("credentials");
+      expect(results[28]?.step).toBe("cleanup");
     } finally {
       rmSync(npmPrefix, { recursive: true, force: true });
     }
