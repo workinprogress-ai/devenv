@@ -450,6 +450,20 @@ never demote) make the entry invalid, so a lookup of it fails instead of answeri
 `command-tier` prints the refusing form and `grantable` or `not grantable` after a
 prohibited answer. The tier snapshot carries `forms` and `grantable`.
 
+A `prohibited` form may be **flag-only**: required flags and no subcommand word
+(`--self-approve`, `--reset-always-on`). It matches a call that carries every one of
+those flags anywhere, before or after the subcommand (`--flag=value` counts as
+`--flag`; words after `--` are not flags), and only a `prohibited` form may be
+flag-only. The refusing form names the unit, and a flag word is part of a unit
+(`guard-grant pr-merge --self-approve`, which reads every word after the first
+non-option word as the unit). `pr-merge --self-approve` and `lint-skills
+--reset-always-on` are the shipped examples: the tools stay open for every other use, and
+the flag is refused unless the user grants it; a flag built at run time is not seen
+(`A=--self-approve; pr-merge $A`), as a program name built at run time is not. An entry
+declares at most one flag-only form. A read-only tool that refuses a flag this
+way leaves the bare-name auto-approve entry for an anchored one that approves the name
+with any arguments except the flag.
+
 Coverage is **enforced** by
 `tools/tests/ts/command-descriptors.test.ts`: every depth-1 executable in
 `tools/` must have a declaration, and every declaration must match a shipped

@@ -16,8 +16,10 @@
 #
 # A sanctioned wrapper (repo-commit, ...) exports DEVENV_SANCTIONED_COMMIT=1 for its own git
 # calls, which is what lets its commit through. A person's commit from a normal terminal carries
-# none of the AI-host variables and is never blocked. This is accident prevention, not a
-# boundary: clearing the variable bypasses it, exactly as it bypasses the command guard.
+# none of the AI-host variables and is not blocked; one made from a shell that inherited them (an
+# agent host's own shell mode, a terminal started from inside a session) is blocked like an agent's.
+# This is accident prevention, not a boundary: clearing the variable bypasses it, exactly as it
+# bypasses the command guard.
 #
 # Exit codes:
 #   0  the commit may proceed

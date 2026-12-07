@@ -133,6 +133,22 @@ describe("claude-guard: the offline canary", () => {
     expect(runOfflineCanary(ENGINE)).toEqual({ ok: true, problems: [] });
   });
 
+  it("is not decided by the user's unlisted-command setting, deny or corrupt", () => {
+    const saved = process.env["XDG_CONFIG_HOME"];
+    try {
+      for (const word of ["deny\n", "garbage\n"]) {
+        const config = mkdtempSync(join(scratch, "config-"));
+        mkdirSync(join(config, "devenv"), { recursive: true });
+        writeFileSync(join(config, "devenv", "guard-unlisted"), word);
+        process.env["XDG_CONFIG_HOME"] = config;
+        expect(runOfflineCanary(ENGINE), word).toEqual({ ok: true, problems: [] });
+      }
+    } finally {
+      if (saved === undefined) delete process.env["XDG_CONFIG_HOME"];
+      else process.env["XDG_CONFIG_HOME"] = saved;
+    }
+  });
+
   it("fails a script that allows everything, one that crashes with exit 1, and one that is absent", () => {
     const dir = mkdtempSync(join(scratch, "fake-"));
     const allowAll = join(dir, "allow.ts");

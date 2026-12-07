@@ -25,6 +25,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { globRegExp } from "./grants.ts";
 import type { Invocation } from "./parse.ts";
 
 export type UnlistedMode = "allow" | "deny";
@@ -85,6 +86,11 @@ export function definedFunctions(command: string): Set<string> {
 // Assignments (`IFS=x`), flags and punctuation fail it. A scrub placeholder never reaches a real command.
 const PROGRAM_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 
+/** True when a word is a program the unlisted setting may judge by name: a plausible name that is not a shell builtin. */
+export function isProgramName(word: string): boolean {
+  return PROGRAM_NAME.test(word) && !SHELL_BUILTINS.has(word);
+}
+
 /** True when the invocation names a program the unlisted setting may judge: a bare, plausible name that is not a builtin and not a function this command defines. */
 export function isJudgeable(inv: Invocation, functions: ReadonlySet<string>): boolean {
   if (inv.program === null || inv.programPath !== undefined) return false;
@@ -110,3 +116,57 @@ export function namesUnlistedTool(word: string): boolean {
 export function mentionsUnlistedTool(text: string): boolean {
   return /(^|[^A-Za-z0-9_.-])guard-unlisted(\.(ts|js|mjs|cjs|sh|part))?(?![A-Za-z0-9_.-])/.test(text);
 }
+
+const GUARD_STATE_FILES = ["guard-unlisted", "guard-unlisted.part", "guard-grants.json", "guard-grants.json.part"];
+
+/** True when a path word has a glob in a segment after a `devenv` directory that sits in the config or state home
+ *  (`~/.config/devenv/guard-*`) and could expand to one of the guard's own state files. The parent directory makes even
+ *  a short pattern meaningful, which the bare-pattern length rule cannot say; a `devenv` directory anywhere else (a
+ *  clone under `repos/devenv/`) is not the guard's state. */
+export function globsGuardStateFile(word: string): boolean {
+  const segments = word.split("/");
+  for (let at = 0; at < segments.length; at++) {
+    if (segments[at] !== "devenv" || !isStateHomeSegment(segments, at)) continue;
+    return segments.slice(at + 1).some((segment) => {
+      if (!/[?*[]/.test(segment)) return false;
+      const re = globRegExp(segment);
+      return re !== null && GUARD_STATE_FILES.some((name) => re.test(name));
+    });
+  }
+  return false;
+}
+
+/** True when the segment before index `at` is the config home, the state home, or a variable that names one. */
+function isStateHomeSegment(segments: readonly string[], at: number): boolean {
+  const prev = segments[at - 1] ?? "";
+  if (prev === ".config" || /^\$\{?XDG_(CONFIG|STATE)_HOME\}?$/.test(prev)) return true;
+  return prev === "state" && segments[at - 2] === ".local";
+}
+
+// A path that starts at the user's home or at a state-home variable: the only place the guard's directories live.
+const HOME_ANCHOR = /^(~|\$\{?HOME\}?|\$\{?XDG_(CONFIG|STATE)_HOME\}?|\/home\/[^/]+|\/root|\/Users\/[^/]+)(\/|$)/;
+const STATE_HOME_DIRECTORY = /(^|\/)(\.config|\.local\/state|\$\{?XDG_(CONFIG|STATE)_HOME\}?)\/?$/;
+
+/** True when a path word is, or globs to, a directory that holds the guard's state files, so removing or moving it takes
+ *  them along: the config or state home, or its `devenv` directory, reached from the user's home. A relative `.config`
+ *  (a repository's own) is not the guard's. */
+export function namesGuardStateDirectory(word: string): boolean {
+  if (!HOME_ANCHOR.test(word)) return false;
+  const trimmed = word.replace(/\/+$/, "");
+  if (STATE_HOME_DIRECTORY.test(trimmed)) return true;
+  const segments = trimmed.split("/");
+  const last = segments[segments.length - 1] ?? "";
+  if (last === "devenv") return STATE_HOME_DIRECTORY.test(segments.slice(0, -1).join("/"));
+  // A glob in the last segment that could name `devenv` (`~/.config/*`, `~/.config/d*`).
+  if (/[?*[]/.test(last)) {
+    const re = globRegExp(last);
+    if (re !== null && re.test("devenv") && STATE_HOME_DIRECTORY.test(segments.slice(0, -1).join("/"))) return true;
+  }
+  return false;
+}
+
+/** Programs that remove or move what they are given: the ones a directory word is judged for. */
+export const REMOVERS: ReadonlySet<string> = new Set(["rm", "rmdir", "unlink", "shred", "mv", "truncate"]);
+
+/** Programs that read their program from standard input when given no script word. */
+export const STDIN_INTERPRETERS: ReadonlySet<string> = new Set(["node", "bash", "sh", "zsh", "dash", "python", "python3", "deno", "bun", "tsx", "ts-node", "ruby", "perl", "nodejs", "php", "ksh", "fish"]);

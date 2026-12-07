@@ -7,6 +7,8 @@ import { createRequire } from "node:module";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readGrants } from "../../guard/grants.ts";
+import { runGuardGrant } from "../../lib/domain/guard-grant.ts";
 
 const require = createRequire(import.meta.url);
 const GUARD_DIR = join(import.meta.dirname, "..", "..", "guard");
@@ -178,6 +180,28 @@ describe("unlisted: deny mode refuses what is not described", () => {
     expect(ok.exitCode).toBe(0);
     expect(ok.observed).toEqual([expect.objectContaining({ kind: "granted", program: UNKNOWN })]);
     expect(engine.run(claude("othertool hi"), { unlisted: DENY, grants }).exitCode).toBe(2);
+  });
+  it("the real grant tool opens the program the refusal named, and then the engine allows it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "unlisted-grant-"));
+    try {
+      const file = join(dir, "guard-grants.json");
+      const io = (mode: "allow" | "deny") => ({
+        hasTerminal: () => true,
+        ask: () => UNKNOWN,
+        out: () => undefined,
+        err: () => undefined,
+        now: () => Date.now(),
+        file,
+        unlistedMode: () => mode,
+      });
+      expect(runGuardGrant({ list: false, revoke: false, words: [UNKNOWN] }, io("allow"))).toBe(1);
+      expect(runGuardGrant({ list: false, revoke: false, words: [UNKNOWN] }, io("deny"))).toBe(0);
+      const grants = readGrants(file);
+      expect(engine.run(claude(`${UNKNOWN} hi`), { unlisted: DENY, grants }).exitCode).toBe(0);
+      expect(engine.run(claude("othertool hi"), { unlisted: DENY, grants }).exitCode).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
   it("lets a prohibited command's own refusal come first", () => {
     const reason = reasonOf(engine.run(claude(`${UNKNOWN} x; git commit -m x`), { unlisted: DENY }));

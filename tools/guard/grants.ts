@@ -46,9 +46,9 @@ export function grantsPath(env: NodeJS.ProcessEnv, home: string = homedir()): st
   return join(state, "devenv", "guard-grants.json");
 }
 
-// A command word, then up to three form words (a form is subcommand words only).
+// A command word, then up to three form words: subcommand words, or a flag (`pr-merge --self-approve`).
 const WORD = "[A-Za-z0-9][A-Za-z0-9._+-]*";
-const UNIT = new RegExp(`^${WORD}( ${WORD}){0,3}$`);
+const UNIT = new RegExp(`^${WORD}( (?:--)?${WORD}){0,3}$`);
 
 /** True when the text names one unit: a command, or a command and its form words. */
 export function isUnit(unit: unknown): unit is string {
@@ -83,10 +83,8 @@ export function mentionsGrantTool(text: string): boolean {
 
 const GRANT_FILE_NAMES = ["guard-grants.json", "guard-grants.json.part"];
 
-/** True when a glob pattern could expand to the grants file's name. A pattern with fewer than eight literal
- *  characters (`*`, `g*`) is too loose to say anything about and is not counted. */
-function globCouldNameGrantFile(pattern: string): boolean {
-  if (!/[?*[]/.test(pattern) || pattern.replace(/[?*[\]\\]/g, "").length < 8) return false;
+/** The regular expression a shell glob pattern stands for, or null when it is not a usable pattern. */
+export function globRegExp(pattern: string): RegExp | null {
   let source = "";
   for (let i = 0; i < pattern.length; i++) {
     const c = pattern[i] as string;
@@ -99,11 +97,18 @@ function globCouldNameGrantFile(pattern: string): boolean {
     } else source += c.replace(/[.+^${}()|\\[\]]/g, "\\$&");
   }
   try {
-    const re = new RegExp(`^${source}$`);
-    return GRANT_FILE_NAMES.some((n) => re.test(n));
+    return new RegExp(`^${source}$`);
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** True when a glob pattern could expand to the grants file's name. A pattern with fewer than eight literal
+ *  characters (`*`, `g*`) is too loose to say anything about and is not counted. */
+function globCouldNameGrantFile(pattern: string): boolean {
+  if (!/[?*[]/.test(pattern) || pattern.replace(/[?*[\]\\]/g, "").length < 8) return false;
+  const re = globRegExp(pattern);
+  return re !== null && GRANT_FILE_NAMES.some((n) => re.test(n));
 }
 
 /** True when text mentions the grants file (or its write-in-progress file) anywhere in it, by name or

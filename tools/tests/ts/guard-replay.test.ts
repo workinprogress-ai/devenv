@@ -93,6 +93,29 @@ describe("guard/replay-corpus: scrubbing", () => {
     }
   });
 
+  it("replaces lower-case secret pairs, -p passwords, and a URL password that holds an @", () => {
+    expect(scrubbed("echo password=hunter2hunter2")).toBe("echo password=__SECRET__");
+    expect(scrubbed("run PWD=abc123 api_key='a b c' x")).toBe("run PWD=__SECRET__ api_key=__SECRET__ x");
+    expect(scrubbed("sshpass -p 'My Pass phrase' ssh u@h")).not.toContain("Pass phrase");
+    expect(scrubbed("sshpass -p hunter2 ssh x")).toContain("sshpass -p __SECRET__");
+    expect(scrubbed("mysql -u root -phunter2 db")).not.toContain("hunter2");
+    const url = scrubbed('mongo "mongodb://admin:S3cr3tP@ss@db.example.invalid/x"');
+    expect(url).not.toContain("S3cr3tP");
+    expect(url).not.toContain("ss@");
+    expect(url).not.toContain("admin");
+  });
+
+  it("replaces a quoted pair with spaces, curl's -u user:pass, and the -p of a login command", () => {
+    expect(scrubbed('echo "secret=a b c"')).toBe('echo "secret=__SECRET__"');
+    expect(scrubbed("curl -u admin:s3cret https://x.example.invalid/")).not.toContain("s3cret");
+    expect(scrubbed("curl --user admin:s3cret https://x.example.invalid/")).not.toContain("s3cret");
+    expect(scrubbed("az login -u me -p hunter2hunter2")).not.toContain("hunter2");
+    expect(scrubbed("docker login -u me -p 'my pass' registry.example.invalid")).not.toContain("my pass");
+    // A -u without a pair, and -p outside a login, are left alone.
+    expect(scrubbed("tail -u file")).toBe("tail -u file");
+    expect(scrubbed("mkdir -p a/b")).toBe("mkdir -p a/b");
+  });
+
   it("replaces bearer values, secret-named assignments and secret-named flags", () => {
     expect(scrubbed("curl -H 'Authorization: Bearer abcdefghijklmnop1234' x")).not.toContain("abcdefghijklmnop1234");
     expect(scrubbed("MY_API_TOKEN=hunter22hunter22 ./run")).toBe("MY_API_TOKEN=__SECRET__ ./run");

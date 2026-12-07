@@ -110,7 +110,7 @@ describe("guard/tiers: loading the snapshot fails closed", () => {
       ["forms not a list", snapshot({ x: { ...entry, forms: "a" } }), /invalid forms: forms must be a list/],
       ["a form with no tier", snapshot({ x: { ...entry, forms: [{ form: "a" }] } }), /the form 'a' has no tier/],
       ["a form with an unknown key", snapshot({ x: { ...entry, forms: [{ form: "a", tier: "prohibited", note: "n" }] } }), /unknown key 'note'/],
-      ["a form that does not parse", snapshot({ x: { ...entry, forms: [{ form: "--a", tier: "prohibited" }] } }), /must start with a subcommand word/],
+      ["a form that does not parse", snapshot({ x: { ...entry, forms: [{ form: "--a", tier: "read-only" }] } }), /must start with a subcommand word/],
       ["forms on a destructive entry", snapshot({ x: { ...entry, tier: "destructive", forms: [{ form: "a", tier: "read-only" }] } }), /never demotes/],
       ["egress not a boolean", snapshot({ x: { ...entry, egress: "yes" } }), /egress is not a boolean/],
       [

@@ -97,7 +97,13 @@ const STRING_RUNNERS = new Set(["script", "watch", "su", "tmux", "screen", "expe
 function runsGrantTool(inv: Invocation): boolean {
   if (inv.program !== null && grants.namesGrantTool(inv.program)) return true;
   if (inv.program !== null && STRING_RUNNERS.has(inv.program) && inv.args.some((a) => a.split(/\s+/).some(grants.namesGrantTool))) return true;
-  return !isReading(inv) && inv.args.some((a) => grants.namesGrantTool(a) || grants.mentionsGrantTool(a));
+  return !isReading(inv) && inv.args.some((a) => grants.namesGrantTool(a) || (!carriesText(inv) && grants.mentionsGrantTool(a)));
+}
+
+/** True for the issue and pull-request wrappers: their arguments are text they post (a title, a body, a comment), never a
+ *  command they run, so a guard tool named inside that text is a mention and not a call. */
+function carriesText(inv: Invocation): boolean {
+  return inv.program !== null && /^(issue|pr)-[a-z-]+$/.test(inv.program);
 }
 
 const UNLISTED_TOOL_DENY =
@@ -109,7 +115,37 @@ function changesUnlistedSetting(inv: Invocation): boolean {
   if (inv.program !== null && unlisted.namesUnlistedTool(inv.program)) return true;
   if (inv.program !== null && STRING_RUNNERS.has(inv.program) && inv.args.some((a) => a.split(/\s+/).some(unlisted.namesUnlistedTool))) return true;
   if (inv.redirects.some((r) => unlisted.mentionsUnlistedTool(r) || unlisted.namesUnlistedTool(r))) return true;
-  return !isReading(inv) && inv.args.some((a) => unlisted.namesUnlistedTool(a) || unlisted.mentionsUnlistedTool(a));
+  return !isReading(inv) && inv.args.some((a) => unlisted.namesUnlistedTool(a) || (!carriesText(inv) && unlisted.mentionsUnlistedTool(a)));
+}
+
+const GUARD_STATE_DENY =
+  "The guard's own state (the grant file and the unlisted-command setting) is changed only by the tools made for it, which only the user runs from their own terminal: no sanctioned substitute for an agent. Ask them to run it; do not remove, move, replace or glob that state.";
+
+/** True when the invocation reaches the guard's state by a glob, or removes or moves the directory that holds it. */
+function disturbsGuardState(inv: Invocation): boolean {
+  if (inv.redirects.some((r) => !INPUT_REDIRECT.test(r) && unlisted.globsGuardStateFile(r))) return true;
+  if (!isReading(inv) && inv.args.some(unlisted.globsGuardStateFile)) return true;
+  return inv.program !== null && unlisted.REMOVERS.has(inv.program) && inv.args.some(unlisted.namesGuardStateDirectory);
+}
+
+interface GuardedTool {
+  names: (word: string) => boolean;
+  mentions: (text: string) => boolean;
+  reason: string;
+}
+const GUARDED_TOOLS: readonly GuardedTool[] = [
+  { names: grants.namesGrantTool, mentions: grants.mentionsGrantTool, reason: GRANT_TOOL_DENY },
+  { names: unlisted.namesUnlistedTool, mentions: unlisted.mentionsUnlistedTool, reason: UNLISTED_TOOL_DENY },
+];
+
+const INPUT_REDIRECT = /^\d*<(?!<)/;
+
+/** True when an interpreter that reads its program from standard input is given a user-only tool: by a redirect
+ *  (`node < tools/ts/guard-grant.ts`) or by another word of the same command (`cat tools/ts/guard-grant.ts | node`). */
+function feedsInterpreter(invocations: readonly Invocation[], tool: GuardedTool): boolean {
+  const names = (word: string): boolean => tool.names(word) || tool.mentions(word);
+  const readers = invocations.filter((inv) => inv.program !== null && unlisted.STDIN_INTERPRETERS.has(inv.program) && !inv.args.some((a) => !a.startsWith("-") || a === "-"));
+  return readers.some((reader) => reader.redirects.some((r) => INPUT_REDIRECT.test(r) && names(r.replace(INPUT_REDIRECT, ""))) || invocations.some((other) => other !== reader && other.args.some(names)));
 }
 
 // Guard-owned lines appended to every refusal of a prohibited command. They are not policy text:
@@ -156,6 +192,8 @@ export function evaluate(invocations: readonly Invocation[], ctx: RuleContext): 
   if (invocations.some(runsGrantTool)) return { reason: GRANT_TOOL_DENY };
   if (invocations.some(writesGrantFile)) return { reason: GRANT_FILE_DENY };
   if (invocations.some(changesUnlistedSetting)) return { reason: UNLISTED_TOOL_DENY };
+  for (const tool of GUARDED_TOOLS) if (feedsInterpreter(invocations, tool)) return { reason: tool.reason };
+  if (invocations.some(disturbsGuardState)) return { reason: GUARD_STATE_DENY };
   for (const inv of invocations) {
     if (inv.program === null) continue;
     const answer = tiers.resolve(ctx.tiers, inv.program, inv.args);

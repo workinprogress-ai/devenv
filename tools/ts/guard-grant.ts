@@ -7,16 +7,24 @@ import { errorMessage } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { grantsPath } from "../guard/grants.ts";
+import { readSetting, unlistedPath } from "../guard/unlisted.ts";
 import { USAGE, realTerminal, runGuardGrant, type GrantArgs } from "../lib/domain/guard-grant.ts";
 
 assertNodeFloor();
+
+// The unit may carry a flag word (`pr-merge --self-approve`), so the options are the leading dashed words only;
+// from the first word that is not an option on, every word belongs to the unit and its duration.
+const argv = process.argv.slice(2);
+const firstWord = argv.findIndex((a) => !a.startsWith("-"));
+const optionArgs = firstWord === -1 ? argv : argv.slice(0, firstWord);
+const unitWords = firstWord === -1 ? [] : argv.slice(firstWord);
 
 let args: GrantArgs;
 try {
   const cli = toolCli({
     name: "guard-grant",
     version: "1.0.0",
-    argv: process.argv.slice(2),
+    argv: optionArgs,
     noDryRun: true,
     options: {
       list: { type: "boolean", default: false },
@@ -27,7 +35,7 @@ try {
     console.log(`${USAGE}\n\nOptions:\n${usageCommonFlags({ noDryRun: true, noDevenv: true })}`);
     process.exit(0);
   }
-  args = { list: cli.values["list"] === true, revoke: cli.values["revoke"] === true, words: cli.positionals };
+  args = { list: cli.values["list"] === true, revoke: cli.values["revoke"] === true, words: [...cli.positionals, ...unitWords] };
 } catch (err) {
   console.error(errorMessage(err));
   console.error("Use --help for usage information");
@@ -41,5 +49,6 @@ process.exit(
     err: (t) => process.stderr.write(t),
     now: () => Date.now(),
     file: grantsPath(process.env),
+    unlistedMode: () => readSetting(unlistedPath(process.env)).mode,
   }),
 );

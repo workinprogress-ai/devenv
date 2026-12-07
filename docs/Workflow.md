@@ -55,6 +55,12 @@ The important rule is that you do not skip to a lower layer when the uncertainty
 
 Progress note: progress at any layer is a **derived view** over ground truth (task checkboxes, issue state, PRs, labels, git) — never stored. See [Progress Reporting](./Progress-Reporting.md) for the roll-up model, the `Progress:` snapshot-line convention, and `/devenv-board`.
 
+## Command guard
+
+Which commands an AI session may run — and how the user grants or refuses more — is the
+[Command Guard](./Command-Guard.md) contract; the guard acts on every AI shell call, so no
+step of this workflow bypasses it.
+
 ## Merge policy
 
 Org repos merge by **rebase** — every feature-branch commit lands on master as its

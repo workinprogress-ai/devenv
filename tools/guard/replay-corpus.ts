@@ -360,7 +360,16 @@ export function scrubCommand(command: string, words?: readonly string[] | null, 
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/g, "Bearer __SECRET__")
     .replace(new RegExp(`\\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|KEY|PAT)[A-Z0-9_]*)=(?!__SECRET__)${WORD}`, "g"), "$1=__SECRET__")
     .replace(new RegExp(`(--?(?:password|passwd|token|secret|api-key|apikey|auth)(?:=|\\s+))(?!__SECRET__)${WORD}`, "g"), "$1__SECRET__")
-    .replace(/(?<=:\/\/)[^/\s@]+@/g, "__CRED__@");
+    // A key=value pair whose key names a secret, in any case (`password=...`), and the password of programs that take it as -p.
+    .replace(/\b((?:password|passwd|pwd|secret|api[_-]?key)=)(?!__SECRET__)(?:"[^"]*"|'[^']*'|[^\s"'`;|&)]+)/gi, "$1__SECRET__")
+    // A pair inside one quoted string, whose value may hold spaces (`"secret=a b c"`), then `-u user:pass`, and the -p of a login command.
+    .replace(/(["'])([^"'\n]*?\b(?:password|passwd|pwd|secret|api[_-]?key)=)[^"'\n]*\1/gi, "$1$2__SECRET__$1")
+    .replace(/(\s(?:-u|--user)(?:=|\s+))([^\s:"'`;|&)]+):(?!__SECRET__)[^\s"'`;|&)]+/g, "$1$2:__SECRET__")
+    .replace(/\b(login\b[^|;&\n]*?\s(?:-p|--password)\s*)(?!__SECRET__)(?:"[^"]*"|'[^']*'|[^\s"'`;|&)]+)/g, "$1__SECRET__")
+    .replace(/\b(sshpass\s+-p\s*)(?!__SECRET__)(?:"[^"]*"|'[^']*'|[^\s"'`;|&)]+)/g, "$1__SECRET__")
+    .replace(/\b(mysql|mysqldump|mysqladmin)(\s+(?:[^|;&\n]*\s)?)-p(?!__SECRET__)(?:"[^"]*"|'[^']*'|[^\s"'`;|&)]+)/g, "$1$2-p__SECRET__")
+    // Up to the last @ before the path, so a password that holds an @ is not left half showing.
+    .replace(/(?<=:\/\/)[^/\s]*@/g, "__CRED__@");
 
   // scp-style remotes, then URLs, before emails and repository names.
   s = s.replace(/\b[A-Za-z0-9._-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,}):(?!\/\/)[A-Za-z0-9._/~-]+/g, (_m: string, host: string) => `git@${mapHost(host, kept)}:__PATH__`);

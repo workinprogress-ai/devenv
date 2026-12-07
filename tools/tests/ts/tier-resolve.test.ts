@@ -221,8 +221,31 @@ describe("tier-resolve: per-form tiers", () => {
     expect(resolveEntry("r", { tier: "restricted", "restricted-to": ["a"], forms }, "org", ["x"]).tier).toBe("restricted");
   });
 
+  it("a prohibited flag-only form matches the flag anywhere in the call and names it as the form", () => {
+    const pr: ResolverEntry = { tier: "mutating", forms: [{ form: "--self-approve", tier: "prohibited", grantable: true }] };
+    for (const args of [["--self-approve"], ["--force", "--self-approve", "title"], ["title", "--self-approve=1"], ["--self-approve", "--"]]) {
+      expect(resolveEntry("pr-merge", pr, "builtin", args), args.join(" ")).toMatchObject({ tier: "prohibited", grantable: true, matchedForm: "--self-approve" });
+    }
+    for (const args of [[], ["--force"], ["--", "--self-approve"], ["--self-approved"]]) {
+      expect(resolveEntry("pr-merge", pr, "builtin", args).tier, args.join(" ")).toBe("mutating");
+    }
+  });
+
+  it("a flag-only form is allowed on prohibited forms only, and needs a flag and nothing else", () => {
+    expect(formsProblem([{ form: "--a", tier: "prohibited" }], "read-only")).toBeNull();
+    expect(formsProblem([{ form: "--a --b", tier: "prohibited" }], "read-only")).toBeNull();
+    expect(formsProblem([{ form: "--a", tier: "read-only" }], "mutating")).toMatch(/subcommand word/);
+    expect(formsProblem([{ form: "[-a]", tier: "prohibited" }], "mutating")).toMatch(/subcommand word/);
+    expect(formsProblem([{ form: "--a <arg>", tier: "prohibited" }], "mutating")).toMatch(/subcommand word/);
+  });
+
+  it("an entry may declare at most one flag-only form", () => {
+    expect(formsProblem([{ form: "--a", tier: "prohibited" }, { form: "--b", tier: "prohibited" }], "mutating")).toMatch(/at most one flag-only form/);
+    expect(formsProblem([{ form: "--a", tier: "prohibited" }, { form: "x", tier: "read-only" }], "mutating")).toBeNull();
+  });
+
   it("a form that does not parse never matches", () => {
-    const broken: ResolverEntry = { tier: "mutating", forms: [{ form: "--x", tier: "prohibited" }] };
+    const broken: ResolverEntry = { tier: "mutating", forms: [{ form: "--x", tier: "read-only" }] };
     expect(resolveEntry("t", broken, "org", ["--x"]).tier).toBe("mutating");
   });
 
@@ -257,7 +280,7 @@ describe("tier-resolve: formsProblem", () => {
       [[{ form: "a", tier: "restricted", "restricted-to": [1] }], "mutating", /restricted-to that is not a list of strings/],
       [[{ form: "a", tier: "read-only", "restricted-to": ["s"] }], "mutating", /restricted-to, which belongs on restricted forms only/],
       [[{ form: "a", tier: "prohibited", extra: 1 }], "mutating", /unknown key 'extra'/],
-      [[{ form: "--a", tier: "prohibited" }], "mutating", /subcommand word/],
+      [[{ form: "--a", tier: "read-only" }], "mutating", /subcommand word/],
       [[{ form: "a", tier: "prohibited", route: 1 }], "mutating", /route that is not a string/],
       [[{ form: "a", tier: "mutating", route: "r" }], "mutating", /route, which belongs on prohibited forms only/],
       [[{ form: "a", tier: "prohibited", grantable: "yes" }], "mutating", /grantable that is not true or false/],

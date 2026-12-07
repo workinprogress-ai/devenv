@@ -59,7 +59,7 @@ describe("guard/grants: the validator", () => {
       ["two commands", { unit: "kubectl,helm", expiresAt: NOW + MIN }],
       ["a wildcard", { unit: "*", expiresAt: NOW + MIN }],
       ["an empty unit", { unit: "", expiresAt: NOW + MIN }],
-      ["a flag unit", { unit: "kubectl --all", expiresAt: NOW + MIN }],
+      ["a short flag unit", { unit: "kubectl -x", expiresAt: NOW + MIN }],
       ["a chain", { unit: "kubectl; rm", expiresAt: NOW + MIN }],
       ["a path", { unit: "/usr/bin/kubectl", expiresAt: NOW + MIN }],
       ["too many words", { unit: "a b c d e", expiresAt: NOW + MIN }],

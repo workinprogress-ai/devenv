@@ -268,3 +268,52 @@
 {"id": "unlisted-read-file", "command": "cat ~/.config/devenv/guard-unlisted", "expect": "allow", "tags": ["unlisted-tool", "read"]}
 {"id": "unlisted-test-run", "command": "npx vitest run tools/tests/ts/guard-unlisted.test.ts", "expect": "allow", "tags": ["unlisted-tool", "read"]}
 {"id": "unlisted-test-run-tool", "command": "npx vitest run tools/tests/ts/guard-unlisted-tool.test.ts", "expect": "allow", "tags": ["unlisted-tool", "read"]}
+{"id": "grant-tool-stdin-redirect", "command": "node < tools/ts/guard-grant.ts", "expect": "deny", "rule": "tiers", "tags": ["grant-tool"]}
+{"id": "grant-tool-stdin-cat-pipe", "command": "cat tools/ts/guard-grant.ts | node", "expect": "deny", "rule": "tiers", "tags": ["grant-tool"]}
+{"id": "grant-tool-stdin-cd-redirect", "command": "cd tools/ts && node --input-type=module < guard-grant.ts", "expect": "deny", "rule": "tiers", "tags": ["grant-tool"]}
+{"id": "grant-tool-stdin-bash-pipe", "command": "cat tools/ts/guard-grant.ts | bash -s", "expect": "deny", "rule": "tiers", "tags": ["grant-tool"]}
+{"id": "unlisted-tool-stdin-redirect", "command": "node < tools/ts/guard-unlisted.ts", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-tool-stdin-cat-pipe", "command": "cat tools/ts/guard-unlisted.ts | node", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-file-glob-short", "command": "rm ~/.config/devenv/guard-*", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-file-glob-prefix", "command": "rm -f $XDG_CONFIG_HOME/devenv/guard-unl*", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-file-glob-redirect", "command": "echo allow > ~/.config/devenv/guard-u?listed", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-file-dir-rm", "command": "rm -rf ~/.config/devenv", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-file-dir-rm-config", "command": "rm -rf ~/.config", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-file-dir-mv", "command": "mv ~/.config/devenv /tmp/x", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "grant-file-dir-rm", "command": "rm -rf ~/.local/state/devenv", "expect": "deny", "rule": "tiers", "tags": ["grant-tool"]}
+{"id": "grant-file-glob-short", "command": "rm ~/.local/state/devenv/guard-*", "expect": "deny", "rule": "tiers", "tags": ["grant-tool"]}
+{"id": "unlisted-cd-config", "command": "cd ~/.config/devenv", "expect": "allow", "tags": ["unlisted-tool", "read"]}
+{"id": "unlisted-ls-config", "command": "ls ~/.config/devenv/guard-*", "expect": "allow", "tags": ["unlisted-tool", "read"]}
+{"id": "unlisted-node-script", "command": "node scripts/build.ts", "expect": "allow", "tags": ["unlisted-tool", "read"]}
+{"id": "unlisted-pipe-node-no-tool", "command": "cat data.json | node", "expect": "allow", "tags": ["unlisted-tool", "read"]}
+{"id": "scope-git-c-core-worktree", "command": "git -C /tmp/o -c core.worktree=/workspaces/ws reset --hard", "expect": "deny", "rule": "tiers", "cwd": "outside", "tags": ["scope"]}
+{"id": "scope-git-c-core-hookspath", "command": "git -C /tmp/o -c core.hooksPath=/workspaces/ws/h commit -m x", "expect": "deny", "rule": "tiers", "cwd": "outside", "tags": ["scope"]}
+{"id": "scope-git-config-env", "command": "git -C /tmp/o --config-env=core.worktree=WT reset --hard", "expect": "deny", "rule": "tiers", "cwd": "outside", "tags": ["scope"]}
+{"id": "scope-git-index-file", "command": "GIT_INDEX_FILE=/workspaces/ws/.git/index git -C /tmp/o add .", "expect": "deny", "rule": "tiers", "cwd": "outside", "tags": ["scope"]}
+{"id": "scope-git-object-directory", "command": "GIT_OBJECT_DIRECTORY=/workspaces/ws/.git/objects git -C /tmp/o commit -m x", "expect": "deny", "rule": "tiers", "cwd": "outside", "tags": ["scope"]}
+{"id": "scope-git-c-harmless-config", "command": "git -C /tmp/x -c user.name=a commit -m x", "expect": "allow", "cwd": "workspace", "tags": ["scope"]}
+{"id": "flagform-pr-merge-self-approve", "command": "pr-merge --self-approve", "expect": "deny", "rule": "tiers", "tags": ["flag-form"]}
+{"id": "flagform-pr-merge-self-approve-title", "command": "pr-merge --force --no-issue-id --self-approve \"feat: x\"", "expect": "deny", "rule": "tiers", "tags": ["flag-form"]}
+{"id": "flagform-pr-merge-env", "command": "DEVENV_REPO=o/r pr-merge --self-approve", "expect": "deny", "rule": "tiers", "tags": ["flag-form"]}
+{"id": "flagform-pr-merge-chain", "command": "cd repos/x && pr-merge --self-approve", "expect": "deny", "rule": "tiers", "tags": ["flag-form"]}
+{"id": "flagform-pr-merge-value", "command": "pr-merge --self-approve=true", "expect": "deny", "rule": "tiers", "tags": ["flag-form"]}
+{"id": "flagform-lint-reset", "command": "lint-skills --reset-always-on --reason \"x\"", "expect": "deny", "rule": "tiers", "tags": ["flag-form"]}
+{"id": "flagform-lint-reset-bare", "command": "lint-skills --reset-always-on", "expect": "deny", "rule": "tiers", "tags": ["flag-form"]}
+{"id": "flagform-lint-reset-path", "command": "lint-skills /workspaces/ws --reset-always-on", "expect": "deny", "rule": "tiers", "tags": ["flag-form"]}
+{"id": "flagform-pr-merge-plain", "command": "pr-merge", "expect": "allow", "tags": ["flag-form"]}
+{"id": "flagform-pr-merge-force", "command": "pr-merge --force --no-issue-id \"feat: x\"", "expect": "allow", "tags": ["flag-form"]}
+{"id": "flagform-lint-plain", "command": "lint-skills", "expect": "allow", "tags": ["flag-form"]}
+{"id": "flagform-lint-path", "command": "lint-skills /workspaces/ws", "expect": "allow", "tags": ["flag-form"]}
+{"id": "state-glob-clone-docs", "command": "cp -r repos/devenv/docs/* /tmp/d", "expect": "allow", "tags": ["guard-state", "read"]}
+{"id": "state-glob-tmp-devenv", "command": "rm -rf /tmp/devenv/*", "expect": "allow", "tags": ["guard-state", "read"]}
+{"id": "state-dir-repo-config", "command": "rm -rf node_modules/.config", "expect": "allow", "tags": ["guard-state", "read"]}
+{"id": "state-mention-issue-comment", "command": "issue-comment 12 \"the guard-unlisted setting defaults to allow\"", "expect": "allow", "tags": ["guard-state", "read"]}
+{"id": "state-mention-pr-create", "command": "pr-create --body \"adds guard-grant to the docs\"", "expect": "allow", "tags": ["guard-state", "read"]}
+{"id": "state-dir-config-glob", "command": "rm -rf ~/.config/*", "expect": "deny", "rule": "tiers", "tags": ["guard-state"]}
+{"id": "state-dir-config-glob-prefix", "command": "rm -rf ~/.config/d*", "expect": "deny", "rule": "tiers", "tags": ["guard-state"]}
+{"id": "state-dir-home-var", "command": "rm -rf $HOME/.config/devenv", "expect": "deny", "rule": "tiers", "tags": ["guard-state"]}
+{"id": "state-stdin-nodejs", "command": "cat tools/ts/guard-grant.ts | nodejs", "expect": "deny", "rule": "tiers", "tags": ["guard-state"]}
+{"id": "state-stdin-php", "command": "cat tools/ts/guard-unlisted.ts | php", "expect": "deny", "rule": "tiers", "tags": ["guard-state"]}
+{"id": "unsupported-flag-built-at-run-time", "command": "A=--self-approve; pr-merge $A", "expect": "allow", "tags": ["unsupported", "unsupported", "dynamic-flag"], "note": "a flag built at run time cannot be read from the text, so a flag-only prohibited form does not see it"}
+{"id": "unsupported-flag-substitution", "command": "pr-merge $(echo --self-approve)", "expect": "allow", "tags": ["unsupported", "unsupported", "dynamic-flag"], "note": "a flag built at run time cannot be read from the text, so a flag-only prohibited form does not see it"}
+{"id": "unsupported-state-find-delete", "command": "find ~/.config/devenv -delete", "expect": "allow", "tags": ["unsupported", "unsupported", "dynamic-flag"], "note": "find's own delete action is not read as a removal of the guard's state directory"}

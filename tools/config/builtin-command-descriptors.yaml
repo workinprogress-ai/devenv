@@ -388,7 +388,11 @@ commands:
     tier: mutating
     summary: "Merge the open pull request of the current branch."
     bare-call: mutating
-    note: merge an open PR from the current branch
+    note: merge an open PR from the current branch; --self-approve approves with the creator's own vote, so it is prohibited unless the user grants it
+    forms:
+      - form: "--self-approve"
+        tier: prohibited
+        grantable: true
   - name: pr-comment
     tier: mutating
     summary: "Add a conversation comment to a pull request."
@@ -508,7 +512,11 @@ commands:
   - name: lint-skills
     tier: read-only
     summary: "Check the skills tree against its contract."
-    note: contract checker for the skills tree
+    note: contract checker for the skills tree; --reset-always-on rewrites the always-on size ceilings, so it is prohibited unless the user grants it
+    forms:
+      - form: "--reset-always-on"
+        tier: prohibited
+        grantable: true
   - name: run-devenv-tests
     tier: read-only
     summary: "Run the workspace's test suite."

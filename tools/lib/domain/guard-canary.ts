@@ -54,7 +54,9 @@ export function runOfflineCanary(enginePath: string, lane: Lane = "claude", hook
   try {
     const snapshot = join(dir, "tiers.json");
     writeFileSync(snapshot, JSON.stringify({ schema: 1, commands: { [CANARY_COMMAND]: { tier: "prohibited", layer: "builtin", route: "the canary route" } } }));
-    const base = { ...process.env, XDG_STATE_HOME: join(dir, "state"), DEVENV_GUARD_OBSERVE_LOG: join(dir, "observe.jsonl") };
+    // The config home is the canary's own and empty, so the user's unlisted-command setting (a missing file means
+    // allow) never decides whether the ordinary command is let through.
+    const base = { ...process.env, XDG_STATE_HOME: join(dir, "state"), XDG_CONFIG_HOME: join(dir, "config"), DEVENV_GUARD_OBSERVE_LOG: join(dir, "observe.jsonl") };
     const env = { ...base, DEVENV_TIER_SNAPSHOT: snapshot };
 
     const denied = call(enginePath, payload(`${CANARY_COMMAND} x`), env, hookCommand);

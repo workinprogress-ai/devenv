@@ -26,7 +26,7 @@ interface Fake {
   err: string[];
   asked: string[];
 }
-function fake(opts: { terminal?: boolean; answer?: string | null } = {}): Fake {
+function fake(opts: { terminal?: boolean; answer?: string | null; unlisted?: "allow" | "deny" } = {}): Fake {
   const out: string[] = [];
   const err: string[] = [];
   const asked: string[] = [];
@@ -45,6 +45,7 @@ function fake(opts: { terminal?: boolean; answer?: string | null } = {}): Fake {
       err: (t) => err.push(t),
       now: () => NOW,
       file,
+      unlistedMode: () => opts.unlisted ?? "allow",
     },
   };
 }
@@ -73,6 +74,22 @@ describe("guard-grant: what may be granted", () => {
     expect(refusalFor("az")).toMatch(/not prohibited/);
     expect(refusalFor("git status")).toMatch(/not prohibited/);
     expect(refusalFor("kubectl get")).toMatch(/not prohibited|not a declared form/);
+  });
+
+  it("opens one declared flag of a command, and only that flag", () => {
+    expect(refusalFor("pr-merge --self-approve")).toBeNull();
+    expect(refusalFor("lint-skills --reset-always-on")).toBeNull();
+    expect(refusalFor("pr-merge")).toMatch(/not prohibited/);
+    expect(refusalFor("pr-merge --force")).toMatch(/not prohibited|not a declared form/);
+    expect(refusalFor("pr-merge --self-approve --force")).toMatch(/not a declared form|form that refuses it/);
+  });
+
+  it("opens an unlisted program only while the setting refuses it", () => {
+    expect(refusalFor("cowsay", "deny")).toBeNull();
+    expect(refusalFor("cowsay", "allow")).toMatch(/runs without a grant/);
+    // Only a bare program name: not a builtin, not a form of an undeclared command.
+    expect(refusalFor("cd", "deny")).toMatch(/not declared/);
+    expect(refusalFor("cowsay say", "deny")).toMatch(/not declared/);
   });
 
   it("refuses a command that is not grantable", () => {
@@ -192,5 +209,13 @@ describe("guard-grant: the real process", () => {
     expect(r.status).toBe(1);
     expect(r.stderr).toMatch(/needs a terminal/);
     expect(existsSync(join(state, "devenv", "guard-grants.json"))).toBe(false);
+  });
+
+  it("takes a flag word as part of the unit, not as an option", () => {
+    const state = mkdtempSync(join(scratch, "proc-"));
+    const r = spawnSync(process.execPath, [tool, "pr-merge", "--self-approve", "30m"], { encoding: "utf8", env: { ...process.env, XDG_STATE_HOME: state } });
+    // Reaches the terminal check (exit 1), rather than failing as an unknown option (exit 2).
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/needs a terminal/);
   });
 });

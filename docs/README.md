@@ -76,6 +76,8 @@ Complete workflow for managing issues, projects, and sprints (as-built on GitHub
   - Exit-code contract, CLI contract (`--help`/`--version`, misuse exits 2)
   - Testing requirements and common pitfalls
   - Command descriptors — the caution-tier vocabulary and the four-layer resolution cascade that `command-tier`/`ops-orient` read
+- **[Command Guard](./Command-Guard.md)**
+  - How the guard decides which commands the AI may run: tiers, grants, the unlisted-command setting, state protections, and the rule-test evaluation harness
 - **[Commit Conventions](./Commit-Conventions.md)**
   - The canonical contract for commit messages: types, rebase-merge policy, `WIP:` rules
 

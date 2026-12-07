@@ -11,6 +11,8 @@
 //     `forms` data the guard reads;
 //   - it lasts at most four hours (default thirty minutes) and has no use count.
 // Every refusal writes nothing. Listing and revoking need no terminal: they only show or remove.
+// Revoking is the one write that needs none: it can only tighten the guard, and the engine refuses
+// every agent call to this tool.
 import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import {
@@ -22,6 +24,7 @@ import {
   readGrants,
   revokeGrant,
 } from "../../guard/grants.ts";
+import { isProgramName, type UnlistedMode } from "../../guard/unlisted.ts";
 import { resolveTier } from "./command-descriptors.ts";
 
 /** Everything the tool touches outside itself. */
@@ -35,6 +38,8 @@ export interface GrantIo {
   now(): number;
   /** The grants file. */
   file: string;
+  /** The unlisted-command setting in force: a program no descriptor describes is grantable only when it is deny. */
+  unlistedMode(): UnlistedMode;
 }
 
 export const EXIT_OK = 0;
@@ -48,11 +53,12 @@ export const USAGE = `Usage: guard-grant UNIT [DURATION] | --list | --revoke UNI
 Open one prohibited command or form of the command guard, for a bounded time. Run it
 yourself, from a terminal: an agent cannot, and it refuses to run without one.
 
-  UNIT        a whole command ("kubectl", opens every prohibited use of it) or one declared
-              form ("az pipelines", opens only that form); either may be given as separate words
+  UNIT        a whole command ("kubectl", opens every prohibited use of it), one declared
+              form ("az pipelines", opens only that form) or one declared flag
+              ("pr-merge --self-approve"); each may be given as separate words
   DURATION    30m, 2h or 90s (default 30m, at most 4h)
   --list      show the grants that are in force
-  --revoke    remove the grant for a unit
+  --revoke    remove the grant for a unit (the one change that needs no terminal: it only tightens)
 
 The unit must be prohibited and grantable in the command descriptors (command-tier shows
 which). You are shown the unit and the duration and confirm by typing the unit.
@@ -79,11 +85,18 @@ function minutes(seconds: number): string {
 }
 
 /** Why a unit may not be granted, or null when it may. Resolution goes through the shared resolver. */
-export function refusalFor(unit: string): string | null {
+export function refusalFor(unit: string, unlistedMode: UnlistedMode = "allow"): string | null {
   const words = unit.split(" ");
   const [name, ...form] = words as [string, ...string[]];
   const answer = resolveTier(name, form);
-  if (answer === null) return `'${name}' is not declared in the command descriptors, so there is nothing to open.`;
+  if (answer === null) {
+    // A program no descriptor describes is a grantable unit exactly when the unlisted setting refuses it.
+    if (form.length === 0 && isProgramName(name)) {
+      if (unlistedMode === "deny") return null;
+      return `'${name}' is not declared in the command descriptors, and the unlisted-command setting is allow, so it runs without a grant: there is nothing to open.`;
+    }
+    return `'${name}' is not declared in the command descriptors, so there is nothing to open.`;
+  }
   if (answer.tier !== "prohibited") {
     return `'${unit}' is not prohibited (it resolves to ${answer.tier}), so there is nothing to open.`;
   }
@@ -169,7 +182,7 @@ export function runGuardGrant(args: GrantArgs, io: GrantIo): number {
   }
   let why: string | null;
   try {
-    why = refusalFor(unit);
+    why = refusalFor(unit, io.unlistedMode());
   } catch (e) {
     io.err(`guard-grant: cannot read the command descriptors: ${(e as Error).message}\n`);
     return EXIT_REFUSED;

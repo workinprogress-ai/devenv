@@ -87,12 +87,15 @@ export interface ReadForm {
   slots: number;
   rest: boolean;
   closed: boolean;
+  /** A form with no subcommand word, only required flags (`--self-approve`): it matches a call that carries
+   *  every one of those flags anywhere, before or after the subcommand. Only declared `forms` may be flag-only. */
+  flagOnly: boolean;
 }
 
 /** Parse one read form; returns the form, or a string describing what is wrong. */
-export function parseReadForm(form: string): ReadForm | string {
+export function parseReadForm(form: string, allowFlagOnly = false): ReadForm | string {
   const tokens = form.split(" ").filter((t) => t !== "");
-  const out: ReadForm = { literals: [], required: [], optional: [], slots: 0, rest: false, closed: false };
+  const out: ReadForm = { literals: [], required: [], optional: [], slots: 0, rest: false, closed: false, flagOnly: false };
   let seenNonLiteral = false;
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i] as string;
@@ -116,7 +119,11 @@ export function parseReadForm(form: string): ReadForm | string {
       out.literals.push(t);
     }
   }
-  if (out.literals.length === 0) return `the form '${form}' must start with a subcommand word`;
+  if (out.literals.length === 0) {
+    const flagOnly = allowFlagOnly && out.required.length > 0 && out.optional.length === 0 && out.slots === 0 && !out.rest;
+    if (!flagOnly) return `the form '${form}' must start with a subcommand word`;
+    out.flagOnly = true;
+  }
   out.closed = out.required.length > 0 || out.optional.length > 0 || out.slots > 0 || out.rest;
   return out;
 }
@@ -150,6 +157,16 @@ function scanInvocation(
   return { positionals, flags };
 }
 
+/** Every flag in an invocation, wherever it stands (`--flag=value` counts as `--flag`); words after `--` are not flags. */
+function allFlags(args: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const a of args) {
+    if (a === "--") break;
+    if (a.startsWith("-") && a !== "-") out.push(a.includes("=") ? a.slice(0, a.indexOf("=")) : a);
+  }
+  return out;
+}
+
 const FORM_KEYS = ["form", "tier", "route", "grantable", "restricted-to"];
 const FORM_TIERS: readonly string[] = ["read-only", "mutating", "destructive", "restricted", "prohibited"];
 
@@ -162,6 +179,9 @@ export function formsProblem(forms: unknown, entryTier: CommandTier, layer: Reso
   if (layer !== "manifest" && (entryTier === "restricted" || entryTier === "destructive")) {
     return `forms are not allowed on a ${entryTier} entry, which never demotes`;
   }
+  // Two flag-only forms would tie, and the first declared would answer for a call that carries both flags.
+  const flagOnly = (forms as unknown[]).filter((f) => typeof f === "object" && f !== null && typeof (f as Record<string, unknown>)["form"] === "string" && ((f as Record<string, unknown>)["form"] as string).trim().startsWith("-"));
+  if (flagOnly.length > 1) return "an entry may declare at most one flag-only form";
   for (const f of forms as unknown[]) {
     if (typeof f !== "object" || f === null || Array.isArray(f)) return "a forms entry must be an object";
     const o = f as Record<string, unknown>;
@@ -169,7 +189,7 @@ export function formsProblem(forms: unknown, entryTier: CommandTier, layer: Reso
       if (!FORM_KEYS.includes(k)) return `a form has the unknown key '${k}'`;
     }
     if (typeof o["form"] !== "string") return "a forms entry needs a 'form' string";
-    const parsed = parseReadForm(o["form"]);
+    const parsed = parseReadForm(o["form"], o["tier"] === "prohibited");
     if (typeof parsed === "string") return parsed;
     const label = `the form '${o["form"]}'`;
     if (o["tier"] === undefined) return `${label} has no tier`;
@@ -202,7 +222,8 @@ interface Candidate {
 }
 
 /** Does this parsed form match the invocation's positionals and flags? */
-function formMatches(form: ReadForm, positionals: readonly string[], flags: readonly string[]): boolean {
+function formMatches(form: ReadForm, positionals: readonly string[], flags: readonly string[], everyFlag: readonly string[]): boolean {
+  if (form.flagOnly) return form.required.every((x) => everyFlag.includes(x));
   if (positionals.slice(0, form.literals.length).join(" ") !== form.literals.join(" ")) return false;
   if (!form.closed) return true;
   const allowed = [...form.required, ...form.optional];
@@ -220,9 +241,10 @@ function bestMatch(
   valueFlags: readonly string[],
 ): Candidate | null {
   const { positionals, flags } = scanInvocation(args, valueFlags);
+  const everyFlag = allFlags(args);
   let best: Candidate | null = null;
   for (const c of candidates) {
-    if (!formMatches(c.parsed, positionals, flags)) continue;
+    if (!formMatches(c.parsed, positionals, flags, everyFlag)) continue;
     const better =
       best === null ||
       c.parsed.literals.length > best.parsed.literals.length ||
@@ -238,8 +260,9 @@ function candidate(
   route: string | undefined,
   grantable: boolean,
   license: string[] | undefined,
+  allowFlagOnly = false,
 ): Candidate | null {
-  const parsed = parseReadForm(form);
+  const parsed = parseReadForm(form, allowFlagOnly && tier === "prohibited");
   return typeof parsed === "string" ? null : { form, parsed, tier, route, grantable, license };
 }
 
@@ -255,7 +278,7 @@ export function resolveEntry(
   const canDemote = layer === "manifest" || (entry.tier !== "restricted" && entry.tier !== "destructive");
   const candidates: Candidate[] = [];
   for (const f of canDemote ? (entry.forms ?? []) : []) {
-    const c = candidate(f.form, f.tier, f.route, f.grantable === true, f["restricted-to"]);
+    const c = candidate(f.form, f.tier, f.route, f.grantable === true, f["restricted-to"], true);
     if (c !== null) candidates.push(c);
   }
   if (layer !== "builtin" && entry.tier === "prohibited") {

@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync, statSync, utimesSync 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { generatedAutoApprove, expectedCarrierKeys } from "../../lib/domain/autoapprove.ts";
+import { generatedAutoApprove, expectedCarrierKeys, flagGuardedEntries } from "../../lib/domain/autoapprove.ts";
 import { generatedTierSnapshot, tierSnapshotText } from "../../lib/domain/tier-snapshot.ts";
 import { DESCRIPTOR_OUTPUTS, syncOutput } from "../../lib/domain/descriptor-outputs.ts";
 import {
@@ -128,6 +128,23 @@ describe("devcontainer.json", () => {
     for (const bad of ["issue-get --help --pretty", "issue-get --help; rm -rf x", "issue-get --help && git push", "issue-get", "issue-get -h", "issue-get  --help", "x issue-get --help", "issue-get --help\nrm x", "git-wip --help | sh"]) {
       expect(re.test(bad), bad).toBe(false);
     }
+  });
+
+  it("a read-only tool that refuses a flag is approved with any arguments except that flag, a newline in an argument included", () => {
+    const entries = flagGuardedEntries();
+    const lint = entries.find((e) => e.startsWith("/^lint-skills"));
+    expect(lint).toBeDefined();
+    const re = new RegExp((lint as string).slice(1, (lint as string).lastIndexOf("/")));
+    for (const ok of ["lint-skills", "lint-skills /workspaces/ws", "lint-skills --json", "lint-skills --reason x"]) expect(re.test(ok), ok).toBe(true);
+    for (const bad of [
+      "lint-skills --reset-always-on",
+      "lint-skills --reset-always-on --reason x",
+      "lint-skills --json --reset-always-on",
+      "lint-skills --reset-always-on=1",
+      'lint-skills --json "a\nb" --reset-always-on --reason z',
+    ]) expect(re.test(bad), bad).toBe(false);
+    // The bare name is not approved by any other entry.
+    expect(expectedCarrierKeys()).not.toContain("lint-skills");
   });
 
   it("the generated auto-approve set holds only read-only tiers and never egress", () => {

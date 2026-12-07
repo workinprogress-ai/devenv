@@ -71,7 +71,7 @@ export function generatedAutoApprove(): string[] {
     // builtin entries the same as curated — a builtin read-only+egress
     // entry never auto-allows.
     if (org.has(c.name)) continue;
-    if (c.tier === "read-only" && c.egress !== true) entries.push(c.name);
+    if (c.tier === "read-only" && c.egress !== true && refusedFlagForms(c).length === 0) entries.push(c.name);
   }
   // k9s: read-only tier, interactive TUI — the org has NOT ruled TUI
   // entries into the carrier (pending ruling, census-gap record
@@ -90,6 +90,25 @@ export function generatedAutoApprove(): string[] {
   return [...new Set(entries)].sort();
 }
 
+/** The flags a read-only entry refuses by a prohibited flag-only form (`--reset-always-on`): the bare name cannot be
+ *  approved for it, because an approved name covers every argument. */
+function refusedFlagForms(c: { forms?: ReadonlyArray<{ form: string; tier: string }> }): string[] {
+  return (c.forms ?? []).filter((f) => f.tier === "prohibited" && f.form.startsWith("-") && !f.form.includes(" ")).map((f) => f.form);
+}
+
+/** One anchored entry per read-only builtin tool that refuses a flag: it approves the name with any arguments except
+ *  those flags. A call that carries one falls outside the pattern and back to the tool's own tier. */
+export function flagGuardedEntries(): string[] {
+  const out: string[] = [];
+  for (const c of allCommandDescriptors()) {
+    const flags = c.tier === "read-only" && c.egress !== true ? refusedFlagForms(c) : [];
+    if (flags.length === 0) continue;
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(c.name) || flags.some((f) => !/^--[a-z0-9][a-z0-9-]*$/.test(f))) throw new Error(`autoapprove: '${c.name}' cannot be placed in a flag-guarded pattern`);
+    out.push(`/^${c.name}(?:\\s(?![\\s\\S]*(?:${flags.join("|")}))|$)/`);
+  }
+  return out.sort();
+}
+
 /** Tools whose `--help` is not auto-approved: `guard-grant` is the user's own tool and stays closed to agent
  *  calls (its call shape reaches an agent through the guard's refusal text). */
 const HELP_NOT_APPROVED = new Set(["guard-grant", "guard-unlisted"]);
@@ -105,7 +124,7 @@ export function helpApprovalEntry(): string {
 
 /** The full expected carrier set: generated + curated-at-carrier + the `--help` entry. */
 export function expectedCarrierKeys(): string[] {
-  return [...new Set([...generatedAutoApprove(), ...CURATED_AT_CARRIER, helpApprovalEntry()])].sort();
+  return [...new Set([...generatedAutoApprove(), ...CURATED_AT_CARRIER, ...flagGuardedEntries(), helpApprovalEntry()])].sort();
 }
 
 /** The tooling keys the devcontainer.json (JSONC) currently auto-approves. */

@@ -286,6 +286,12 @@ prohibited command acts on a directory.
   `--git-dir=/outside` with a workspace work tree still changes workspace files. A clone and
   an init act on the directory they create; `git worktree add` acts on the repository it
   runs in, wherever the new worktree goes.
+- **Settings that move git.** A `-c` for `core.worktree`, `core.hooksPath`, `core.gitdir`,
+  `core.fsmonitor`, `core.sshCommand`, `core.editor`, `core.pager` or an included config file,
+  a `--config-env`, and the variables `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
+  `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`, `GIT_CONFIG*`, `GIT_NAMESPACE` and
+  `GIT_PREFIX` can point git somewhere the text does not name, so the target cannot be
+  worked out and counts as inside.
 - **Real paths.** A path is inside when its real path (links resolved, through the nearest
   existing parent for a path not yet created) is under the workspace root's real path, so a
   link from outside into the workspace is inside. A link from the workspace to somewhere
@@ -400,7 +406,8 @@ does with it, with `guard-unlisted` from their own terminal:
   `unlisted` observation per program per command is written to the observe log.
 - **`deny`.** The program is refused by name as a grantable unit, and the refusal hands the
   user the exact line to open it for a while: `guard-grant <program>`. A grant covers it
-  like any other prohibited unit.
+  like any other prohibited unit. `guard-grant` opens an undescribed program only while the
+  setting is `deny`; while it is `allow` the program runs without a grant, so it refuses.
 - **`status`** shows the setting in force and needs no terminal.
 
 `guard-unlisted allow|deny` needs a real terminal and the new word typed back; without one it
@@ -559,13 +566,16 @@ a commit that did not come through a sanctioned wrapper is refused by the pre-co
 - **What lets a commit through.** The wrappers that run the commit hooks (`repo-commit`,
   `repo-create`, the references update wizard) export `DEVENV_SANCTIONED_COMMIT=1` for their own
   git calls. Wrappers that commit with `-n` never run the hook and need no marker.
-- **A person is never blocked.** A commit from a normal terminal carries none of the AI-host
-  variables. The exception is by design: a person using the `!` prefix inside a Claude session is
+- **A person at a normal terminal is not blocked.** A commit from a normal terminal carries none
+  of the AI-host variables. The exception is by design: a person using the `!` prefix inside a Claude session is
   in an AI-host environment and is refused; they commit from a normal terminal or through
   `repo-commit`.
 - **A shell started inside an AI session inherits the variable.** A terminal opened from an
   AI session (`tmux`, `code .`) carries `CLAUDECODE=1` and is refused as the session is; a
   person commits from a terminal that was not started that way.
+- **WIP commits go through `repo-commit --wip` only.** `git-wip` stays prohibited to an agent
+  directly; `repo-commit --wip` is the sanctioned route that calls it, so an agent that is
+  allowed `repo-commit` can stage, commit and push a WIP commit that way and no other.
 - **It is accident prevention.** Clearing the variable (`env -u CLAUDECODE`), setting the
   marker, or committing with `-n` bypasses it, exactly as the command guard can be routed around.
 - **Not covered.** Pushes: there is no pre-push hook, and many sanctioned wrappers push, so
@@ -600,7 +610,11 @@ the suite fails the day one starts to be denied. The families:
 
 - **Run-time construction.** A program name built from a variable, a glob or a command
   substitution (`$TOOL push`, `git$X push`) cannot be resolved. It is allowed and observed
-  (`onDynamicProgram`).
+  (`onDynamicProgram`). The same holds for a flag: a flag-only prohibited form
+  (`pr-merge --self-approve`) is matched against the text, so a flag built at run time
+  (`A=--self-approve; pr-merge $A`) is not seen. The update wizards that forward
+  `--self-approve` to `pr-merge` (`cs-references-update-wizard`, `cs-dependencies-update-wizard`)
+  open their own pull requests and stay open to agents by decision.
 - **Script files and downloaded code.** `bash script.sh`, `source`, `make push`,
   `npm run release` and `curl ... | bash` run text the guard does not read; only a literal
   script in the command text is seen.
@@ -628,6 +642,26 @@ the suite fails the day one starts to be denied. The families:
   grantable. A glob in the grants file's name (`guard-gran?s.json`) is refused when its
   literal characters number eight or more, so a loose pattern such as `*.json` is not; that is
   a deliberate false block for a pattern like `guard-gran*`.
+- **What the setting file and the grant file are protected by.** `guard-unlisted` is protected
+  as `guard-grant` is: both tools are refused as a command or a word of one, an interpreter
+  that reads its program from standard input (`node`, `bash`, `sh`, `python3`, `nodejs`, `php`,
+  `ksh`, `fish` and the like, given no script word) is refused when the command gives it either
+  tool (`node < tools/ts/guard-grant.ts`, `cat tools/ts/guard-unlisted.ts | node`), and a
+  write to either file is refused. A glob in a path segment after a `devenv` directory that
+  sits in the config or state home and could name one of the files is refused whatever its
+  length (`~/.config/devenv/guard-*`); a `devenv` directory anywhere else, such as a clone
+  under `repos/devenv/`, is not the guard's. Removing or moving the config or state home or
+  its `devenv` directory is refused when the path starts at the user's home or at a
+  state-home variable (`rm -rf ~/.config/devenv`, `rm -rf $HOME/.config`, `rm -rf ~/.config/*`,
+  `mv ~/.local/state /tmp/x`); a repository's own relative `.config` is not. The issue and
+  pull-request wrappers (`issue-*`, `pr-*`) post text and never run it, so a guard tool named
+  inside a title, body or comment is a mention, not a call. What it does not see: a loop
+  over a glob (`for f in guard-*; do rm $f; done`), a `cd` into the directory followed by a
+  short relative glob, `find ... -delete`, a path held in a variable, and the stdin spellings
+  that carry a script word (`... | node - foo`). Removing the setting file turns a `deny` into
+  the default `allow`, so the setting is accident prevention here, not containment. A
+  function name quoted in text (`echo 'foo()'`) is read as a function definition and exempts
+  that name from `deny`.
 - **Host coverage.** Only terminal tool calls are judged. File edits, and anything a host
   exposes through another tool (an MCP tool, a web tool), are out of scope. The guard serves
   Unix terminals: a `powershell` tool call is not judged. On the Copilot CLI lane the hook was

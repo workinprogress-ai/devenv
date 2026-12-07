@@ -85,6 +85,11 @@ function runDirectory(inv: Invocation, startDir: unknown): Resolved {
   return resolvePath(cwd.path, start === null ? UNRESOLVABLE : start);
 }
 
+// `-c` settings that move where git works or what it runs (`core.worktree`, `core.hooksPath`, `core.gitdir`, included config files).
+const REDIRECTING_CONFIG = /^(core\.(worktree|hookspath|gitdir|fsmonitor|sshcommand|editor|pager)|include\.path|includeif\.)/i;
+// Environment variables that point git at another index, object store, common directory or configuration.
+const REDIRECTING_ENV = /^(GIT_INDEX_FILE|GIT_OBJECT_DIRECTORY|GIT_ALTERNATE_OBJECT_DIRECTORIES|GIT_COMMON_DIR|GIT_CONFIG(_.*)?|GIT_NAMESPACE|GIT_PREFIX)$/;
+
 /** Split git's own options from the subcommand: { options, sub, rest }. */
 function splitGit(args: readonly string[]): { options: { dirs: (string | undefined)[]; gitDirs: (string | undefined)[]; workTrees: (string | undefined)[] }; sub: string | undefined; rest: string[] } {
   const options: { dirs: (string | undefined)[]; gitDirs: (string | undefined)[]; workTrees: (string | undefined)[] } = { dirs: [], gitDirs: [], workTrees: [] };
@@ -135,6 +140,15 @@ export function gitTargets(inv: Invocation, startDir: unknown): { paths: string[
   };
 
   const { options, sub, rest } = splitGit(inv.args);
+  // Configuration given on the command line or in the environment can point git at another work tree, hooks directory or
+  // object store, so the directory the text names is no longer the one git acts on.
+  const before = inv.args.slice(0, inv.args.length - rest.length - (sub === undefined ? 0 : 1));
+  for (let i = 0; i < before.length; i++) {
+    const a = before[i] as string;
+    if (a === "--config-env" || a.startsWith("--config-env=")) unresolvable = true;
+    else if (a === "-c" && REDIRECTING_CONFIG.test(before[i + 1] ?? "")) unresolvable = true;
+  }
+  if (Object.keys(inv.env || {}).some((k) => REDIRECTING_ENV.test(k))) unresolvable = true;
   let dir = runDirectory(inv, startDir);
   for (const c of options.dirs) dir = resolvePath(c, dir);
 
