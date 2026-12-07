@@ -13,6 +13,7 @@ import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import {
   COMPONENT_IDS,
+  DEFAULT_COMPONENT_PATHS,
   readBaseline,
   resetBaseline,
   writeBaseline,
@@ -20,6 +21,8 @@ import {
   type ComponentId,
 } from "../lib/core/always-on-baseline.ts";
 import { selfRoot } from "../lib/core/self-root.ts";
+import { composeInstructions, formatComposeError } from "../lib/core/instruction-compose.ts";
+import { FORK_RULES_FILE, PROVIDED_RULES_FILE, readComposeInput } from "../lib/core/instruction-layers.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 
@@ -73,9 +76,14 @@ Checks:
          approximates the Copilot skill loader — its log is the ground truth
   SK012  every SKILL.md carries the canonical receiving-side handoff line
          immediately after its "Skill feedback" blockquote
-  SK013  always-on size ratchet: the instructions file, AGENTS.md and the summed
-         skill descriptions stay within the byte ceilings committed in
+  SK013  always-on size ratchet: the instructions file, the rules (provided plus
+         the committed fork overlay), AGENTS.md and the summed skill descriptions
+         stay within the byte ceilings committed in
          tools/config/always-on-baseline.json (repo-root layout only)
+  SK014  rules layout: copilot/copilot-rules.md and the fork overlay parse as
+         id-headed blocks (unique ids, no stray text, no empty bodies), overlay
+         verbs resolve as the composition function resolves them, and rules
+         files sit only at the committed locations
 
 Exit 0 = clean (warnings allowed); exit 1 = any failure.
 
@@ -180,11 +188,6 @@ function frontmatterOf(file: string): string {
 
 // --- always-on size measurement and --reset-always-on (SK013 support) -----------
 const BASELINE_REL = join("tools", "config", "always-on-baseline.json");
-const DEFAULT_COMPONENT_PATHS: Record<ComponentId, string> = {
-  instructions: join("copilot", "copilot-instructions.md"),
-  agents: "AGENTS.md",
-  "skill-descriptions": join("copilot", "skills"),
-};
 
 // A description's size is its whole frontmatter entry: the `description:` line
 // plus any continuation lines of a folded or literal block, up to the next
@@ -199,7 +202,18 @@ function descriptionEntryBytes(skillPath: string): number {
   return Buffer.byteLength(lines.slice(at, end).join("\n"));
 }
 
+// The rules component is the effective rules text: the provided file plus the committed fork overlay,
+// as the composition function produces it. The machine-local layer is not counted because the lint
+// cannot see other machines. A missing provided file measures 0 bytes.
+function measureRules(): number {
+  const input = readComposeInput(repoRoot);
+  delete input.custom;
+  const result = composeInstructions({ ...input, invariants: "" });
+  return result.ok ? Buffer.byteLength(result.rulesText) : 0;
+}
+
 function measureComponent(id: ComponentId, fullPath: string): number {
+  if (id === "rules") return measureRules();
   if (id !== "skill-descriptions") return statSync(fullPath).size;
   return skillDirs()
     .map((d) => join(skillsDir, d, "SKILL.md"))
@@ -233,7 +247,7 @@ function resetAlwaysOnBaseline(): never {
   for (const id of COMPONENT_IDS) {
     const path = current.components[id].path;
     const full = join(repoRoot, path);
-    if (!existsSync(full)) return fail(`always-on component '${id}': ${path} does not exist`);
+    if (id !== "rules" && !existsSync(full)) return fail(`always-on component '${id}': ${path} does not exist`);
     measured[id] = measureComponent(id, full);
   }
 
@@ -674,7 +688,7 @@ if (haveRepoLayout) {
       for (const id of COMPONENT_IDS) {
         const c = loaded.baseline.components[id];
         const full = join(repoRoot, c.path);
-        if (!existsSync(full)) {
+        if (id !== "rules" && !existsSync(full)) {
           err(`SK013 always-on component '${id}': ${c.path} does not exist (named by ${BASELINE_REL})`);
           continue;
         }
@@ -686,8 +700,46 @@ if (haveRepoLayout) {
           );
         }
       }
+      // Information only: what a session loads from the two instruction files together.
+      const loadedBytes = (["instructions", "rules"] as const).reduce((sum, id) => {
+        const full = join(repoRoot, loaded.baseline.components[id].path);
+        return sum + (id === "rules" || existsSync(full) ? measureComponent(id, full) : 0);
+      }, 0);
+      console.log(`info: instructions and rules together load ${loadedBytes} bytes`);
     }
   }
+}
+
+// --- SK014: rules layout --------------------------------------------------------
+// The rules file is id-headed blocks and the overlay adds verbs; both must parse, ids must be
+// unique, and the layers must resolve as the composition function resolves them (a collision or a
+// stale override fails here as it fails the compose step). Overlay files live only at the committed
+// fork location; the machine-local layer is gitignored and not checked.
+if (haveRepoLayout) {
+  const read = (rel: string): string | null => (existsSync(join(repoRoot, rel)) ? readFileSync(join(repoRoot, rel), "utf8") : null);
+  if (read(PROVIDED_RULES_FILE) !== null || read(FORK_RULES_FILE) !== null) {
+    // The composition function reports parse errors (grammar, duplicate ids, empty bodies) and
+    // resolution errors (collisions, stale overrides and removes) alike.
+    const input = readComposeInput(repoRoot);
+    delete input.custom;
+    const composed = composeInstructions({ ...input, invariants: "" });
+    if (!composed.ok) for (const e of composed.errors) err(`SK014 ${formatComposeError(e)}`);
+  }
+  const allowed = new Set([PROVIDED_RULES_FILE, FORK_RULES_FILE, join("copilot", "custom", "rules.md")]);
+  const copilotDir = join(repoRoot, "copilot");
+  const stray: string[] = [];
+  const walkRules = (d: string): void => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const full = join(d, e.name);
+      const rel = full.slice(repoRoot.length + 1);
+      if (e.isDirectory()) {
+        if (["skills", "knowledge", "engineering", ".generated", "node_modules"].includes(e.name)) continue;
+        walkRules(full);
+      } else if (/(^|-)rules\.md$/.test(e.name) && !allowed.has(rel)) stray.push(rel);
+    }
+  };
+  if (existsSync(copilotDir)) walkRules(copilotDir);
+  for (const rel of stray) err(`SK014 ${rel}: a rules file is read only at ${PROVIDED_RULES_FILE}, ${FORK_RULES_FILE} (committed) and copilot/custom/rules.md (machine-local)`);
 }
 
 // --- skill-total report (information only) --------------------------------------

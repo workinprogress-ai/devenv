@@ -43,6 +43,9 @@ classes:
     - description: Shared references a fork may re-skin — provider-coupled phrasing
       paths:
         - copilot/skills/common/references/*.md
+    - description: Rules overlay — a fork adds, overrides or removes instruction rules by id; fork-owned, committed
+      paths:
+        - copilot/fork/rules.md
     - description: Knowledge orchestration door — fork authors the content, never relocates the file
       paths:
         - orchestration.md

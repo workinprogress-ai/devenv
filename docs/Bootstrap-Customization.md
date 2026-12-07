@@ -267,8 +267,8 @@ Every retired bash provisioning function is now a step module invoked by
   `bash-functions.ts` (bash-functions), `env-vars.ts` (env-vars),
   `tool-symlinks.ts` (tool-symlinks), `devenvrc.ts` (devenvrc),
   `bashrc.ts` (bashrc), `git-config.ts` (git-config),
-  `copilot-instructions.ts` (copilot-instructions),
-  `claude-integration.ts` (claude-integration),
+  `instructions-compose.ts` (instructions-compose), `copilot-instructions.ts` (copilot-instructions),
+  `claude-integration.ts` (claude-integration), `instructions-links-check.ts` (instructions-links-check),
   `guard-snapshot.ts` (guard-snapshot), `claude-guard.ts` (claude-guard), `copilot-guard.ts` (copilot-guard),
   `knowledge-sync.ts` (knowledge-sync), `engineering-sync.ts` (engineering-sync),
   `directories.ts` (directories), `nuget-sources.ts` (nuget-sources),
@@ -276,6 +276,28 @@ Every retired bash provisioning function is now a step module invoked by
   `cleanup.ts` (cleanup)
 - Shared: `provider-seam.ts` (token resolution + git auth header),
   `side-repo-sync.ts` (the clone/update engine behind both side-repo syncs)
+
+### The composed instructions (`instructions-compose`)
+
+Both hosts load one file, `copilot/.generated/copilot-instructions.md` (gitignored), which the
+`instructions-compose` step builds from the invariants (`copilot/copilot-instructions.md`) and the
+rule layers: the provided `copilot/copilot-rules.md`, the committed fork overlay
+`copilot/fork/rules.md` and the machine-local `copilot/custom/rules.md`. With no rules the composed
+file equals the invariants file byte for byte. The step runs before the two link steps
+(`copilot-instructions`, `claude-integration`), which link to the composed file, and again at every
+container start. It writes only when the bytes changed, through a temporary file and a rename, and
+never deletes the last good file: a composition error (a collision, a stale override, a malformed
+heading) fails the step, names the file, line and rule id, and the hosts keep the previous text.
+
+A rule edit is live only after the step reruns: `setup instructions-compose` (or the next container
+start). That is the same accepted staleness as the guard's tier snapshot.
+
+After the link steps, `instructions-links-check` verifies that `~/.claude/CLAUDE.md` and
+`~/.copilot/copilot-instructions.md` both resolve to the composed file and names any that do not
+(missing, dangling, or pointing elsewhere, such as the invariants file an older bootstrap linked).
+It only warns and never fails bootstrap; instructions fail open, so a stale link means a host loads
+less, not that it breaks. A path that is a real file is a fork's own file, which the link steps
+leave untouched, and the check skips it.
 
 ## Testing Custom Bootstrap
 

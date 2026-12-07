@@ -91,7 +91,7 @@ with the split suggestion when one phase's work needs multiple commits. When the
 
 ## Output Signals
 
-Use the emoji vocabulary defined in `copilot-instructions.md` consistently:
+Use the emoji vocabulary defined in the `chat-formatting` rule of `copilot-rules.md` consistently:
 
 | Signal | Use when |
 |--------|----------|

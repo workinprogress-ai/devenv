@@ -604,6 +604,7 @@ describe("SK013: always-on size ratchet", () => {
       unit: "bytes",
       components: {
         instructions: { path: "copilot/copilot-instructions.md", ceiling: ceilings.instructions ?? SIZES.instructions },
+        rules: { path: "copilot/copilot-rules.md", ceiling: ceilings.rules ?? 0 },
         agents: { path: "AGENTS.md", ceiling: ceilings.agents ?? SIZES.agents },
         "skill-descriptions": { path: "copilot/skills", ceiling: ceilings["skill-descriptions"] ?? GOLDEN_DESCRIPTIONS },
       },
@@ -814,6 +815,84 @@ describe("SK013: always-on size ratchet", () => {
       expect(r.status).toBe(2);
       expect(r.out).toContain("--reset-always-on");
     });
+  });
+});
+
+describe("SK014 and the rules ceiling", () => {
+  const put = (rel: string, content: string): void => {
+    const full = join(workDir, rel);
+    mkdirSync(join(full, ".."), { recursive: true });
+    writeFileSync(full, content);
+  };
+  const baselineWith = (rules: number): void => {
+    put("copilot/copilot-instructions.md", "i".repeat(120));
+    put("AGENTS.md", "a".repeat(40));
+    const b: AlwaysOnBaseline = {
+      schema: 1,
+      unit: "bytes",
+      components: {
+        instructions: { path: "copilot/copilot-instructions.md", ceiling: 120 },
+        rules: { path: "copilot/copilot-rules.md", ceiling: rules },
+        agents: { path: "AGENTS.md", ceiling: 40 },
+        "skill-descriptions": { path: "copilot/skills", ceiling: 3 * "description: x".length },
+      },
+      lastReset: { reason: "initial baseline" },
+    };
+    put("tools/config/always-on-baseline.json", serializeBaseline(b));
+  };
+
+  it("a clean rules file passes SK014 and prints the combined loaded total", () => {
+    baselineWith(1000);
+    put("copilot/copilot-rules.md", "## `one-rule`\n\nDo the thing.\n");
+    const r = runLint();
+    expect(r.status).toBe(0);
+    expect(r.out).not.toContain("SK014");
+    expect(r.out).toMatch(/instructions and rules together load \d+ bytes/);
+  });
+
+  it("the rules measure is the provided plus the committed fork overlay, not the machine-local layer", () => {
+    baselineWith(1000);
+    put("copilot/copilot-rules.md", "## `one-rule`\n\nDo the thing.\n");
+    put("copilot/custom/rules.md", `## \`big\`\n\n${"x".repeat(5000)}\n`);
+    expect(runLint().status).toBe(0);
+  });
+
+  it("fails SK013 on the rules component over its ceiling, and an absent rules file measures 0", () => {
+    baselineWith(10);
+    put("copilot/copilot-rules.md", "## `one-rule`\n\nDo the thing.\n");
+    const over = runLint();
+    expect(over.status).toBe(1);
+    expect(over.out).toContain("'rules'");
+    rmSync(join(workDir, "copilot/copilot-rules.md"));
+    expect(runLint().status).toBe(0);
+  });
+
+  it("SK014 names the file, line and id for text outside blocks, a duplicate id and an empty body", () => {
+    baselineWith(100000);
+    put("copilot/copilot-rules.md", "stray text\n\n## `a`\n\nbody\n\n## `a`\n\nagain\n\n## `b`\n");
+    const r = runLint();
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/SK014 copilot\/copilot-rules\.md:1: text before the first rule heading/);
+    expect(r.out).toMatch(/SK014 copilot\/copilot-rules\.md:7 \[a\]: duplicate rule id/);
+    expect(r.out).toMatch(/SK014 copilot\/copilot-rules\.md:11 \[b\]: rule has an empty body/);
+  });
+
+  it("SK014 fails an overlay collision and a stale override", () => {
+    baselineWith(100000);
+    put("copilot/copilot-rules.md", "## `a`\n\nbody\n");
+    put("copilot/fork/rules.md", "## `a`\n\ncollides\n\n## `ghost` (override)\n\nstale\n");
+    const r = runLint();
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/SK014 copilot\/fork\/rules\.md:1 \[a\]: collision/);
+    expect(r.out).toMatch(/SK014 copilot\/fork\/rules\.md:5 \[ghost\]: stale override/);
+  });
+
+  it("SK014 fails a rules file at an unsupported location", () => {
+    baselineWith(100000);
+    put("copilot/extra/rules.md", "## `a`\n\nbody\n");
+    const r = runLint();
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/SK014 copilot\/extra\/rules\.md: a rules file is read only at/);
   });
 });
 

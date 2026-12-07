@@ -109,7 +109,7 @@ Chat register guidance (talk like a colleague, not like the skill file) lives in
 
 ## Output Signals
 
-These are the standard signals defined in `copilot-instructions.md` — use them consistently so the user can scan a long response at a glance:
+These are the standard signals defined in the `chat-formatting` rule of `copilot-rules.md` — use them consistently so the user can scan a long response at a glance:
 
 | Signal | Use when |
 |--------|----------|

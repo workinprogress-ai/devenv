@@ -1,7 +1,7 @@
 // always-on-baseline.ts — contract for tools/config/always-on-baseline.json:
 // the committed byte ceilings for the text every AI session loads before any
-// skill runs (the instructions file, AGENTS.md, and the summed skill
-// description lines).
+// skill runs (the instructions file, the rules file, AGENTS.md, and the summed
+// skill description lines).
 //
 // A ceiling is a per-repository fact: a fork that customizes the instructions
 // resets its own baseline. The reset rule keeps the ratchet honest: setting
@@ -16,9 +16,24 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-export const COMPONENT_IDS = ["instructions", "agents", "skill-descriptions"] as const;
+export const COMPONENT_IDS = ["instructions", "rules", "agents", "skill-descriptions"] as const;
 
 export type ComponentId = (typeof COMPONENT_IDS)[number];
+
+/** Where each component lives, used when a component is created (a missing baseline file, or a component added since the file was written). */
+export const DEFAULT_COMPONENT_PATHS: Record<ComponentId, string> = {
+  instructions: "copilot/copilot-instructions.md",
+  rules: "copilot/copilot-rules.md",
+  agents: "AGENTS.md",
+  "skill-descriptions": "copilot/skills",
+};
+
+/**
+ * Components added after the baseline schema first shipped. One absent from an existing file counts
+ * as ceiling 0 at its default path, so adding it is a raise that needs a reason rather than an
+ * invalid file. Any other absent component is still an error.
+ */
+const ADDED_COMPONENTS: readonly ComponentId[] = ["rules"];
 
 export interface BaselineComponent {
   /** Repo-relative path: a file, or for skill-descriptions the skills directory. */
@@ -68,6 +83,10 @@ export function parseBaseline(text: string): ParseBaselineResult {
     }
     for (const id of COMPONENT_IDS) {
       const c = rawComponents[id];
+      if (c === undefined && ADDED_COMPONENTS.includes(id)) {
+        components[id] = { path: DEFAULT_COMPONENT_PATHS[id], ceiling: 0 };
+        continue;
+      }
       if (!isRecord(c)) {
         errors.push(`component ${id} is missing`);
         continue;

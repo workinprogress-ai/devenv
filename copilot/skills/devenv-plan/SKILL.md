@@ -50,7 +50,7 @@ Exception: direct-plan mode is valid when the user intentionally wants to create
 - Recipe document — a how-to template that determines the objective and supplies or informs most of the plan's steps (see the recipe recognition rule below)
 
 2. **Related code** — read-only exploration via the `Explore` subagent
-3. **Repo conventions** — `copilot/copilot-instructions.md`, `AGENTS.md`, and any `planning.*` repo in the workspace
+3. **Repo conventions** — `copilot/copilot-instructions.md`, `copilot/copilot-rules.md`, `AGENTS.md`, and any `planning.*` repo in the workspace
 4. **Acceptance criteria, scope boundaries, non-goals, risks** — gathered via interview
 
 Source precedence rule:
@@ -89,6 +89,7 @@ At plan approval (file written / artifact published), signal `workflow-signal _o
 Read, in this order, if present:
 
 - `<target-repo>/copilot/copilot-instructions.md`
+- `<target-repo>/copilot/copilot-rules.md`
 - `<target-repo>/AGENTS.md`
 - Any `planning.*` repo in the workspace that may contain related context
 

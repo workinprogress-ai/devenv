@@ -13,6 +13,7 @@ import { existsSync, lstatSync, mkdirSync, symlinkSync, unlinkSync } from "node:
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { toolbox, home } from "./lib.ts";
+import { COMPOSED_FILE } from "../../lib/core/instruction-layers.ts";
 
 /** bash link_replacing_symlink_only: replace only symlinks; never clobber a
  * real file/dir; same-target link is a no-op. */
@@ -36,13 +37,13 @@ const root = toolbox();
 const copilotDir = join(home(), ".copilot");
 
 // Instructions file
-const instrSrc = join(root, "copilot", "copilot-instructions.md");
+const instrSrc = join(root, COMPOSED_FILE);
 const instrDest = join(copilotDir, "copilot-instructions.md");
 if (existsSync(instrSrc)) {
   mkdirSync(copilotDir, { recursive: true });
   linkReplacingSymlinkOnly(instrSrc, instrDest);
 } else {
-  console.error("WARNING: copilot/copilot-instructions.md not found, skipping");
+  console.error(`WARNING: ${COMPOSED_FILE} not found (run setup instructions-compose), skipping`);
 }
 
 // Skills folder → ~/.copilot/skills (skills available in every VS Code

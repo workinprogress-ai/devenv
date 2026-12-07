@@ -171,7 +171,8 @@ function setupClaudeFixture(): { toolbox: string; homeDir: string } {
   const homeDir = tmpPath(`claude-home-${Math.random().toString(36).slice(2)}`);
   mkdirSync(join(toolbox, "copilot", "skills", "devenv-fixture"), { recursive: true });
   mkdirSync(join(toolbox, "copilot", "skills", "common"), { recursive: true });
-  writeFileSync(join(toolbox, "copilot", "copilot-instructions.md"), "# Instructions\n");
+  mkdirSync(join(toolbox, "copilot", ".generated"), { recursive: true });
+  writeFileSync(join(toolbox, "copilot", ".generated", "copilot-instructions.md"), "# Instructions\n");
   writeFileSync(join(toolbox, "copilot", "skills", "devenv-fixture", "SKILL.md"), "---\nname: devenv-fixture\ndescription: Synthetic test skill\n---\n# Fixture\n");
   writeFileSync(join(toolbox, "copilot", "skills", "common", "reference.md"), "# Shared reference\n");
   writeFileSync(join(toolbox, "copilot", "skills", "_tools-reference.md"), "# Tools reference\n");
@@ -899,7 +900,7 @@ describe("bootstrap: claude integration", () => {
     }
     expect(sh(`readlink '${join(skills, "devenv-fixture")}'`).stdout.trim()).toBe(join(toolbox, "copilot", "skills", "devenv-fixture"));
     expect(readFileSync(join(skills, "devenv-fixture", "SKILL.md"), "utf8")).toContain("# Fixture");
-    expect(sh(`readlink '${join(homeDir, ".claude", "CLAUDE.md")}'`).stdout.trim()).toBe(join(toolbox, "copilot", "copilot-instructions.md"));
+    expect(sh(`readlink '${join(homeDir, ".claude", "CLAUDE.md")}'`).stdout.trim()).toBe(join(toolbox, "copilot", ".generated", "copilot-instructions.md"));
   });
 
   it("Claude integration preserves synced and personal skills", () => {
@@ -1615,7 +1616,8 @@ describe("bootstrap: docs, helpers, robustness", () => {
     // the "not a symlink" warning (the link_replacing_symlink_only contract).
     const d = tmpPath("lk2");
     mkdirSync(join(d, "copilot", "skills"), { recursive: true });
-    writeFileSync(join(d, "copilot", "copilot-instructions.md"), "i\n");
+    mkdirSync(join(d, "copilot", ".generated"), { recursive: true });
+    writeFileSync(join(d, "copilot", ".generated", "copilot-instructions.md"), "i\n");
     const run = (): { status: number | null; out: string } => {
       const r = spawnSync("node", [COPILOT_INSTR], {
         encoding: "utf8",
@@ -1647,7 +1649,8 @@ describe("bootstrap: docs, helpers, robustness", () => {
     mkdirSync(join(toolbox, "copilot", "skills"), { recursive: true });
     mkdirSync(join(homeDir, ".copilot", "skills"), { recursive: true });
     writeFileSync(join(homeDir, ".copilot", "skills", "my-skill"), "mine\n");
-    writeFileSync(join(toolbox, "copilot", "copilot-instructions.md"), "i\n");
+    mkdirSync(join(toolbox, "copilot", ".generated"), { recursive: true });
+    writeFileSync(join(toolbox, "copilot", ".generated", "copilot-instructions.md"), "i\n");
     const r = spawnSync("node", [COPILOT_INSTR], {
       encoding: "utf8",
       env: runEnv({ DEVENV_TOOLBOX_ROOT: toolbox, toolbox_root: toolbox, HOME: homeDir }),

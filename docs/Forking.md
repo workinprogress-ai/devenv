@@ -31,6 +31,7 @@ The devenv keeps a deliberately small set of fork-owned surfaces. **Everything i
 | 4 | Provider protocol references | `copilot/skills/_shared/references/provider-protocols/<provider>.md` (transport; `github.md` and `azure.md` ship in-tree) and `copilot/skills/_shared/references/protocol-common.md` (provider-neutral wrapper contract — identical for every fork, do not fork-edit) | A fork **authors** its own `<provider>.md` to the fixed three-part structure (credential lifecycle → repo targeting → provider-visible behavior). Agents resolve the filename from `[provider] name` — no file is ever content-swapped |
 | 5 | Shared references a fork may re-skin | `copilot/skills/common/references/*.md` (e.g. `issue-creation.md`) | Provider-coupled phrasing inside shared skill references |
 | 6 | Knowledge orchestration door | `orchestration.md` at your knowledge repo's content root (repo itself configured via `devenv.config` `[copilot]`) | The door's *contents* are yours: your component taxonomy, read routing, and write placement. The path and required sections are devenv's contract — a fork authors the content, never relocates the file. Omitting it leaves skills running unclassified (they degrade gracefully) |
+| 7 | Instruction rules overlay | `copilot/fork/rules.md` (committed); `copilot/custom/rules.md` is the machine-local layer and is gitignored | Add, override or remove instruction rules by id without editing the upstream rules file, so upstream rule changes keep merging cleanly. See [Copilot Instructions](#copilot-instructions) |
 
 **One deliberate exception:** `setup` (and the bootstrap flow it feeds) is git-host-oriented by nature. The working assumption is that any fork **rewrites `setup`** rather than adapting it. It is neither fork-stable nor upstream-stable — treat it as fork-replaced, and expect upstream changes to `setup` to need manual reconciliation.
 
@@ -351,13 +352,31 @@ copy does not, so prefer a config key or a policy knob (see
 
 ## Copilot Instructions
 
-The file `copilot/copilot-instructions.md` contains AI coding guidelines that apply to the repository in VS Code (GitHub Copilot reads this file automatically when it exists in the workspace). During bootstrap, `~/.copilot/copilot-instructions.md` is **symlinked** to this file, making the same instructions available as the user-level Copilot instructions file.
+The always-loaded AI guidelines are split in two files and composed into one:
 
-When forking, you have two options:
+- `copilot/copilot-instructions.md` — the **invariants**: facts and contracts about the machinery (the tools, hooks and skills this repository ships).
+- `copilot/copilot-rules.md` — the **rules**: policies, each a block under an id heading such as `## \`language-policy\``.
+- `copilot/.generated/copilot-instructions.md` — the composed file (gitignored), the invariants followed by a `# Rules` section. **This is the file both hosts load**: bootstrap symlinks `~/.claude/CLAUDE.md` and `~/.copilot/copilot-instructions.md` to it. The `instructions-compose` setup step builds it at bootstrap and at every container start; a rule edit is live after `setup instructions-compose` reruns.
 
-1. **Write your own instructions in-place** — update `copilot/copilot-instructions.md` directly with your organization's conventions, code style, and AI guidance. Bootstrap will symlink it to `~/.copilot/copilot-instructions.md` automatically.
+### Extending the rules from a fork
 
-2. **Symlink to a different file** — if you prefer to keep your Copilot instructions elsewhere (e.g. in a shared config repo or a different path), create `~/.copilot/copilot-instructions.md` as a symlink to that file before or after bootstrap runs. The `install_copilot_instructions` task will detect the existing symlink and leave it untouched, regardless of where it points.
+A fork changes policy through an overlay, not by editing the upstream rules file. `copilot/fork/rules.md` (committed, fork-stable) uses the same id-headed blocks plus a verb in the heading:
+
+| Heading | Effect |
+| ------- | ------ |
+| `## \`id\`` | adds a rule; an error if the id already exists in a lower layer |
+| `## \`id\` (override)` | replaces the whole block, keeping its position; an error if the id does not exist |
+| `## \`id\` (remove)` | deletes the rule (no body); an error if the id does not exist |
+
+Layers apply in the order provided, fork, then `copilot/custom/rules.md` (your machine only, gitignored). A collision or a stale override fails the compose step and names the file, line and id; that failure is the signal to reconcile after syncing upstream. An overlay can name only rules, never an invariant, so it cannot weaken one: a fork that needs a different fact edits the invariants file in place and carries that merge cost.
+
+Worked example: a fork wants its own chat dialect. It adds a `chat-dialect` rule in `copilot/fork/rules.md` and leaves the upstream `language-policy` rule alone, so upstream edits to that rule merge cleanly while the fork's rule rides on top.
+
+### Other options
+
+1. **Edit the invariants in place** — update `copilot/copilot-instructions.md` for facts that differ in your fork, at your own merge cost.
+
+2. **Symlink to a different file** — if you keep your instructions elsewhere (a shared config repo, another path), create `~/.copilot/copilot-instructions.md` (and `~/.claude/CLAUDE.md`) as a symlink to that file before or after bootstrap. The link steps leave an existing symlink or real file untouched, wherever it points, and you own that file's composition. The post-link check skips a real file and warns about a symlink that does not resolve to the composed file.
 
 ## Copilot Skills
 

@@ -120,7 +120,7 @@ convention](../_conventions.md#skill-event-signals).
 
 ## Output Signals
 
-The standard signals from `copilot-instructions.md`, used consistently:
+The standard signals from the `chat-formatting` rule in `copilot-rules.md`, used consistently:
 
 | Signal | Use when |
 |--------|----------|

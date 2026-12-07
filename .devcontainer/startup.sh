@@ -15,6 +15,8 @@ source "$toolbox_root/tools/lib/copilot-knowledge.bash"
 #source $toolbox_root/.devcontainer/load-ssh.sh
 pull_copilot_knowledge_on_container_start "$toolbox_root"
 pull_copilot_engineering_on_container_start "$toolbox_root"
+# Recompose the instructions so a pulled rule change is live; a composition error keeps the previous file.
+DEVENV_TOOLBOX_ROOT="$toolbox_root" node "$toolbox_root/tools/ts/setup-steps/instructions-compose.ts" || echo "instructions-compose failed; the previous composed instructions stay in place" >&2
 nohup $toolbox_root/.devcontainer/load-docker.sh &>/dev/null &
 nohup $toolbox_root/.devcontainer/background-check-devenv-updates.sh > /dev/null 2>&1 &
 

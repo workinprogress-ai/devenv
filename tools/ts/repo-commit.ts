@@ -2,7 +2,7 @@
 // repo-commit.ts - The single sanctioned commit wrapper. Interactive-only by design.
 // Version: 1.1.0
 //
-// Contract (copilot-instructions.md §7):
+// Contract (the `no-mutating-git` rule in copilot/copilot-rules.md):
 //   - Suggested message comes in on argv or via --file; the user's configured git editor ALWAYS opens.
 //   - The commit is created from the EXISTING index only, and only if the editor session
 //     produces a non-empty message (i.e. the user saved). Abort (empty message) = no commit.

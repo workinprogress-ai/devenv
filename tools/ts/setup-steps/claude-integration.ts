@@ -12,6 +12,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, symlinkSync, unlinkSync 
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { toolbox, home } from "./lib.ts";
+import { COMPOSED_FILE } from "../../lib/core/instruction-layers.ts";
 
 function linkReplacingSymlinkOnly(src: string, dest: string): void {
   try {
@@ -33,13 +34,13 @@ const root = toolbox();
 const claudeDir = join(home(), ".claude");
 
 // Instructions
-const instrSrc = join(root, "copilot", "copilot-instructions.md");
+const instrSrc = join(root, COMPOSED_FILE);
 const instrDest = join(claudeDir, "CLAUDE.md");
 if (existsSync(instrSrc)) {
   mkdirSync(claudeDir, { recursive: true });
   linkReplacingSymlinkOnly(instrSrc, instrDest);
 } else {
-  console.error("WARNING: copilot/copilot-instructions.md not found, skipping");
+  console.error(`WARNING: ${COMPOSED_FILE} not found (run setup instructions-compose), skipping`);
 }
 
 // Skills entries (without touching a real personal skills root)

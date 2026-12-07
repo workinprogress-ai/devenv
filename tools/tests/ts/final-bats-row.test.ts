@@ -611,8 +611,10 @@ describe("provider protocol decoupling gate (bats port)", () => {
     }
     const conv = join(skillsDir, "_conventions.md");
     if (existsSync(conv)) targets.push(conv);
-    const ci = join(ROOT, "copilot", "copilot-instructions.md");
-    if (existsSync(ci)) targets.push(ci);
+    for (const rel of ["copilot-instructions.md", "copilot-rules.md", join("fork", "rules.md")]) {
+      const f = join(ROOT, "copilot", rel);
+      if (existsSync(f)) targets.push(f);
+    }
     const allowed = [
       join(skillsDir, "_shared", "references", "provider-protocols") + "/",
       join(skillsDir, "_tools-reference.md"),
@@ -647,8 +649,15 @@ describe("provider protocol decoupling gate (bats port)", () => {
     expect(violations, "GitHub-specific transport tokens found in skill bodies (move to provider-protocols/github.md)").toEqual([]);
   });
 
-  it("copilot-instructions.md is actually scanned", () => {
+  it("the invariants and the rules file are actually scanned", () => {
     expect(scanTargets()).toContain(join(ROOT, "copilot", "copilot-instructions.md"));
+    expect(scanTargets()).toContain(join(ROOT, "copilot", "copilot-rules.md"));
+  });
+
+  it("the fork rules overlay is scanned when it exists", () => {
+    const overlay = join(ROOT, "copilot", "fork", "rules.md");
+    if (existsSync(overlay)) expect(scanTargets()).toContain(overlay);
+    else expect(scanTargets()).not.toContain(overlay);
   });
 
   it("a line matching overlapping patterns is reported once", () => {

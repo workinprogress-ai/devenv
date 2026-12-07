@@ -29,8 +29,8 @@ Start with `docs/README.md` (documentation index) and `docs/Workflow.md` (the
 workflow: session discipline, planning, execution, review, commit). Skill
 behavior and catalog: `docs/Skills.md` and
 `copilot/skills/devenv-help/references/skills-registry.md`. Always read
-`copilot/copilot-instructions.md` before editing anything — it is the
-binding conventions file for AI sessions in this workspace.
+`copilot/copilot-instructions.md` and `copilot/copilot-rules.md` before
+editing: the binding conventions for AI sessions.
 
 ## Notes
 

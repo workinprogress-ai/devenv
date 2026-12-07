@@ -432,7 +432,7 @@ repo-commit --file /tmp/msg.txt          # long messages: write to a temp file f
 repo-commit --wip "checkpoint before refactor"   # WIP lane (delegates to git-wip)
 ```
 
-Governance: only the `/devenv-commit` skill invokes this tool (see `copilot-instructions.md` §7). All other skills hand off to that skill when the user says "commit this".
+Governance: only the `/devenv-commit` skill invokes this tool (see the `no-mutating-git` rule in `copilot/copilot-rules.md`). All other skills hand off to that skill when the user says "commit this".
 
 ### `repo-stage`
 

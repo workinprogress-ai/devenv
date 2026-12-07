@@ -752,13 +752,14 @@ kept in lockstep with `NODE_VERSION` in `.devcontainer/tool-versions.bash`).
 
 Text that every AI session loads before any skill runs costs context in every
 session, and it grows whenever a rule is tightened after an incident. The
-ratchet stops that growth: three components each have a committed byte
+ratchet stops that growth: four components each have a committed byte
 ceiling, and `lint-skills` (code SK013, in the pre-commit hook and in CI) fails
 a change that pushes one over its ceiling.
 
 | Component | Counted as |
 |---|---|
-| `instructions` | the size of `copilot/copilot-instructions.md` |
+| `instructions` | the size of `copilot/copilot-instructions.md` (the invariants) |
+| `rules` | the effective rules text: the provided `copilot/copilot-rules.md` plus the committed fork overlay `copilot/fork/rules.md`, as the composition function produces it. The machine-local layer is not counted, because the lint cannot see other machines. A missing rules file measures 0 bytes |
 | `agents` | the size of `AGENTS.md` |
 | `skill-descriptions` | the summed size of every skill's `description:` frontmatter entry: the line plus any continuation lines of a folded block |
 
@@ -782,7 +783,44 @@ fork that customizes the instructions re-runs the reset after syncing from
 upstream.
 
 Every normal `lint-skills` run also prints the markdown total of the skills tree
-as one informational line. It is not a ceiling and never fails.
+as one informational line, and the combined size of the instructions and the
+rules (what a session loads from the two files) as another. Neither is a ceiling
+and neither fails.
+
+A component absent from an existing baseline file counts as ceiling 0 at its
+default path, so adding one (as `rules` was added) is a raise that needs
+`--reason`, not an invalid file; `--reset-always-on` otherwise resets each
+component independently.
+
+### Splitting the instructions: the placement test
+
+The instructions are split into invariants (`copilot/copilot-instructions.md`)
+and rules (`copilot/copilot-rules.md`, id-headed blocks); see
+[Bootstrap-Customization.md](Bootstrap-Customization.md#the-composed-instructions-instructions-compose)
+for how they are composed. Each paragraph is placed by two questions:
+
+1. *Is it true of the machinery, for every fork that keeps the tools, hooks and
+   skills?* Then it is an invariant.
+2. *Could the machinery go on, unchanged, with the paragraph deleted and nothing
+   kept depending on the agent having been told?* Then it is a rule.
+
+Four refinements: a mixed paragraph is split with its wording unchanged;
+enforcement by a tool does not pin a policy to the invariants; a tie is a rule;
+paragraphs that cite each other (such as the git prohibition, its carve-outs and
+the commit-wrapper governance paragraph) stay in one block. Fork overlay rules
+are checked for structure only, never against the test.
+
+### SK014: the rules layout
+
+`lint-skills` also checks the rules files (code SK014). The provided rules file
+and the committed fork overlay must parse as id-headed blocks: lower-case
+hyphenated ids, unique within a file, no text outside blocks, no empty bodies.
+Overlay verbs resolve as the composition function resolves them, so a collision
+(a plain heading for an id that already exists) or a stale override or remove (an
+id that does not exist) fails the lint just as it fails the compose step. A rules
+file is read only at `copilot/copilot-rules.md`, `copilot/fork/rules.md`
+(committed) and `copilot/custom/rules.md` (machine-local, gitignored); one
+anywhere else under `copilot/` is a failure.
 
 ## Agent markers
 

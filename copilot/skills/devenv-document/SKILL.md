@@ -110,7 +110,7 @@ Record answers in `session_memory-document.md`. Do not proceed until scope, audi
 **1. Discover existing documentation.** For each component in scope:
 
 - Read `README.md`, `docs/` (especially any existing `Architecture_and_implementation.md` / `Usage_guide.md`), `CHANGELOG.md`, `ARCHITECTURE.md`, `ADR/`, and any linked design documents
-- Read any `AGENTS.md` / `copilot-instructions.md` — note whether the dispatcher exists, and whether it points at the docs family
+- Read any `AGENTS.md` / `copilot-instructions.md` / `copilot-rules.md` — note whether the dispatcher exists, and whether it points at the docs family
 - Read `package.json` / `*.csproj` / `pyproject.toml` / `Cargo.toml` — project metadata is documentation
 - Record what you found and your assessment: **fresh**, **stale**, or **absent** per component — and for the family pair specifically, whether each section still matches the code
 
@@ -271,7 +271,7 @@ reference (purpose, architecture, contracts, design decisions) and
 working on this repo.
 ```
 
-Rules for the dispatcher: it points, it never duplicates — system facts live in the family, commands live here; keep it under ~30 lines; regenerate it whenever build commands or layout change. `copilot-instructions.md` (when a repo has one) is the *workspace-skills* conventions file and stays separate — AGENTS.md is the general AI-tooling entry point.
+Rules for the dispatcher: it points, it never duplicates — system facts live in the family, commands live here; keep it under ~30 lines; regenerate it whenever build commands or layout change. `copilot-instructions.md` and `copilot-rules.md` (when a repo has them) are the *workspace-skills* conventions files and stay separate — AGENTS.md is the general AI-tooling entry point.
 
 ---
 

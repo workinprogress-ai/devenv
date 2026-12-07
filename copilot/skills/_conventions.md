@@ -241,7 +241,7 @@ Any command that mutates external state — `issue-comment`, `issue-update`, `is
 1. **Draft** the payload (comment text, body, etc.).
 2. **Show** it in chat.
 3. **Ask** for explicit "yes" (one specific question, not "any objections?").
-4. **Run** the wrapper. Every GitHub operation has a wrapper path (copilot-instructions §7 coverage map); if an operation is not covered, surface it as a tooling gap for the user to resolve — never fall back to `gh`.
+4. **Run** the wrapper. Every GitHub operation has a wrapper path (the tool coverage list in `copilot/copilot-instructions.md`); if an operation is not covered, surface it as a tooling gap for the user to resolve — never fall back to `gh`.
 5. **Surface** the result (issue/PR number, URL).
 
 If the command shape or target is genuinely uncertain, prefer `--dry-run` first.

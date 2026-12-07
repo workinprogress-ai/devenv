@@ -4,11 +4,15 @@
   "components": {
     "instructions": {
       "path": "copilot/copilot-instructions.md",
-      "ceiling": 39384
+      "ceiling": 11486
+    },
+    "rules": {
+      "path": "copilot/copilot-rules.md",
+      "ceiling": 27685
     },
     "agents": {
       "path": "AGENTS.md",
-      "ceiling": 1814
+      "ceiling": 1804
     },
     "skill-descriptions": {
       "path": "copilot/skills",

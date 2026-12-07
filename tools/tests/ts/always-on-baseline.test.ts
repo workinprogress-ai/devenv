@@ -32,6 +32,7 @@ function sample(): AlwaysOnBaseline {
     unit: "bytes",
     components: {
       instructions: { path: "copilot/copilot-instructions.md", ceiling: 1000 },
+      rules: { path: "copilot/copilot-rules.md", ceiling: 0 },
       agents: { path: "AGENTS.md", ceiling: 200 },
       "skill-descriptions": { path: "copilot/skills", ceiling: 5000 },
     },
@@ -40,8 +41,8 @@ function sample(): AlwaysOnBaseline {
 }
 
 describe("core/always-on-baseline", () => {
-  it("defines the three always-on components", () => {
-    expect([...COMPONENT_IDS]).toEqual(["instructions", "agents", "skill-descriptions"]);
+  it("defines the four always-on components", () => {
+    expect([...COMPONENT_IDS]).toEqual(["instructions", "rules", "agents", "skill-descriptions"]);
   });
 
   describe("parseBaseline", () => {
@@ -56,7 +57,7 @@ describe("core/always-on-baseline", () => {
       const text = serializeBaseline(sample());
       expect(text.endsWith("}\n")).toBe(true);
       expect(Object.keys(JSON.parse(text))).toEqual(["schema", "unit", "components", "lastReset"]);
-      expect(Object.keys(JSON.parse(text).components)).toEqual(["instructions", "agents", "skill-descriptions"]);
+      expect(Object.keys(JSON.parse(text).components)).toEqual(["instructions", "rules", "agents", "skill-descriptions"]);
       expect(text).toContain('\n  "components": {\n    "instructions": {\n      "path"');
     });
 
@@ -99,7 +100,7 @@ describe("core/always-on-baseline", () => {
   });
 
   describe("resetBaseline", () => {
-    const measured = (i: number, a: number, s: number) => ({ instructions: i, agents: a, "skill-descriptions": s });
+    const measured = (i: number, a: number, s: number, r = 0) => ({ instructions: i, rules: r, agents: a, "skill-descriptions": s });
 
     it("lowers every ceiling to the measured size without a reason", () => {
       const r = resetBaseline(sample(), measured(900, 200, 4000));
@@ -130,6 +131,26 @@ describe("core/always-on-baseline", () => {
       expect(r.raised).toEqual(["instructions"]);
       expect(r.lowered).toEqual(["agents"]);
       expect(r.baseline.lastReset.reason).toBe("new skill merged");
+    });
+
+    it("a component absent from an existing file counts as ceiling 0 at its default path", () => {
+      const text = JSON.stringify({ ...JSON.parse(serializeBaseline(sample())), components: { instructions: sample().components.instructions, agents: sample().components.agents, "skill-descriptions": sample().components["skill-descriptions"] } });
+      const r = parseBaseline(text);
+      expect(r.ok && r.baseline.components.rules).toEqual({ path: "copilot/copilot-rules.md", ceiling: 0 });
+    });
+
+    it("adding rules content is a raise that needs a reason; with one it is recorded", () => {
+      const refused = resetBaseline(sample(), measured(900, 200, 5000, 24000));
+      expect(!refused.ok && refused.raised).toEqual(["rules"]);
+      const ok = resetBaseline(sample(), measured(900, 200, 5000, 24000), "rules split from the instructions");
+      expect(ok.ok && ok.baseline.components.rules.ceiling).toBe(24000);
+    });
+
+    it("a missing component other than the added ones is still an invalid file", () => {
+      const raw = JSON.parse(serializeBaseline(sample()));
+      delete raw.components.agents;
+      const r = parseBaseline(JSON.stringify(raw));
+      expect(r.ok).toBe(false);
     });
 
     it("records a supplied reason even when nothing was raised", () => {
@@ -176,11 +197,11 @@ describe("core/always-on-baseline", () => {
       if (r.ok) expect(serializeBaseline(r.baseline)).toBe(text);
     });
 
-    it("points every component at an existing path", () => {
+    it("points every component at an existing path (the rules file may be absent: it then measures 0)", () => {
       const r = readBaseline(file);
       expect(r.ok).toBe(true);
       if (!r.ok) return;
-      for (const id of COMPONENT_IDS) {
+      for (const id of COMPONENT_IDS.filter((c) => c !== "rules")) {
         const p = r.baseline.components[id].path;
         expect(existsSync(join(REPO_ROOT, p)), `${id}: ${p}`).toBe(true);
       }
