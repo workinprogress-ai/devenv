@@ -76,11 +76,14 @@ describe("classifyActions — disposition across the vocabulary", () => {
     expect(prohibited?.resolution?.tier).toBe("prohibited");
     expect(prohibited?.resolution?.route).toBeUndefined();
 
-    const [prohibitedRouted] = classifyActions([a("git", "commit", "-m", "x")]);
-    // git commit forms are prohibited with a route naming the sanctioned
-    // lane and its scope (the route string is the oracle's contract).
+    // Raw git is prohibited with no route: naming a tool in a deny sends the agent to run it.
+    const [prohibitedGit] = classifyActions([a("git", "commit", "-m", "x")]);
+    expect(prohibitedGit?.resolution?.tier).toBe("prohibited");
+    expect(prohibitedGit?.resolution?.route).toBeUndefined();
+
+    const [prohibitedRouted] = classifyActions([a("gh", "api", "repos/o/r")]);
     expect(prohibitedRouted?.resolution?.tier).toBe("prohibited");
-    expect(prohibitedRouted?.resolution?.route).toContain("repo-commit");
+    expect(prohibitedRouted?.resolution?.route).toContain("wrappers");
   });
 
   it("subcommand resolution flows through: read grammar demotes where declared", () => {

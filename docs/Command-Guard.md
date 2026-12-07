@@ -104,7 +104,7 @@ two forms are owned by the adapters (`tools/guard/adapter-claude.ts`,
 
 The reason is the same text in both channels, so whichever one the host reads, the model
 sees the same message. The reason is written as an instruction that names the allowed
-route first ("use `/devenv-commit`"), because hosts show it to the model verbatim and the
+route first ("use the `issue-*` / `pr-*` wrappers"), because hosts show it to the model verbatim and the
 model follows it. It never contains a stack trace.
 
 ## Failure behavior
@@ -226,9 +226,12 @@ stays the gate for the rest.
 - **The deny text** names the program and its route, and tells the session what to do when
   the route does not cover the job. It never repeats the arguments, so a secret in a denied
   command is not echoed.
-- **Raw git** is declared `prohibited` with the route `repo-commit`, so every raw mutation
-  is redirected to the sanctioned tool. `gh` is declared `prohibited` with the wrapper
-  routes and its read forms. `az` is declared `mutating` with per-form tiers: its `devops`,
+- **Raw git** is declared `prohibited` with no route, so every raw mutation gets the
+  no-substitute text: show the user the exact command, or report the gap. No tool is named
+  because the tools that could be (`repo-commit`, `repo-stage`) are restricted to a skill or
+  the user's own step, and a session that is handed a tool name runs it. `gh` is declared
+  `prohibited` with the wrapper routes and its read forms; its route also says that an
+  operation no wrapper covers is a tooling gap to report, not a reason to reach for `gh api`. `az` is declared `mutating` with per-form tiers: its `devops`,
   `repos`, `boards` and `pipelines` forms are `prohibited` with a route (and grantable),
   while its cloud groups stay `mutating`.
 - **Per-form tiers.** A descriptor may carry `forms`, each with a tier and, when prohibited,

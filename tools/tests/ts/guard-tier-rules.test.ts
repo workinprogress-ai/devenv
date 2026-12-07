@@ -47,7 +47,7 @@ function verdict(command: string, options?: { tiers?: unknown; tiersFile?: strin
   return { denied: r.exitCode === 2, reason, exitCode: r.exitCode };
 }
 
-describe("guard/rules-tiers: raw git mutations are prohibited, with the sanctioned route", () => {
+describe("guard/rules-tiers: raw git mutations are prohibited, and the deny names no tool to run instead", () => {
   const mutations = [
     "git commit -m x",
     "git add -A",
@@ -90,12 +90,13 @@ describe("guard/rules-tiers: raw git mutations are prohibited, with the sanction
     "git gc",
   ];
 
-  it("denies every one of them and names the route", () => {
+  it("denies every one of them and names no substitute", () => {
     for (const c of mutations) {
       const v = verdict(c);
       expect(v.denied, c).toBe(true);
       expect(v.reason, c).toContain("`git`");
-      expect(v.reason, c).toContain("repo-commit");
+      expect(v.reason, c).toContain("no sanctioned substitute");
+      expect(v.reason, c).not.toContain("repo-commit");
     }
   });
 
@@ -128,7 +129,8 @@ describe("guard/rules-tiers: raw git mutations are prohibited, with the sanction
     for (const c of wrapped) {
       const v = verdict(c);
       expect(v.denied, c).toBe(true);
-      expect(v.reason, c).toContain("repo-commit");
+      expect(v.reason, c).toContain("no sanctioned substitute");
+      expect(v.reason, c).not.toContain("repo-commit");
     }
   });
 
@@ -315,9 +317,10 @@ describe("guard/rules-tiers: only the prohibited tier is refused here", () => {
 
 describe("guard/rules-tiers: the deny text", () => {
   it("is instruction-style: it names the program and the route and says what to do instead", () => {
-    const v = verdict("git push");
+    const v = verdict("gh api repos/o/r");
     expect(v.reason).toMatch(/not available to agents/);
-    expect(v.reason).toContain("Sanctioned route: repo-commit");
+    expect(v.reason).toContain("Sanctioned route: issue-* / pr-* wrappers");
+    expect(v.reason).toContain("tooling gap to report to the user");
     expect(v.reason).toMatch(/ask them to run it|report the gap/i);
   });
 

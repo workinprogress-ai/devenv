@@ -289,7 +289,8 @@ describe("devcontainer.json", () => {
       const c = generatedTierSnapshot().commands;
       expect(c["git"]?.tier).toBe("prohibited");
       expect(c["git"]?.layer).toBe("curated");
-      expect(c["git"]?.route).toContain("repo-commit");
+      expect(c["git"]?.route).toBeUndefined();
+      expect(c["gh"]?.route).toContain("wrappers");
       expect(c["git"]?.["read-only-forms"]).toContain("log");
       expect(c["git"]?.valueFlags).toContain("-c");
       expect(c["repo-commit"]?.["restricted-to"]).toEqual(["devenv-commit"]);

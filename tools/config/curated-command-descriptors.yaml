@@ -46,7 +46,8 @@ commands:
   # --- raw git: the read grammar auto-allows; mutations route to the sanctioned lanes ---
   - name: git
     tier: prohibited
-    route: "repo-commit (commit-class jobs); the no-mutating-git rule governs the rest"
+    # no route on purpose: every tool a route could name is either restricted to a skill or the
+    # user's own step, and an agent that is handed a tool name runs it
     note: raw git mutations are the workspace's strike class for agents
     # never opened by a grant: the sanctioned lanes are the only way to mutate a repository
     grantable: false
@@ -103,7 +104,7 @@ commands:
   # --- raw provider CLI: routes to the wrapper surface ---
   - name: gh
     tier: prohibited
-    route: "issue-* / pr-* wrappers, with DEVENV_REPO=owner/repo set on each call"
+    route: "issue-* / pr-* wrappers, with DEVENV_REPO=owner/repo set on each call; an operation no wrapper covers is a tooling gap to report to the user, not a reason to use gh api"
     note: the provider CLI's surface is covered by the wrapper family
     grantable: true
     # read grammar at verb+object grain (the ARGS after the command name —

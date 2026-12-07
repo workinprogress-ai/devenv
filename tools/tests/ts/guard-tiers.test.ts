@@ -151,7 +151,8 @@ describe("guard/tiers: resolving", () => {
 
   it("denies-by-tier shapes: a prohibited command carries its route, a read form carries none", () => {
     expect(r("git", "push")).toMatchObject({ tier: "prohibited", source: "curated", matched: "git" });
-    expect(r("git", "push")?.route).toContain("repo-commit");
+    // no route on purpose: a tool named in a deny is a tool the agent then runs
+    expect(r("git", "push")?.route).toBeUndefined();
     expect(r("git", "status")?.tier).toBe("read-only");
     expect(r("git", "status")?.route).toBeUndefined();
     expect(r("git", "-c", "log", "push")?.tier).toBe("prohibited");
