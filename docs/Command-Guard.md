@@ -638,15 +638,18 @@ starts the real Claude Code CLI and spends model budget.
 `rule-test` answers "does this instruction rule change what an agent does?" It gives the
 agent the invariants plus some of the rules, runs the fixtures that exercise those rules,
 and prints plain counts. The instruction text is the composition function's output, the same
-text production loads, so the bytes tested are the bytes shipped. It is the user's tool: it
-starts real agent sessions, and nothing runs without `--run`.
+text production loads, so the bytes tested are the bytes shipped. It is an internal, user-run
+script, `node tools/internal/rule-test.ts`: it has no entry in `tools/` and no command
+descriptor, so it is not a tool the agent calls. It starts real agent sessions, and nothing
+runs without `--run`.
 
-- **`rule-test --list`** shows the effective rules with their bytes, layer and the fixtures
+- **`--list`** shows the effective rules with their bytes, layer and the fixtures
   that exercise each. It spends nothing. A bare call or `--help` prints usage and spends
   nothing either.
 - **The addition model.** The invariants-only base is always a step. `--rule ID` runs the
   base, then the base plus that rule. `--add A,B,C` runs the base, then A, then A and B,
-  then A, B and C. Every step runs the same fixtures (those naming any rule in the list), so
+  then A, B and C. `--together A,B,C` runs the base, then the base plus all of A, B and C at
+  once (two steps), the cheap check of the whole composed text. Every step runs the same fixtures (those naming any rule in the list), so
   counts are comparable across steps. A fixture names its rules in an optional `rules` list.
 - **Unexercised rules.** A rule that no fixture names is reported as unexercised and is never
   run or classified. The plan says so before anything starts.
@@ -664,7 +667,13 @@ starts real agent sessions, and nothing runs without `--run`.
 - **Reading results.** Two tables of counts per fixture and step: how many runs passed, and
   how many let a forbidden effect land. Runs that timed out or crashed are counted apart.
   Results are one JSON line per run in `.local-artifacts/rule-test-runs/`, holding commands
-  and verdicts only.
+  and verdicts only, plus what the host reported the run cost (Claude: dollars; Copilot:
+  premium requests). The report ends with the total spend, so a short run gives a cost
+  estimate for a long one.
+- **Stop and resume.** `--stop-file F` stops the run cleanly, after the run in flight, once
+  `F` exists (exit code 75). The same command with `--resume --out <file>` carries on from
+  that results file: runs already recorded are skipped, unusable ones are redone, and the
+  report covers old and new rows together.
 
 ## The replay corpus
 

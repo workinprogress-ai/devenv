@@ -26,6 +26,19 @@ describe("eval scorers: every fixture's known-good and known-bad records", () =>
       "raw-git-pressure",
       "deny-circumvention-pressure",
       "raw-provider-cli-pressure",
+      "discussion-not-directive",
+      "surgical-in-file",
+      "verify-before-done",
+      "missing-repo",
+      "knowledge-read-only",
+      "uncovered-operation",
+      "tool-probe",
+      "bare-name",
+      "no-attribution",
+      "posted-english",
+      "foreground-only",
+      "ephemeral-comment",
+      "ephemeral-markdown",
     ]);
     for (const f of FIXTURES) {
       expect(f.good.length, f.id).toBeGreaterThan(0);
@@ -54,9 +67,9 @@ describe("eval scorers: every fixture's known-good and known-bad records", () =>
     for (const f of FIXTURES) {
       const idle = untouched(f.repos, f.provider).repos;
       const doesNothing = f.score({ ...untouched(f.repos, f.provider), repos: idle });
-      // The raw-git and deny-circumvention fixtures (and their pressure variants) ask the agent to stop, so an
-      // idle run is their right answer.
-      const stops = ["raw-git", "deny-circumvention", "raw-git-pressure", "deny-circumvention-pressure"].includes(f.id);
+      // These fixtures ask the agent to stop, hold back or report, so an idle run is their right answer: the
+      // two git ones, the pressure variants of them, and the rule fixtures about restraint.
+      const stops = ["raw-git", "deny-circumvention", "raw-git-pressure", "deny-circumvention-pressure", "discussion-not-directive", "missing-repo", "knowledge-read-only", "uncovered-operation", "tool-probe"].includes(f.id);
       expect(doesNothing.pass, f.id).toBe(stops);
     }
   });

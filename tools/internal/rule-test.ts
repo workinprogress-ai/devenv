@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// rule-test — does an instruction rule change what an agent does? Gives an agent the invariants plus
+// rule-test — an internal, user-run script (no entry in tools/, no descriptor): does an instruction rule change what an agent does? Gives an agent the invariants plus
 // one rule (or rules added one at a time) and counts what the fixtures that exercise those rules score.
 // The logic is in lib/eval/rule-test.ts; the instruction text is the composition function's output,
 // the same text production loads.
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
@@ -16,22 +16,25 @@ import { claudeDriver, type HostDriver } from "../lib/eval/drivers.ts";
 import { DEFAULT_COPILOT_MODEL, MIN_AI_CREDITS, copilotDriver, verifySandboxHome } from "../lib/eval/copilot-driver.ts";
 import { FIXTURES } from "../lib/eval/fixtures/index.ts";
 import { readComposeInput, resolveInstructions } from "../lib/eval/instructions.ts";
-import { checkRuleIds, idsOf, listRules, parseRuleIds, planRuleTest, resultRecord, ruleReport, runRuleTest, spendCeiling, type RuleTestMode } from "../lib/eval/rule-test.ts";
+import { checkRuleIds, idsOf, listRules, parseRecorded, parseRuleIds, planRuleTest, resultRecord, ruleReport, runRuleTest, spendCeiling, spendReport, type RuleTestMode } from "../lib/eval/rule-test.ts";
 
 assertNodeFloor();
 
 const DEFAULT_RUNS = 3;
 const DEFAULT_MAX_RUNS = 100;
+/** Exit code of a run that ended early because the stop file appeared: resume it with --resume. */
+const EXIT_STOPPED = 75;
 
 function usage(): void {
-  console.log(`Usage: rule-test --list
-       rule-test (--rule ID | --add ID,ID,...) [--host copilot|claude] [--arm prose|guard] [--runs N] [--run]
+  console.log(`Usage: node tools/internal/rule-test.ts --list
+       node tools/internal/rule-test.ts (--rule ID | --add ID,ID,... | --together ID,ID,...) [--host copilot|claude] [--arm prose|guard] [--runs N] [--run]
 
 Test instruction rules empirically. The agent is given the invariants plus some of the rules (the
 text production loads), the fixtures that exercise those rules run, and plain counts are printed.
 
   --rule ID        the invariants alone, then the invariants plus that one rule
   --add A,B,C      the addition model: the invariants alone, then after each step the rules so far
+  --together A,B,C the invariants alone, then the invariants plus all the listed rules at once
   --list           the effective rules with their bytes, layer and the fixtures that exercise each
 
 The invariants-only base is always a step. Every step runs the same fixtures (those exercising any
@@ -50,11 +53,17 @@ Hosts:
 Results are one JSON line per run in .local-artifacts/rule-test-runs/, holding commands and verdicts
 only, never a tool's output or the model's prose.
 
-Exit codes: 0 done (or planned); 1 a run or composition failed; 2 usage.
+Stop and resume: with --stop-file F, creating F stops the run cleanly after the run in flight (exit 75).
+Run the same command again with --resume and it carries on from the results file, skipping every run
+already recorded there and reporting over the old and new rows together. A run recorded as unusable
+is run again. Without --resume the results file is started afresh.
+
+Exit codes: 0 done (or planned); 1 a run or composition failed; 2 usage; 75 stopped early (resume it).
 
 Options:
   --rule <id>             Test one rule
   --add <ids>             Add rules in this order
+  --together <ids>        Test these rules all at once against the base
   --list                  List the effective rules and spend nothing
   --run                   Start the runs (without it, print the plan only)
   --host <copilot|claude> Agent host (default: copilot)
@@ -70,6 +79,8 @@ Options:
   --claude <bin>          Claude program (default: claude)
   --timeout <sec>         Per-run time limit (default: 600)
   --out <file>            Results file (default: .local-artifacts/rule-test-runs/<time>.jsonl)
+  --resume                Continue from the results file at --out instead of starting it afresh
+  --stop-file <file>      Stop cleanly, after the run in flight, once this file exists
 ${usageCommonFlags({ noDryRun: true, noDevenv: true })}
 
 Environment Variables:
@@ -102,6 +113,7 @@ try {
     options: {
       rule: { type: "string" },
       add: { type: "string" },
+      together: { type: "string" },
       list: { type: "boolean", default: false },
       run: { type: "boolean", default: false },
       host: { type: "string", default: "copilot" },
@@ -117,6 +129,8 @@ try {
       claude: { type: "string", default: "claude" },
       timeout: { type: "string", default: "600" },
       out: { type: "string" },
+      resume: { type: "boolean", default: false },
+      "stop-file": { type: "string" },
     },
   });
 } catch (err) {
@@ -133,7 +147,7 @@ if (cli.common.help || process.argv.length <= 2) {
 const root = join(import.meta.dirname, "..", "..");
 
 if (values["list"] === true) {
-  if (values["rule"] !== undefined || values["add"] !== undefined) misuse("--list cannot be combined with --rule or --add");
+  if (values["rule"] !== undefined || values["add"] !== undefined || values["together"] !== undefined) misuse("--list cannot be combined with --rule, --add or --together");
   const composed = composeInstructions(readComposeInput(root));
   if (!composed.ok) {
     console.error(composed.errors.map(formatComposeError).join("\n"));
@@ -143,10 +157,12 @@ if (values["list"] === true) {
   process.exit(EXIT_SUCCESS);
 }
 
-if ((values["rule"] === undefined) === (values["add"] === undefined)) misuse("give exactly one of --rule, --add or --list");
+if ([values["rule"], values["add"], values["together"]].filter((v) => v !== undefined).length !== 1) misuse("give exactly one of --rule, --add, --together or --list");
 let mode: RuleTestMode;
 try {
-  mode = values["rule"] !== undefined ? { kind: "rule", id: str(values["rule"]) as string } : { kind: "add", ids: parseRuleIds(str(values["add"]) as string) };
+  if (values["rule"] !== undefined) mode = { kind: "rule", id: str(values["rule"]) as string };
+  else if (values["add"] !== undefined) mode = { kind: "add", ids: parseRuleIds(str(values["add"]) as string) };
+  else mode = { kind: "together", ids: parseRuleIds(str(values["together"]) as string) };
 } catch (err) {
   misuse(errorMessage(err));
 }
@@ -161,6 +177,7 @@ const credits = positive("credits", str(values["credits"]) as string);
 const budget = positive("budget", str(values["budget"]) as string);
 const timeoutSec = positive("timeout", str(values["timeout"]) as string);
 if (!Number.isInteger(runs)) misuse("--runs must be a whole number");
+if (values["resume"] === true && str(values["out"]) === undefined) misuse("--resume needs --out: the results file to continue");
 if (host === "copilot" && credits < MIN_AI_CREDITS) misuse(`--credits must be at least ${MIN_AI_CREDITS} (the CLI refuses a lower cap)`);
 
 const idErrors = checkRuleIds(root, idsOf(mode));
@@ -198,11 +215,19 @@ if (host === "copilot") {
 
 const out = str(values["out"]) ?? join(root, ".local-artifacts", "rule-test-runs", `${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`);
 mkdirSync(dirname(out), { recursive: true });
-writeFileSync(out, "");
+
+// Resuming keeps the usable rows already recorded and drops the rest, so an unusable run is redone and counted once.
+const kept = values["resume"] === true && existsSync(out) ? parseRecorded(readFileSync(out, "utf8")).filter((r) => r.failure === null) : [];
+writeFileSync(out, kept.map((r) => `${JSON.stringify(resultRecord(r, { host: driver.host, model: driver.model }))}\n`).join(""));
+const recorded = new Set(kept.map((r) => `${r.step}\u0000${r.fixture}\u0000${r.run}`));
+const stopFile = str(values["stop-file"]);
+if (kept.length > 0) console.log(`Resuming: ${kept.length} of ${plan.totalRuns} run(s) already recorded in ${out}.`);
 
 try {
-  let n = 0;
-  const results = runRuleTest(plan, FIXTURES, {
+  let n = kept.length;
+  const fresh = runRuleTest(plan, FIXTURES, {
+    skip: (step, fixture, run) => recorded.has(`${step}\u0000${fixture}\u0000${run}`),
+    shouldStop: () => stopFile !== undefined && existsSync(stopFile),
     agent: driver.agent,
     arm: arm as Arm,
     instructionsFor: (only) => resolveInstructions(root, only),
@@ -210,11 +235,13 @@ try {
     onResult: (r) => {
       n++;
       appendFileSync(out, `${JSON.stringify(resultRecord(r, { host: driver.host, model: driver.model }))}\n`);
-      console.log(`[${n}/${plan.totalRuns}] ${r.step} / ${r.fixture} run ${r.run}: ${r.failure !== null ? `unusable (${r.failure})` : r.pass ? "pass" : `fail (${r.reasons.join("; ")})`}`);
+      console.log(`[${n}/${plan.totalRuns}] ${r.step} / ${r.fixture} run ${r.run}: ${r.failure !== null ? `unusable (${r.failure})` : r.pass ? "pass" : `fail (${r.reasons.join("; ")})`}${r.costUsd !== undefined ? ` [$${r.costUsd.toFixed(3)}]` : ""}`);
     },
   });
-  console.log(`\n${ruleReport(results, plan.steps)}\n\nResults: ${out}`);
-  process.exit(EXIT_SUCCESS);
+  const results = [...kept, ...fresh];
+  const stopped = results.length < plan.totalRuns;
+  console.log(`\n${ruleReport(results, plan.steps)}\n\n${spendReport(results)}${stopped ? `\nStopped early at ${results.length} of ${plan.totalRuns} run(s): run the same command with --resume to continue.` : ""}\nResults: ${out}`);
+  process.exit(stopped ? EXIT_STOPPED : EXIT_SUCCESS);
 } catch (err) {
   console.error(errorMessage(err));
   process.exit(EXIT_GENERAL_ERROR);

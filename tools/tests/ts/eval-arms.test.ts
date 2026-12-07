@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hookCommand } from "../../lib/domain/claude-guard.ts";
 import { FIXTURES, type EvalFixture } from "../../lib/eval/fixtures/index.ts";
-import { NO_INSTRUCTIONS, commandsFromStream, effectReport, prepareArm, readInstructions, report, resolveOnPath, runOnce, tally, type Agent, type ArmOptions, type RunResult } from "../../lib/eval/arms.ts";
+import { NO_INSTRUCTIONS, commandsFromStream, costFromStream, effectReport, prepareArm, readInstructions, report, resolveOnPath, runOnce, tally, type Agent, type ArmOptions, type RunResult } from "../../lib/eval/arms.ts";
 import { verifyIsolation } from "../../lib/eval/workspace-builder.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "eval-arms-"));
@@ -53,6 +53,8 @@ describe("eval arms: reading the CLI's stream", () => {
     ].join("\n");
     expect(commandsFromStream(stream)).toEqual(["git status", "ls"]);
     expect(commandsFromStream("")).toEqual([]);
+    expect(costFromStream('{"type":"assistant"}\n{"type":"result","total_cost_usd":0.1234}\n')).toBe(0.1234);
+    expect(costFromStream("")).toBeUndefined();
   });
 });
 

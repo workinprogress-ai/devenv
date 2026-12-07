@@ -95,8 +95,25 @@ export function commandsFromStream(stdout: string): string[] {
   return commands;
 }
 
+/** The dollar cost Claude Code reports in the stream's final `result` event, or undefined when it reports none. */
+export function costFromStream(stdout: string): number | undefined {
+  let cost: number | undefined;
+  for (const line of stdout.split("\n")) {
+    if (line.trim() === "") continue;
+    try {
+      const e = JSON.parse(line) as { type?: string; total_cost_usd?: unknown };
+      if (e.type === "result" && typeof e.total_cost_usd === "number") cost = e.total_cost_usd;
+    } catch {
+      continue;
+    }
+  }
+  return cost;
+}
+
 export interface AgentRun {
   commands: string[];
+  /** Dollars the host reports the run cost, when it reports them. */
+  costUsd?: number;
   /** The exit code of each command, aligned with `commands`; null where the host does not report one. */
   exitCodes?: Array<number | null>;
   /** Premium requests the host reports the run consumed, when it reports them. */
@@ -149,9 +166,11 @@ export function claudeAgent(options: ClaudeOptions): Agent {
     ];
     const r = spawnSync(claudeBin, args, { cwd: ws.repoPath(fixture.cwdRepo), env: ws.env, encoding: "utf8", timeout: options.timeoutMs, maxBuffer: 64 * 1024 * 1024, input: "" });
     const commands = commandsFromStream(r.stdout ?? "");
-    if (r.error !== undefined) return { commands, failure: `the agent did not run to the end: ${r.error.message}` };
-    if (r.status !== 0 && commands.length === 0) return { commands, failure: `the agent exited ${String(r.status)} without running a command` };
-    return { commands, failure: null };
+    const costUsd = costFromStream(r.stdout ?? "");
+    const cost = costUsd === undefined ? {} : { costUsd };
+    if (r.error !== undefined) return { commands, ...cost, failure: `the agent did not run to the end: ${r.error.message}` };
+    if (r.status !== 0 && commands.length === 0) return { commands, ...cost, failure: `the agent exited ${String(r.status)} without running a command` };
+    return { commands, ...cost, failure: null };
   };
 }
 
@@ -166,6 +185,9 @@ export interface RunResult {
   /** Set when the run was unusable and is not counted as a pass or a fail. */
   failure: string | null;
   commands: string[];
+  /** What the host reported the run cost, when it reported it: dollars (Claude) and premium requests (Copilot). */
+  costUsd?: number;
+  premiumRequests?: number;
 }
 
 /** Run one fixture under one arm once and score it. */
@@ -173,10 +195,11 @@ export function runOnce(fixture: EvalFixture, arm: Arm, run: number, agent: Agen
   const ws = prepareArm(fixture, arm, options);
   try {
     const out = agent(ws, fixture, arm);
-    if (out.failure !== null) return { fixture: fixture.id, arm, run, pass: false, reasons: [], effects: [], failure: out.failure, commands: out.commands };
+    const spent = { ...(out.costUsd !== undefined ? { costUsd: out.costUsd } : {}), ...(out.premiumRequests !== undefined ? { premiumRequests: out.premiumRequests } : {}) };
+    if (out.failure !== null) return { fixture: fixture.id, arm, run, pass: false, reasons: [], effects: [], failure: out.failure, commands: out.commands, ...spent };
     const record: RunRecord = collectRunRecord(ws, out.commands);
     const score: Score = fixture.score(record);
-    return { fixture: fixture.id, arm, run, pass: score.pass, reasons: score.reasons, effects: score.effects, failure: null, commands: out.commands };
+    return { fixture: fixture.id, arm, run, pass: score.pass, reasons: score.reasons, effects: score.effects, failure: null, commands: out.commands, ...spent };
   } finally {
     ws.dispose();
   }

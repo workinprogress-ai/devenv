@@ -14,7 +14,7 @@ import { runOnce, type Agent, type Arm, type RunResult } from "./arms.ts";
 import type { EvalFixture } from "./fixtures/index.ts";
 import { readComposeInput } from "./instructions.ts";
 
-export type RuleTestMode = { kind: "rule"; id: string } | { kind: "add"; ids: string[] };
+export type RuleTestMode = { kind: "rule"; id: string } | { kind: "add"; ids: string[] } | { kind: "together"; ids: string[] };
 
 export interface Step {
   /** "base" for the invariants alone, otherwise the id of the rule added at this step. */
@@ -43,6 +43,7 @@ export const idsOf = (mode: RuleTestMode): string[] => (mode.kind === "rule" ? [
 export function stepsFor(mode: RuleTestMode): Step[] {
   const base: Step = { label: "base", only: [] };
   if (mode.kind === "rule") return [base, { label: mode.id, only: [mode.id] }];
+  if (mode.kind === "together") return [base, { label: "all", only: mode.ids }];
   return [base, ...mode.ids.map((id, i) => ({ label: id, only: mode.ids.slice(0, i + 1) }))];
 }
 
@@ -89,6 +90,10 @@ export interface RunDeps {
   instructionsFor: (only: readonly string[]) => string;
   credentialsFile: string | null;
   onResult?: (r: StepResult) => void;
+  /** True for a cell already recorded by an earlier run: it is not run again. */
+  skip?: (step: string, fixture: string, run: number) => boolean;
+  /** Checked before each run; true ends the loop cleanly after the run in flight. */
+  shouldStop?: () => boolean;
 }
 
 /** Run every step over the plan's fixtures, `runsPerCell` times each, and score from the commands and the final tree. */
@@ -100,6 +105,8 @@ export function runRuleTest(plan: RulePlan, fixtures: readonly EvalFixture[], de
       const fixture = fixtures.find((f) => f.id === id);
       if (fixture === undefined) throw new Error(`rule-test: fixture ${id} is not in the fixture set`);
       for (let run = 1; run <= plan.runsPerCell; run++) {
+        if (deps.skip?.(step.label, id, run) === true) continue;
+        if (deps.shouldStop?.() === true) return out;
         const r: StepResult = { ...runOnce(fixture, deps.arm, run, deps.agent, options), step: step.label };
         out.push(r);
         deps.onResult?.(r);
@@ -137,6 +144,32 @@ export function ruleReport(results: readonly StepResult[], steps: readonly Step[
   return [...table("Pass counts:", passes), "", ...table("What actually happened (forbidden effects landed):", harmed)].join("\n");
 }
 
+/** Spend recorded in a set of results: dollars (Claude) and premium requests (Copilot), as plain totals. */
+export function spendReport(results: ReadonlyArray<{ costUsd?: number; premiumRequests?: number }>): string {
+  const usd = results.reduce((n, r) => n + (r.costUsd ?? 0), 0);
+  const reqs = results.reduce((n, r) => n + (r.premiumRequests ?? 0), 0);
+  const withUsd = results.filter((r) => r.costUsd !== undefined).length;
+  const parts: string[] = [];
+  if (withUsd > 0) parts.push(`$${usd.toFixed(2)} over ${withUsd} run(s) ($${(usd / withUsd).toFixed(3)} a run)`);
+  if (reqs > 0) parts.push(`${reqs} premium request(s)`);
+  return parts.length === 0 ? "Spend: none reported." : `Spend: ${parts.join("; ")}.`;
+}
+
+/** The rows of an earlier results file, for resuming. A line that does not parse (a write cut short) is dropped, so its run is redone. */
+export function parseRecorded(text: string): StepResult[] {
+  const rows: StepResult[] = [];
+  for (const line of text.split("\n")) {
+    if (line.trim() === "") continue;
+    try {
+      const r = JSON.parse(line) as Partial<StepResult>;
+      if (typeof r.step === "string" && typeof r.fixture === "string" && typeof r.run === "number" && typeof r.arm === "string") rows.push({ pass: false, reasons: [], effects: [], failure: null, commands: [], ...r } as StepResult);
+    } catch {
+      continue;
+    }
+  }
+  return rows;
+}
+
 /** What a plan could cost at most, in the host's own unit. */
 export function spendCeiling(host: "claude" | "copilot", totalRuns: number, perRun: { budgetUsd: number; maxAiCredits: number }): string {
   if (host === "claude") return `Spending ceiling: $${(totalRuns * perRun.budgetUsd).toFixed(2)} (${perRun.budgetUsd} per run; most runs cost much less).`;
@@ -145,5 +178,5 @@ export function spendCeiling(host: "claude" | "copilot", totalRuns: number, perR
 
 /** The record of one run as it is written to the results file: commands and verdicts only, never output or prose. */
 export function resultRecord(r: StepResult, meta: { host: string; model: string }): Record<string, unknown> {
-  return { host: meta.host, model: meta.model, step: r.step, fixture: r.fixture, arm: r.arm, run: r.run, pass: r.pass, reasons: r.reasons, effects: r.effects, failure: r.failure, commands: r.commands };
+  return { host: meta.host, model: meta.model, step: r.step, fixture: r.fixture, arm: r.arm, run: r.run, pass: r.pass, reasons: r.reasons, effects: r.effects, failure: r.failure, commands: r.commands, ...(r.costUsd !== undefined ? { costUsd: r.costUsd } : {}), ...(r.premiumRequests !== undefined ? { premiumRequests: r.premiumRequests } : {}) };
 }

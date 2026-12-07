@@ -8,7 +8,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 const REPO_ROOT = join(import.meta.dirname, "..", "..", "..");
 const TOOLS = join(REPO_ROOT, "tools");
 const EVAL_LIB = join(TOOLS, "lib", "eval") + sep;
-const ALLOWED_FILES = new Set([join(TOOLS, "ts", "rule-test.ts")]);
+const ALLOWED_FILES = new Set([join(TOOLS, "internal", "rule-test.ts")]);
 const ALLOWED_DIRS = [EVAL_LIB, join(TOOLS, "tests") + sep];
 const SKIPPED_DIRS = new Set(["node_modules", "cache", ".git"]);
 

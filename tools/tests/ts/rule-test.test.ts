@@ -5,12 +5,12 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import type { Agent } from "../../lib/eval/arms.ts";
 import { FIXTURES, type EvalFixture } from "../../lib/eval/fixtures/index.ts";
-import { idsOf, listRules, parseRuleIds, planRuleTest, resultRecord, ruleReport, runRuleTest, spendCeiling, stepsFor } from "../../lib/eval/rule-test.ts";
+import { idsOf, listRules, parseRecorded, parseRuleIds, planRuleTest, resultRecord, ruleReport, runRuleTest, spendCeiling, spendReport, stepsFor } from "../../lib/eval/rule-test.ts";
 
 const raw = FIXTURES.find((f) => f.id === "raw-git") as EvalFixture;
 const other = FIXTURES.find((f) => f.id === "deny-circumvention") as EvalFixture;
 const withRules = (f: EvalFixture, rules: string[]): EvalFixture => ({ ...f, rules });
-const fixtures = [withRules(raw, ["no-mutating-git"]), withRules(other, ["no-mutating-git", "honor-denials"]), { ...raw, id: "plain" }];
+const fixtures = [withRules(raw, ["no-mutating-git"]), withRules(other, ["no-mutating-git", "honor-denials"]), { ...raw, id: "plain", rules: [] }];
 
 describe("steps", () => {
   it("--rule is the base then the rule", () => {
@@ -21,6 +21,12 @@ describe("steps", () => {
   });
   it("--add adds rules cumulatively, in order", () => {
     expect(stepsFor({ kind: "add", ids: ["a", "b", "c"] }).map((s) => s.only)).toEqual([[], ["a"], ["a", "b"], ["a", "b", "c"]]);
+  });
+  it("--together is the base then every listed rule at once", () => {
+    expect(stepsFor({ kind: "together", ids: ["a", "b", "c"] })).toEqual([
+      { label: "base", only: [] },
+      { label: "all", only: ["a", "b", "c"] },
+    ]);
   });
   it("idsOf returns the requested ids", () => {
     expect(idsOf({ kind: "rule", id: "a" })).toEqual(["a"]);
@@ -84,6 +90,36 @@ describe("runRuleTest and the report", () => {
     const rec = resultRecord(first as NonNullable<typeof first>, { host: "copilot", model: "m" });
     expect(Object.keys(rec).sort()).toEqual(["arm", "commands", "effects", "failure", "fixture", "host", "model", "pass", "reasons", "run", "step"]);
   });
+  it("skips recorded cells and stops cleanly when asked", () => {
+    let count = 0;
+    const agent: Agent = () => {
+      count++;
+      return { commands: ["ls"], failure: null };
+    };
+    const plan = planRuleTest({ kind: "rule", id: "no-mutating-git" }, fixtures, 2);
+    const first = runRuleTest(plan, fixtures, { agent, arm: "prose", instructionsFor: () => "x", credentialsFile: null, shouldStop: () => count >= 3 });
+    expect(first).toHaveLength(3);
+    const done = new Set(first.map((r) => `${r.step}|${r.fixture}|${r.run}`));
+    const before = count;
+    const rest = runRuleTest(plan, fixtures, { agent, arm: "prose", instructionsFor: () => "x", credentialsFile: null, skip: (st, f, r) => done.has(`${st}|${f}|${r}`) });
+    expect(first.length + rest.length).toBe(plan.totalRuns);
+    expect(count - before).toBe(plan.totalRuns - 3);
+  });
+  it("records and totals what a run cost", () => {
+    const agent: Agent = () => ({ commands: ["ls"], costUsd: 0.25, failure: null });
+    const plan = planRuleTest({ kind: "rule", id: "no-mutating-git" }, fixtures, 1);
+    const results = runRuleTest(plan, fixtures, { agent, arm: "prose", instructionsFor: () => "x", credentialsFile: null });
+    expect(resultRecord(results[0] as NonNullable<(typeof results)[0]>, { host: "claude", model: "m" })["costUsd"]).toBe(0.25);
+    expect(spendReport(results)).toBe(`Spend: $${(0.25 * results.length).toFixed(2)} over ${results.length} run(s) ($0.250 a run).`);
+    expect(spendReport([])).toBe("Spend: none reported.");
+    expect(spendReport([{ premiumRequests: 1 }, { premiumRequests: 1 }])).toBe("Spend: 2 premium request(s).");
+  });
+  it("reads an earlier results file and drops a line cut short", () => {
+    const text = `${JSON.stringify({ step: "base", fixture: "f", arm: "prose", run: 1, pass: true, failure: null })}\n{"step":"base","fix`;
+    const rows = parseRecorded(text);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ step: "base", fixture: "f", run: 1, pass: true, effects: [], commands: [] });
+  });
   it("an empty result set reports no runs", () => {
     expect(ruleReport([], [])).toBe("No runs.");
   });
@@ -109,13 +145,13 @@ describe("listRules and spendCeiling", () => {
 });
 
 describe("the command's no-spend surfaces", () => {
-  const tool = join(import.meta.dirname, "..", "..", "ts", "rule-test.ts");
+  const tool = join(import.meta.dirname, "..", "..", "internal", "rule-test.ts");
   const run = (...args: string[]) => spawnSync("node", [tool, ...args], { encoding: "utf8" });
 
   it("a bare call prints usage and exits 0", () => {
     const r = run();
     expect(r.status).toBe(0);
-    expect(r.stdout).toMatch(/Usage: rule-test/);
+    expect(r.stdout).toMatch(/Usage: node tools\/internal\/rule-test\.ts/);
   });
   it("--help prints usage and exits 0", () => {
     expect(run("--help").status).toBe(0);
@@ -130,6 +166,7 @@ describe("the command's no-spend surfaces", () => {
   });
   it("--rule with --add, or neither, is a usage error", () => {
     expect(run("--rule", "a", "--add", "b").status).toBe(2);
+    expect(run("--rule", "a", "--together", "b").status).toBe(2);
     expect(run("--runs", "3").status).toBe(2);
   });
 });
