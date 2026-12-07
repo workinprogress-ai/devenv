@@ -65,7 +65,7 @@ function launchable(cmd: string): boolean {
 /** The remote-cli of the VS Code server that owns this session: the server
  * hash VSCODE_CWD names when it has one, else the newest installed server
  * that has one. Only directories under ~/.vscode-server/bin are considered. */
-function vscodeRemoteCli(): string | null {
+export function vscodeRemoteCli(): string | null {
   const root = join(homedir(), ".vscode-server", "bin");
   const cliFor = (hash: string): string => join(root, hash, "bin", "remote-cli", "code");
   const usable = (path: string): boolean => {

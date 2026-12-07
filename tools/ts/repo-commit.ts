@@ -2,7 +2,7 @@
 // repo-commit.ts - The single sanctioned commit wrapper. Interactive-only by design.
 // Version: 1.1.0
 //
-// Contract (the `no-mutating-git` rule in copilot/copilot-rules.md):
+// Contract (copilot-instructions.md §7):
 //   - Suggested message comes in on argv or via --file; the user's configured git editor ALWAYS opens.
 //   - The commit is created from the EXISTING index only, and only if the editor session
 //     produces a non-empty message (i.e. the user saved). Abort (empty message) = no commit.
@@ -16,8 +16,8 @@
 // Requirements: Node >= 23.6 (native type-stripping execution)
 
 import { spawnSync } from "node:child_process";
-import { accessSync, constants as fsConstants, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { attributionRejection, findAttribution } from "../lib/core/attribution-patterns.ts";
@@ -37,7 +37,7 @@ import {
 } from "../lib/core/commit-approval.ts";
 import { gitCapture, gitCheck, gitInherit, getDefaultBranch } from "../lib/core/git.ts";
 import { toolCli } from "../lib/core/cli.ts";
-import { editorIsNoninteractive } from "../lib/core/editor.ts";
+import { editorIsNoninteractive, vscodeRemoteCli } from "../lib/core/editor.ts";
 import { siblingInvocation } from "../lib/core/sibling.ts";
 import { EXIT_CONFLICT, EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { errorMessage } from "../lib/core/logging.ts";
@@ -217,42 +217,6 @@ function refuseWithoutTerminal(reason: string): never {
   );
 }
 
-/** The remote-cli of the VS Code server that owns this session: the server
- * hash VSCODE_CWD names when it has one, else the newest installed server that
- * does. Only directories under ~/.vscode-server/bin are ever considered. */
-function vscodeRemoteCli(): string | null {
-  const root = join(homedir(), ".vscode-server", "bin");
-  const cliFor = (hash: string): string => join(root, hash, "bin", "remote-cli", "code");
-  const usable = (path: string): boolean => {
-    try {
-      accessSync(path, fsConstants.X_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  const named = /\/([0-9a-f]{40})(?:\/|$)/.exec(process.env.VSCODE_CWD ?? "")?.[1];
-  if (named !== undefined && usable(cliFor(named))) return cliFor(named);
-  let hashes: string[];
-  try {
-    hashes = readdirSync(root);
-  } catch {
-    return null;
-  }
-  let best: string | null = null;
-  let bestTime = -1;
-  for (const hash of hashes) {
-    const path = cliFor(hash);
-    if (!usable(path)) continue;
-    const mtime = statSync(path).mtimeMs;
-    if (mtime > bestTime) {
-      best = path;
-      bestTime = mtime;
-    }
-  }
-  return best;
-}
-
 function resolveGuiEditorWithoutTty(): void {
   const configured = git(["config", "--get", "core.editor"]).out.trim().split(/\s+/).join(" ");
   if (configured !== GUI_EDITOR_CONFIG) {
@@ -286,10 +250,16 @@ function resolveEditor(): void {
   const candidates: string[] = [
     process.env.GIT_EDITOR ?? "",
     git(["config", "--get", "core.editor"]).out.trim(),
+    // The session tab before the bare PATH probe: on hosts where the `code`
+    // shim cannot launch, this is the only VS Code-shaped candidate that
+    // works — and a visible tab beats a terminal TUI. `nano` is LAST: the
+    // env-provided editor wrappers (VISUAL/EDITOR) are deliberate machine
+    // configuration and must never be skipped for the hardcoded fallback.
+    remoteCliCandidate(),
     commandExists("code") ? "code --wait" : "",
-    commandExists("nano") ? "nano" : "",
     process.env.VISUAL ?? "",
     process.env.EDITOR ?? "",
+    commandExists("nano") ? "nano" : "",
   ];
   for (const candidate of candidates) {
     if (candidate === "") continue;
@@ -1175,6 +1145,24 @@ function vscodeCliLaunches(candidate: string): boolean {
   const base = cmd.split("/").pop() ?? cmd;
   if (base !== "code" && base !== "code-insiders") return true;
   return spawnSync(cmd, ["--version"], { stdio: "ignore", timeout: 10_000, env: probeEnv }).status === 0;
+}
+
+// A remote-cli editor candidate for the session's own VS Code server: it
+// opens a visible tab where the devcontainer's PATH `code` shim cannot
+// (exit 127 there). Returned UNQUOTED on purpose: candidates are word
+// strings that the shared launchability probe re-parses by basename, and a
+// shell-quoted path comes back with a quote-suffixed basename (`code'`)
+// that misses the code dispatch — the probe then never runs and the
+// candidate ships unverified. The machine-generated path (homedir + 40-hex
+// server hash) carries no spaces, so no quoting is needed. Gated on an
+// attached session (VSCODE_IPC_HOOK_CLI) — the only runtime signal that a
+// tab opened through this cli will reach the user's window; launchability
+// itself is the shared probe's job (one --version, at candidate time).
+function remoteCliCandidate(): string {
+  if ((process.env.VSCODE_IPC_HOOK_CLI ?? "") === "") return "";
+  const cli = vscodeRemoteCli();
+  if (cli === null) return "";
+  return `${cli} --wait`;
 }
 
 

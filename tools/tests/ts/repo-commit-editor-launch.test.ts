@@ -34,6 +34,26 @@ function stubBin(name: string, body: string): string {
   return dir;
 }
 
+/** A stub remote-cli under a fake HOME in the sandbox plus the env that
+ * attaches it: opts into the session-remote-cli candidate deterministically. */
+function stubSessionRemoteCli(): { home: string; env: Record<string, string> } {
+  const home = join(h.root, "home");
+  const dir = join(home, ".vscode-server", "bin", "c".repeat(40), "bin", "remote-cli");
+  mkdirSync(dir, { recursive: true });
+  const log = join(h.root, "remote-cli.log");
+  writeFileSync(
+    join(dir, "code"),
+    `#!/bin/sh
+if [ "$1" = "--version" ]; then echo 1.0.0; exit 0; fi
+echo "$*" >> '${log}'
+for last; do :; done
+exit 0
+`,
+  );
+  chmodSync(join(dir, "code"), 0o755);
+  return { home, env: { HOME: home, VSCODE_IPC_HOOK_CLI: join(h.root, "vscode.sock") } };
+}
+
 describe("editor candidate that exists but cannot launch", () => {
   it("falls through to the next candidate instead of failing the commit", () => {
     // `code` on PATH behaves like the devcontainer shim without a remote-cli
@@ -125,6 +145,86 @@ describe("VS Code launcher recognised by command basename", () => {
     } finally {
       h2.dispose();
     }
+  });
+});
+
+describe("terminal editor candidate order", () => {
+  it("chooses the session's remote-cli over nano when no earlier candidate resolves", () => {
+    const sess = stubSessionRemoteCli();
+    const dir = stubBin("nano", "#!/bin/sh\nexit 0\n");
+    harnessStageFile(h, "a.txt", "a\n");
+    const before = harnessHeadCount(h);
+
+    const r = harnessRunTool(h, ["feat: add a"], {
+      envEditor: "",
+      env: { ...sess.env, PATH: `${dir}:${process.env.PATH ?? ""}`, VISUAL: "nano", EDITOR: "nano" },
+    });
+
+    expect(r.out).toContain("opening editor:");
+    expect(r.out).toContain("remote-cli");
+    expect(r.status).toBe(0);
+    expect(harnessHeadCount(h)).toBe(before + 1);
+    expect(harnessHeadSubject(h)).toBe("feat: add a");
+  });
+
+  it("falls through an unusable core.editor code to the session's remote-cli before nano", () => {
+    const sess = stubSessionRemoteCli();
+    const dir = stubBin("code", "#!/bin/sh\necho 'code or code-insiders is not installed' >&2\nexit 127\n");
+    stubBin("nano", "#!/bin/sh\nexit 0\n");
+    harnessGit(h, "config", "core.editor", "code --wait");
+    harnessStageFile(h, "a.txt", "a\n");
+    const before = harnessHeadCount(h);
+
+    const r = harnessRunTool(h, ["feat: add a"], {
+      envEditor: "",
+      env: { ...sess.env, PATH: `${dir}:${process.env.PATH ?? ""}` },
+    });
+
+    expect(r.out).toContain("opening editor:");
+    expect(r.out).toContain("remote-cli");
+    expect(r.status).toBe(0);
+    expect(harnessHeadCount(h)).toBe(before + 1);
+  });
+
+  it("prefers VISUAL over nano (the env editor wrappers outrank the bare fallback)", () => {
+    // a `code` that cannot launch keeps the host's real shim (its --version
+    // probe succeeds here) from winning the slot the test asserts on
+    stubBin("code", "#!/bin/sh\necho 'code or code-insiders is not installed' >&2\nexit 127\n");
+    const dir = stubBin("nano", "#!/bin/sh\nexit 0\n");
+    const vis = join(h.root, "vis-stub");
+    writeFileSync(vis, "#!/bin/sh\nexit 0\n");
+    chmodSync(vis, 0o755);
+    harnessStageFile(h, "a.txt", "a\n");
+    const before = harnessHeadCount(h);
+
+    const r = harnessRunTool(h, ["feat: add a"], {
+      envEditor: "",
+      env: { PATH: `${dir}:${process.env.PATH ?? ""}`, VISUAL: vis, EDITOR: "" },
+    });
+
+    expect(r.out).toContain(`opening editor: ${vis}`);
+    expect(r.status).toBe(0);
+    expect(harnessHeadCount(h)).toBe(before + 1);
+  });
+
+  it("ignores the remote-cli when no VS Code session is attached", () => {
+    stubSessionRemoteCli(); // the cli exists under the fake HOME, session env absent
+    // a `code` that cannot launch keeps the host's real shim (its --version
+    // probe succeeds here) from winning ahead of nano; the PATH override is
+    // what puts the stub first — without it the host's own PATH applies
+    const dir = stubBin("code", "#!/bin/sh\necho 'code or code-insiders is not installed' >&2\nexit 127\n");
+    stubBin("nano", "#!/bin/sh\nexit 0\n");
+    harnessStageFile(h, "a.txt", "a\n");
+    const before = harnessHeadCount(h);
+
+    const r = harnessRunTool(h, ["feat: add a"], {
+      envEditor: "",
+      env: { HOME: join(h.root, "home"), VSCODE_IPC_HOOK_CLI: "", VISUAL: "nano", EDITOR: "", PATH: `${dir}:${process.env.PATH ?? ""}` },
+    });
+
+    expect(r.out).toContain("opening editor: nano");
+    expect(r.status).toBe(0);
+    expect(harnessHeadCount(h)).toBe(before + 1);
   });
 });
 

@@ -40,11 +40,6 @@ function tmpPath(...parts: string[]): string {
   return join(TMP, ...parts);
 }
 
-const sh = (script: string, env: Record<string, string> = {}): { status: number; out: string } => {
-  const r = spawnSync("bash", ["-c", script], { encoding: "utf8", env: { ...process.env, ...env } });
-  return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
-};
-
 beforeEach(() => {
   TMP = mkdtempSync(join(tmpdir(), `devenvupdate-${Date.now()}-${Math.random().toString(36).slice(2)}`));
   // Run the real step module into a scratch root; the generated file is the
@@ -341,8 +336,6 @@ describe("devenv-update --channel (switching)", () => {
     // Clean tree on master, all channels pushed.
     return { root, log, bin, origin };
   }
-
-  const branchOf = (name: string): string => (name === "master" ? "master" : `channels/${name}`);
 
   function runSwitch(
     root: string, bin: string, log: string, args: string[], startDir: string,

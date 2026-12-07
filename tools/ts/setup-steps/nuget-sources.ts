@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { toolbox } from "./lib.ts";
+import { hasForeignOwnership } from "./ownership.ts";
 import { packageFeedConfig, providerSecretToken } from "./provider-seam.ts";
 import { providerOrgGet, providerUserGet } from "../../lib/providers/provider-core.ts";
 
@@ -20,6 +21,21 @@ const root = toolbox();
 // never hardcode, or PATH-stubbed environments (tests, custom installs)
 // silently bypass the wrapper.
 const dotnet = spawnSync("bash", ["-c", "command -v dotnet || echo /usr/bin/dotnet"], { encoding: "utf8" }).stdout?.trim() || "/usr/bin/dotnet";
+
+// The SDK writes vulnerability-data state under ~/.local/share/NuGet; on a
+// container whose ~/.local/share was created root-owned (a root-context
+// install at container creation), that write fails EACCES and every restore
+// reports NU1900. Create the directory user-owned, and reclaim it when a
+// root-context install left it foreign-owned — the node-globals step's
+// pnpm/ reclaim is the precedent. A user-owned existing tree is untouched.
+{
+  const nugetState = join(process.env["HOME"] ?? "", ".local", "share", "NuGet");
+  mkdirSync(nugetState, { recursive: true });
+  const me = spawnSync("whoami", { encoding: "utf8" }).stdout?.trim() ?? "";
+  if (me !== "" && hasForeignOwnership(nugetState, me)) {
+    spawnSync("sudo", ["chown", "-R", `${me}:${me}`, nugetState], { stdio: "inherit" });
+  }
+};
 
 function nuget(args: string[]): { status: number; out: string } {
   const r = spawnSync(dotnet, ["nuget", ...args], { encoding: "utf8" });

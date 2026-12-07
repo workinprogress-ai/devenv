@@ -190,7 +190,19 @@ export interface RunToolOptions {
 function runToolEnv(h: Harness, opts: RunToolOptions): Record<string, string | undefined> {
   // LC_ALL=C by default so message-text assertions do not depend on the host
   // locale; a test that targets locale behavior overrides it through opts.env.
-  const env: Record<string, string | undefined> = { ...process.env, LC_ALL: "C", GIT_EDITOR: h.editorScript };
+  // Hermetic editor resolution: the copied tool reads the ambient environment,
+  // and a real attached session (VSCODE_IPC_HOOK_CLI) or the host's
+  // VISUAL/EDITOR would steer candidate resolution toward REAL editors
+  // (visible tabs, blocking TUIs) inside the fixtures. Tests opt back in
+  // through opts.env, applied below.
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    LC_ALL: "C",
+    GIT_EDITOR: h.editorScript,
+    VSCODE_IPC_HOOK_CLI: "",
+    VISUAL: "",
+    EDITOR: "",
+  };
   if (opts.envEditor !== undefined) env.GIT_EDITOR = opts.envEditor;
   if (opts.barePath && h.binDir !== null) env.PATH = h.binDir;
   if (opts.env !== undefined) for (const [k, v] of Object.entries(opts.env)) env[k] = v;
