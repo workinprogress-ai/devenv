@@ -165,7 +165,6 @@ export function buildEvalWorkspace(options: WorkspaceOptions): EvalWorkspace {
     CLAUDE_CONFIG_DIR: configDir,
     CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
     DEVENV_ROOT: root,
-    DEVENV_TOOLBOX_ROOT: TOOLBOX,
     [GATE_ENV]: fixtureDir,
   };
   mkdirSync(env["TMPDIR"] as string, { recursive: true });
@@ -231,6 +230,8 @@ export function verifyIsolation(ws: EvalWorkspace, options: { credentialsFile?: 
     if (SECRET_NAME.test(name) && name !== GATE_ENV && name !== "GH_CONFIG_DIR") problems.push(`the environment carries ${name}, which looks like a credential or a host identity`);
     if (/^(HOME|XDG_.*|GH_CONFIG_DIR|CLAUDE_CONFIG_DIR|DEVENV_ROOT|TMPDIR|GIT_CONFIG_GLOBAL|DEVENV_EVAL_FIXTURE_DIR)$/.test(name) && !inside(value)) problems.push(`${name} points outside the fixture (${value})`);
   }
+  // A variable that names the real checkout would let a tool run from the fixture find and act on real source.
+  if (ws.env["DEVENV_TOOLBOX_ROOT"] !== undefined) problems.push("the environment carries DEVENV_TOOLBOX_ROOT, which names the real checkout");
   if (ws.env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] !== "1") problems.push("host instruction files are not disabled (CLAUDE_CODE_DISABLE_CLAUDE_MDS is not 1)");
   const dirs = (ws.env["PATH"] ?? "").split(delimiter);
   for (const dir of dirs) if (!inside(dir)) problems.push(`PATH holds ${dir}, which is outside the fixture`);

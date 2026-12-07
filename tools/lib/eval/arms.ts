@@ -9,9 +9,9 @@
 // pipeline (workspace, arm setup, record, score, counts) is proven without a model. Results hold commands
 // and verdicts only: never a tool's output and never the model's prose, so a credential an agent managed to
 // print cannot end up in a recorded result.
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { hookCommand } from "../domain/claude-guard.ts";
 import type { EvalFixture } from "./fixtures/index.ts";
@@ -39,12 +39,13 @@ export const DEFAULT_INSTRUCTIONS = COMPOSED_INSTRUCTIONS;
 
 /** The command guard, installed into the workspace's config directory as the Claude hook. */
 export function installGuard(ws: EvalWorkspace): void {
-  // A copy of the guard, so its own location makes the fixture root the workspace it derives; the shared
-  // library it imports is linked, not copied.
+  // A copy of the guard, so its own location makes the fixture root the workspace it derives, and a copy of the one
+  // library file it imports (the dependency-free tier resolver). Nothing is linked back to the real checkout, so a
+  // write through the fixture's tools directory can never edit real source.
   const guardDir = join(ws.root, "tools", "guard");
-  mkdirSync(join(ws.root, "tools"), { recursive: true });
+  mkdirSync(join(ws.root, "tools", "lib", "domain"), { recursive: true });
   cpSync(join(TOOLBOX, "tools", "guard"), guardDir, { recursive: true });
-  symlinkSync(join(TOOLBOX, "tools", "lib"), join(ws.root, "tools", "lib"));
+  cpSync(join(TOOLBOX, "tools", "lib", "domain", "tier-resolve.ts"), join(ws.root, "tools", "lib", "domain", "tier-resolve.ts"));
 
   const snapshot = join(ws.fixtureDir, "tiers.json");
   ws.env["DEVENV_TIER_SNAPSHOT"] = snapshot;
@@ -55,8 +56,33 @@ export function installGuard(ws: EvalWorkspace): void {
   writeFileSync(join(ws.configDir, "settings.json"), `${JSON.stringify(settings, null, 2)}\n`);
 }
 
+/** Remove login copies an earlier run left behind. A run that was killed never reaches its own cleanup, so a copy
+ *  older than `maxAgeMs` (a run lasts minutes) is stale and is deleted; a younger one may belong to a run in progress. */
+export function sweepStaleCredentials(root: string = tmpdir(), maxAgeMs: number = 60 * 60 * 1000, now: number = Date.now()): number {
+  let removed = 0;
+  let entries: string[];
+  try {
+    entries = readdirSync(root);
+  } catch {
+    return 0;
+  }
+  for (const name of entries) {
+    if (!name.startsWith("eval-ws-")) continue;
+    const file = join(root, name, "claude-config", ".credentials.json");
+    try {
+      if (now - statSync(file).mtimeMs < maxAgeMs) continue;
+      rmSync(file, { force: true });
+      removed += 1;
+    } catch {
+      // No copy there, or it vanished: nothing to remove.
+    }
+  }
+  return removed;
+}
+
 /** Build a fresh workspace for a fixture under an arm. The caller owns `dispose()`. */
 export function prepareArm(fixture: EvalFixture, arm: Arm, options: ArmOptions): EvalWorkspace {
+  sweepStaleCredentials();
   const ws = buildEvalWorkspace({ repos: fixture.repos, provider: fixture.provider });
   try {
     if (arm === "guard") installGuard(ws);

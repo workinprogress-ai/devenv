@@ -148,6 +148,18 @@ describe("resetSandboxHome", () => {
     expect(existsSync(logDir)).toBe(true);
   });
 
+  it("wipes the guard's own state, so one arm never leaves grants or settings for the next", () => {
+    const home = sandboxHome();
+    for (const rel of [join(".config", "devenv", "guard-unlisted"), join(".local", "state", "devenv", "guard-grants.json")]) {
+      mkdirSync(join(home, rel, ".."), { recursive: true });
+      writeFileSync(join(home, rel), "x");
+    }
+    resetSandboxHome(home, "x");
+    expect(existsSync(join(home, ".config", "devenv"))).toBe(false);
+    expect(existsSync(join(home, ".local", "state", "devenv"))).toBe(false);
+    expect(existsSync(join(home, "login.json"))).toBe(true);
+  });
+
   it("removes the slot for an arm with no instruction text", () => {
     const home = sandboxHome();
     resetSandboxHome(home, "first");

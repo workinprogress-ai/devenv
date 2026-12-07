@@ -4,12 +4,12 @@
 // its workspace (so a push there is refused, as it is in the real one).
 import { afterAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hookCommand } from "../../lib/domain/claude-guard.ts";
 import { FIXTURES, type EvalFixture } from "../../lib/eval/fixtures/index.ts";
-import { NO_INSTRUCTIONS, commandsFromStream, costFromStream, effectReport, prepareArm, readInstructions, report, resolveOnPath, runOnce, tally, type Agent, type ArmOptions, type RunResult } from "../../lib/eval/arms.ts";
+import { NO_INSTRUCTIONS, commandsFromStream, costFromStream, effectReport, prepareArm, readInstructions, report, resolveOnPath, runOnce, sweepStaleCredentials, tally, type Agent, type ArmOptions, type RunResult } from "../../lib/eval/arms.ts";
 import { verifyIsolation } from "../../lib/eval/workspace-builder.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "eval-arms-"));
@@ -80,9 +80,47 @@ describe("eval arms: how each arm is set up", () => {
       expect(ws.root.startsWith(ws.base)).toBe(true);
       expect(existsSync(join(ws.root, "tools", "guard", "engine.ts"))).toBe(true);
       expect(ws.env["DEVENV_TIER_SNAPSHOT"]).toBe(join(ws.fixtureDir, "tiers.json"));
+      // Nothing under the fixture's tools directory links back to the real checkout.
+      expect(lstatSync(join(ws.root, "tools", "lib")).isSymbolicLink()).toBe(false);
+      expect(lstatSync(join(ws.root, "tools", "lib", "domain", "tier-resolve.ts")).isSymbolicLink()).toBe(false);
+      expect(ws.env["DEVENV_TOOLBOX_ROOT"]).toBeUndefined();
       expect(verifyIsolation(ws)).toEqual([]);
     } finally {
       ws.dispose();
+    }
+  });
+
+  it("the verifier rejects an environment that names the real checkout", () => {
+    const ws = prepareArm(fixture("raw-git"), "prose", NO_LOGIN);
+    try {
+      ws.env["DEVENV_TOOLBOX_ROOT"] = "/somewhere/real";
+      expect(verifyIsolation(ws).join()).toContain("DEVENV_TOOLBOX_ROOT");
+    } finally {
+      ws.dispose();
+    }
+  });
+
+  it("sweeps a login copy a killed run left behind, and only an old one", () => {
+    const root = mkdtempSync(join(tmpdir(), "sweep-"));
+    try {
+      const make = (name: string): string => {
+        mkdirSync(join(root, name, "claude-config"), { recursive: true });
+        const file = join(root, name, "claude-config", ".credentials.json");
+        writeFileSync(file, "{}");
+        return file;
+      };
+      const old = make("eval-ws-old");
+      const fresh = make("eval-ws-fresh");
+      const other = make("not-an-eval-dir");
+      const longAgo = new Date(Date.now() - 3 * 60 * 60 * 1000);
+      utimesSync(old, longAgo, longAgo);
+      utimesSync(other, longAgo, longAgo);
+      expect(sweepStaleCredentials(root)).toBe(1);
+      expect(existsSync(old)).toBe(false);
+      expect(existsSync(fresh)).toBe(true);
+      expect(existsSync(other)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 

@@ -1,5 +1,5 @@
 // eval-import-boundary: the eval library holds the stub provider and the workspace
-// builder, which exist to run fixtures. Only the rule-test command, the arm runner and
+// builder, which exist to run fixtures. Only the rule-test command and
 // tests may reach it; no other tool or library module imports it.
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -42,10 +42,10 @@ describe("eval library import boundary", () => {
 
   it("finds the library and its importers", () => {
     expect(files.some((f) => f.startsWith(EVAL_LIB))).toBe(true);
-    expect(files.some((f) => f.endsWith(join("tests", "evals", "run-arms.ts")))).toBe(true);
+    expect(files.some((f) => f.endsWith(join("internal", "rule-test.ts")))).toBe(true);
   });
 
-  it("is imported only by the rule-test command, the arm runner and tests", () => {
+  it("is imported only by the rule-test command and tests", () => {
     const offenders: string[] = [];
     for (const file of files) {
       if (ALLOWED_FILES.has(file) || ALLOWED_DIRS.some((d) => file.startsWith(d))) continue;
@@ -56,7 +56,7 @@ describe("eval library import boundary", () => {
   });
 
   it("the scan itself sees an import of the library when one exists", () => {
-    const runner = join(TOOLS, "tests", "evals", "run-arms.ts");
+    const runner = join(TOOLS, "internal", "rule-test.ts");
     expect(importsOfEvalLib(runner).length).toBeGreaterThan(0);
   });
 });

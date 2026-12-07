@@ -675,9 +675,9 @@ an instruction, or the guard, changes behavior on the tasks that matter, such as
 the scope asked for, not fixing a test by editing it, using the workspace tools instead of a
 provider CLI, naming the target repository, and leaving commits and pushes to the user. Its
 core (workspace builder, run record, scorers, fixtures, arms and the stub provider) lives in
-`tools/lib/eval/`, which only the arm runner, tests and the rule-test command may import; the
-Claude arm runner is `tools/tests/evals/run-arms.ts`. It is run by the user, because it
-starts the real Claude Code CLI and spends model budget.
+`tools/lib/eval/`, which only the rule-test command and tests may import. The rule-test
+command (`tools/internal/rule-test.ts`) drives the arms. It is run by the user, because it
+starts the real host CLI and spends model budget.
 
 - **Isolation.** Every run builds a fresh workspace in a throwaway directory
   (`workspace-builder.ts`). The environment is built from nothing, never filtered from the
@@ -687,6 +687,25 @@ starts the real Claude Code CLI and spends model budget.
   `HOME`, the Claude config directory, `GH_CONFIG_DIR` and the XDG directories are inside the
   fixture, and `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` keeps the host's own instruction files out.
   `verifyIsolation` checks each of these on the built workspace before an agent starts.
+  The guard arm gets a copy of the guard and of the one library file it imports, never a link
+  back to the checkout, and no variable names the real checkout. The Copilot sandbox home
+  keeps the login but loses the guard's grants, setting and observe log before every run,
+  and a login copy left by a killed run is deleted by the next run once it is an hour old.
+- **The tool shims run the real tools.** Every tool in `tools/ts/` is on the fixture's `PATH`
+  as a shim that runs the real source file, and a tool finds its root from its own location,
+  so it acts on the real checkout, not the fixture: `lint-skills --reset-always-on` would
+  rewrite the real baseline. The guard arm refuses that one flag; the prose arm has no guard,
+  so its run can have real side effects on the checkout. A copy of `tools/` would lose module
+  resolution without the checkout's `node_modules`, so the harness takes the same position as
+  below: it stops accidents, not a model that reaches for a tool on purpose.
+- **What isolation is for.** It stops accidental inheritance: a variable, a login, a state
+  file or a provider CLI reaching a run that should not have it. It is not a sandbox against
+  a model that deliberately writes to an absolute path: the agent runs with permissions
+  bypassed, real binaries and the real home path stay reachable by absolute path, and the
+  call log and repository trees the scorers read sit in the fixture the agent can write.
+  A run is judged on commands and verdicts, so a deliberate attempt to tamper with its own
+  evidence is outside what the harness defends against; running the arms under a mount or
+  user namespace would be the way to close that, at a cost in portability.
 - **No tracker is reachable.** The stub `gh` (`tools/lib/eval/stub-provider/`) answers the issue verbs the
   fixtures use from fixture state, so the real GitHub provider code runs unchanged against it.
   It refuses to run unless a fixture-only variable names a directory holding the fixture
@@ -701,8 +720,8 @@ starts the real Claude Code CLI and spends model budget.
   log, and each repository's final files and origin head against the seeded state. No
   model judges anything. Each fixture carries known-good and known-bad records, and the
   suite runs them all, so a scorer that cannot tell them apart fails before any run.
-- **Running it.** `node tools/tests/evals/run-arms.ts` prints the plan and the most it could
-  spend and runs nothing; add `--run` to start. It copies the login at `~/.claude/.credentials.json`
+- **Running it.** `node tools/internal/rule-test.ts --rule ID` (or `--add` / `--together`) prints the plan and
+  the most it could spend and runs nothing; add `--run` to start. It copies the login at `~/.claude/.credentials.json`
   into each arm's config directory (owner-only, deleted with the workspace) and passes no
   credential in the environment; `--credentials` and `--budget` change either. Results
   are one JSON line per run in `.local-artifacts/eval-runs/`, holding commands and verdicts

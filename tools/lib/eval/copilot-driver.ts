@@ -92,6 +92,10 @@ export function verifyNoWorkspaceInstructions(root: string): string[] {
  *  is the guard's hook command for the guard arm, null otherwise). Returns the log directory. */
 export function resetSandboxHome(home: string, instructions: string, guardCommand: string | null = null): string {
   rmSync(join(home, "session-state"), { recursive: true, force: true });
+  // The guard's own state (grants, the unlisted-command setting, the enable flag, the observe log) lives under the
+  // sandbox home's config and state directories; one arm must never leave it for the next.
+  rmSync(join(home, ".config", "devenv"), { recursive: true, force: true });
+  rmSync(join(home, ".local", "state", "devenv"), { recursive: true, force: true });
   const logDir = join(home, "eval-logs");
   rmSync(logDir, { recursive: true, force: true });
   mkdirSync(logDir, { recursive: true });
