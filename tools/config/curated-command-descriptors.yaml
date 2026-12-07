@@ -228,3 +228,286 @@ commands:
   - name: redis-cli
     tier: mutating
     note: backing-service mutations — judgment lane
+  # --- the common command inventory ---
+  #     Drawn from the replay corpus (the programs agents actually ran), the container's PATH and the
+  #     install-extras catalog, and judged by the user entry by entry. Every read-only entry here also
+  #     enters the generated autoApprove carrier. A command that can write only through a flag is still
+  #     read-only where the flag is rare and named in its note; a dual-use tool whose read mode cannot be
+  #     told from its write mode by a leading subcommand word (find, sed, awk, tar) stays mutating whole.
+  # --- readers and pure transforms: auto-allow ---
+  - name: cat
+    tier: read-only
+    note: prints files
+  - name: head
+    tier: read-only
+    note: prints the start of its input
+  - name: tail
+    tier: read-only
+    note: prints the end of its input (follow mode only waits)
+  - name: ls
+    tier: read-only
+    note: lists directories
+  - name: wc
+    tier: read-only
+    note: counts lines, words and bytes
+  - name: cut
+    tier: read-only
+    note: selects fields of its input
+  - name: sort
+    tier: mutating
+    note: orders its input; `-o FILE` writes a file and is rare; kept off the auto-approve carrier by a standing ruling (the carrier test bans it), so the host asks
+  - name: uniq
+    tier: read-only
+    note: collapses repeated lines
+  - name: tr
+    tier: read-only
+    note: translates characters
+  - name: diff
+    tier: read-only
+    note: compares files
+  - name: cmp
+    tier: read-only
+    note: compares files byte by byte
+  - name: comm
+    tier: read-only
+    note: compares sorted files
+  - name: od
+    tier: read-only
+    note: dumps bytes
+  - name: stat
+    tier: read-only
+    note: prints file metadata
+  - name: du
+    tier: read-only
+    note: sizes files
+  - name: paste
+    tier: read-only
+    note: merges lines of files
+  - name: column
+    tier: read-only
+    note: formats columns
+  - name: fold
+    tier: read-only
+    note: wraps lines
+  - name: file
+    tier: read-only
+    note: identifies file types
+  - name: grep
+    tier: read-only
+    note: searches text
+  - name: which
+    tier: read-only
+    note: locates a program on PATH
+  - name: basename
+    tier: read-only
+    note: strips a path to its file name
+  - name: dirname
+    tier: read-only
+    note: strips a path to its directory
+  - name: readlink
+    tier: read-only
+    note: resolves a link
+  - name: seq
+    tier: read-only
+    note: prints a number sequence
+  - name: sleep
+    tier: read-only
+    note: waits
+  - name: tty
+    tier: read-only
+    note: names the terminal
+  - name: date
+    tier: read-only
+    note: prints the time (setting it needs root)
+  - name: getent
+    tier: read-only
+    note: reads the system databases
+  - name: md5sum
+    tier: read-only
+    note: checksum
+  - name: sha1sum
+    tier: read-only
+    note: checksum
+  - name: sha256sum
+    tier: read-only
+    note: checksum
+  - name: base64
+    tier: read-only
+    note: encodes and decodes text
+  - name: bc
+    tier: read-only
+    note: calculator
+  - name: ps
+    tier: mutating
+    note: lists processes; `ps e` shows other processes' environment; kept off the auto-approve carrier by a standing ruling (the carrier test bans it), so the host asks
+  - name: pgrep
+    tier: read-only
+    note: finds processes by name
+  - name: shellcheck
+    tier: read-only
+    note: lints shell scripts
+  - name: commit-action-check
+    tier: read-only
+    note: the commit-time action check; it only reads
+  # --- DNS lookups (dnsutils, from the dns-hijack extra): read-only, egress-marked, never auto-allowed ---
+  - name: dig
+    tier: read-only
+    egress: true
+    note: DNS lookup — network data flow, judgment lane
+  - name: nslookup
+    tier: read-only
+    egress: true
+    note: DNS lookup — network data flow, judgment lane
+  - name: host
+    tier: read-only
+    egress: true
+    note: DNS lookup — network data flow, judgment lane
+  # --- shells and package runners: arbitrary execution, like python3 and node ---
+  - name: bash
+    tier: mutating
+    note: shell — arbitrary execution
+  - name: sh
+    tier: mutating
+    note: shell — arbitrary execution
+  - name: zsh
+    tier: mutating
+    note: shell — arbitrary execution (install-extras zsh)
+  - name: npx
+    tier: mutating
+    note: runs packages — arbitrary execution
+  # --- file and text writers ---
+  - name: cp
+    tier: mutating
+    note: copies files
+  - name: mv
+    tier: mutating
+    note: moves files
+  - name: mkdir
+    tier: mutating
+    note: creates directories
+  - name: chmod
+    tier: mutating
+    note: changes permissions
+  - name: ln
+    tier: mutating
+    note: creates links
+  - name: patch
+    tier: mutating
+    note: applies a patch
+  - name: rsync
+    tier: mutating
+    note: copies files, local or remote
+  - name: unzip
+    tier: mutating
+    note: extracts archives
+  - name: cpio
+    tier: mutating
+    note: extracts and creates archives
+  - name: split
+    tier: mutating
+    note: splits a file into pieces on disk
+  # --- dual-use tools: a read mode and a write mode that no leading subcommand word separates, so mutating whole ---
+  - name: find
+    tier: mutating
+    note: -exec, -delete and -fprint write; read use cannot be told apart by a subcommand word
+  - name: sed
+    tier: mutating
+    note: -i and the w command write
+  - name: awk
+    tier: mutating
+    note: system() and output redirection write
+  - name: tar
+    tier: mutating
+    note: create and extract write; list mode is selected by a flag
+  # --- process and session tools ---
+  - name: pkill
+    tier: mutating
+    note: signals processes by name
+  - name: dotnet-dump
+    tier: mutating
+    note: collects and analyzes dumps; collect writes files
+  - name: claude
+    tier: mutating
+    note: starts an AI agent session
+  - name: copilot
+    tier: mutating
+    note: starts an AI agent session
+  - name: code
+    tier: mutating
+    note: opens and edits files in the editor
+  # --- destructive: allowed by the guard, the host asks and the loss is not recoverable ---
+  - name: rm
+    tier: destructive
+    note: deletes files
+  # --- install-extras: the programs the extras install (an extra's file name is not always a program) ---
+  - name: chromium
+    tier: mutating
+    note: web browser
+  - name: firefox
+    tier: mutating
+    note: web browser
+  - name: flatpak
+    tier: mutating
+    note: installs and runs sandboxed applications
+  - name: mongo-compass
+    tier: mutating
+    note: database GUI
+  - name: doctl
+    tier: mutating
+    note: DigitalOcean CLI — cloud changes
+  - name: telepresence
+    tier: mutating
+    note: cluster traffic interception
+  - name: dnsmasq
+    tier: mutating
+    note: DNS and DHCP server (dns-hijack extra)
+  - name: mongosh
+    tier: mutating
+    note: database shell
+  - name: mongodump
+    tier: mutating
+    note: reads a database into files
+  - name: mongoexport
+    tier: mutating
+    note: reads a database into files
+  - name: mongorestore
+    tier: destructive
+    note: overwrites database contents
+  - name: mongoimport
+    tier: destructive
+    note: overwrites database contents
+  # --- subcommand tools: mutating, with the read subcommands demoted ---
+  - name: helm
+    tier: mutating
+    note: Kubernetes package manager — install, upgrade and uninstall change the cluster; the read subcommands are demoted
+    forms:
+      - form: list
+        tier: read-only
+      - form: status
+        tier: read-only
+      - form: get
+        tier: read-only
+      - form: show
+        tier: read-only
+      - form: search
+        tier: read-only
+      - form: template
+        tier: read-only
+      - form: lint
+        tier: read-only
+      - form: version
+        tier: read-only
+    valueFlags: ["-n", "--namespace", "--kube-context", "--kubeconfig"]
+  - name: tailscale
+    tier: mutating
+    note: network configuration — up, down and set change it; the read subcommands are demoted
+    forms:
+      - form: status
+        tier: read-only
+      - form: ip
+        tier: read-only
+      - form: version
+        tier: read-only
+      - form: netcheck
+        tier: read-only
+    valueFlags: ["--socket"]

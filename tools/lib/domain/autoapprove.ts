@@ -92,7 +92,7 @@ export function generatedAutoApprove(): string[] {
 
 /** Tools whose `--help` is not auto-approved: `guard-grant` is the user's own tool and stays closed to agent
  *  calls (its call shape reaches an agent through the guard's refusal text). */
-const HELP_NOT_APPROVED = new Set(["guard-grant"]);
+const HELP_NOT_APPROVED = new Set(["guard-grant", "guard-unlisted"]);
 
 /** One anchored entry approving exactly `<tool> --help` for every builtin tool but the excluded ones. Any further
  *  argument, chain or quoting falls outside the pattern and back to the tool's own tier. `--help` is the one

@@ -539,6 +539,10 @@ commands:
     tier: mutating
     summary: "Open one prohibited command for a bounded time (the user's tool, never the agent's)."
     note: the user opens one prohibited command or form of the command guard for a bounded time (needs a terminal and a typed confirmation; the guard refuses every agent call to it)
+  - name: guard-unlisted
+    tier: mutating
+    summary: "Choose whether programs no descriptor describes run or are refused (the user's tool, never the agent's)."
+    note: the user sets the unlisted-command setting to allow or deny, or shows it (needs a terminal and a typed confirmation to change; the guard refuses every agent call to it)
   - name: guard-doctor
     tier: mutating
     summary: "Check that the command guard is standing and say what repairs it."

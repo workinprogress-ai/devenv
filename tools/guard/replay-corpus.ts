@@ -505,7 +505,8 @@ function judge(command: string, extra: Record<string, unknown>, options?: RunOpt
 
 /** True when the engine denies a scrubbed command, judged in the scrubbed workspace. */
 export function decide(command: string): boolean {
-  return judge(command, { cwd: REPLAY_ROOT }, { workspace: { root: REPLAY_ROOT, realRoot: REPLAY_ROOT }, realpath: (p) => p });
+  // The unlisted-command setting is fixed at allow: a corpus label records the tier rule's answer, never one user's setting.
+  return judge(command, { cwd: REPLAY_ROOT }, { workspace: { root: REPLAY_ROOT, realRoot: REPLAY_ROOT }, realpath: (p) => p, unlisted: { mode: "allow", problem: null } });
 }
 
 /** True when the engine denies a raw command, judged in the workspace this tool runs in. */

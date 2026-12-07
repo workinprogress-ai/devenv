@@ -391,6 +391,59 @@ lifetime. The 30-minute default, the 4-hour ceiling, `--revoke`, the host's per-
 and the observe log limit it. Binding a grant to one session is the contingency if that proves
 too loose.
 
+## Unlisted commands
+
+A program no command descriptor describes is **unlisted**. The user decides what the guard
+does with it, with `guard-unlisted` from their own terminal:
+
+- **`allow`** (the default; a missing file means allow). The program runs, and one
+  `unlisted` observation per program per command is written to the observe log.
+- **`deny`.** The program is refused by name as a grantable unit, and the refusal hands the
+  user the exact line to open it for a while: `guard-grant <program>`. A grant covers it
+  like any other prohibited unit.
+- **`status`** shows the setting in force and needs no terminal.
+
+`guard-unlisted allow|deny` needs a real terminal and the new word typed back; without one it
+writes nothing. The setting is one word in `<config home>/devenv/guard-unlisted`, beside the
+guard's enable flag and outside every repository, because the policy file is committed and an
+agent session can edit a repository. A file that is present but unreadable, or that holds
+anything other than `allow` or `deny`, counts as **deny**, and the refusal names the repair
+(`guard-unlisted allow` or `guard-unlisted deny`): a setting the guard cannot trust never
+loosens it. The engine refuses every agent call to the tool and every write to its file, in
+the same spellings it refuses for `guard-grant`; it only ever reads the file.
+
+**Deciding with the observe log.** Leave the setting on `allow` and read the log
+(`$XDG_STATE_HOME/devenv/guard-observe.jsonl`, see "The observe log"): the lines of kind
+`unlisted` are the programs agents reach for that nothing describes. A program that shows up
+often belongs in the descriptors; one that shows up once is a candidate for staying refused.
+Switch to `deny` only after the list you care about is described.
+
+**What is never judged as unlisted.** These words look like programs and are not:
+
+- shell builtins and reserved words (`cd`, `echo`, `if`, `source`, ...);
+- functions the same command defines;
+- anything that is not a plausible program name: assignments, flags, scrub placeholders;
+- a program run by path (`./scripts/build.sh`, `/usr/local/bin/x`): a script the repository
+  owns, not a name to judge;
+- a program built at run time (`$TOOL`), which the parser cannot name (see
+  "What the guard is, and is not").
+
+Wrapper programs (`env`, `command`, `xargs`, `time`) are judged by the program they run.
+
+**The inventory.** The descriptors cover the programs the replay corpus shows agents using,
+tiered by what they can do: read-only, mutating (the shells, `npx`, file writers, `find`,
+`sed`, `awk`, `tar`, `sort`, `ps` and the AI and editor launchers), and destructive (`rm`,
+`mongorestore`, `mongoimport`). Only read-only entries without network egress enter the
+auto-approve set, and a standing test keeps `sort`, `ps`, `find`, `awk` and similar programs
+out of it. To see what is still undescribed, run the read-only report
+`node tools/internal/guard-inventory.ts [--all] [--corpus] [--path] [--extras]`; a pin test
+fails when a corpus program becomes undescribed without being listed as not describable.
+
+**The limit.** The setting prevents accidents: a session that reaches for a program nobody
+described is stopped or logged. It does not contain a session that is trying to get around it:
+a program name assembled at run time, a script file, an interpreter's code and a program run
+by path are not judged, as in the other unsupported cells.
+
 ## Installing the guard on the Claude lane
 
 The guard is a PreToolUse hook on the `Bash` tool in `~/.claude/settings.json`. It is

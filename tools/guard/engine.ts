@@ -31,6 +31,7 @@ import type { Observation, RuleContext, RuleModule } from "./rule.ts";
 import type { Policy } from "./policy-schema.ts";
 import type { RealPath, Workspace } from "./scope.ts";
 import type { Snapshot } from "./tiers.ts";
+import type { UnlistedSetting } from "./unlisted.ts";
 import type * as AdapterClaudeModule from "./adapter-claude.ts";
 import type * as AdapterCopilotModule from "./adapter-copilot.ts";
 import type * as GrantsModule from "./grants.ts";
@@ -39,6 +40,7 @@ import type * as ParseModule from "./parse.ts";
 import type * as PolicySchemaModule from "./policy-schema.ts";
 import type * as ScopeModule from "./scope.ts";
 import type * as TiersModule from "./tiers.ts";
+import type * as UnlistedModule from "./unlisted.ts";
 
 const require = createRequire(import.meta.url);
 
@@ -60,6 +62,8 @@ export interface RunOptions {
   tiers?: Snapshot;
   tiersFile?: string;
   grants?: Grant[];
+  /** The unlisted-command setting; the real one is read from the user's config home. */
+  unlisted?: UnlistedSetting;
   workspace?: Workspace | null;
   realpath?: RealPath;
   rules?: RuleModule[];
@@ -181,8 +185,11 @@ export function decide(payload: unknown, options: RunOptions): Decision {
   const workspace = options.workspace !== undefined ? options.workspace : scopeModule.deriveWorkspaceRoot(import.meta.dirname, realpath);
   const scope = { workspace, startDir: typeof payload["cwd"] === "string" ? payload["cwd"] : undefined, policy: policy.scope, realpath };
 
+  const unlistedModule = require("./unlisted.ts") as typeof UnlistedModule;
+  const unlisted = options.unlisted !== undefined ? options.unlisted : unlistedModule.readSetting(unlistedModule.unlistedPath(process.env));
+
   const rules = options.rules !== undefined ? options.rules : RULE_MODULES.map((m) => require(m) as RuleModule);
-  const ctx: RuleContext = { policy, command, tiers, grants: grantsNow(options), scope, observed };
+  const ctx: RuleContext = { policy, command, tiers, grants: grantsNow(options), scope, unlisted, observed };
   for (const rule of rules) {
     const verdict = rule.evaluate(parsed.invocations, ctx);
     if (verdict !== null && verdict !== undefined) {

@@ -19,7 +19,8 @@
 // grant, because it is what writes the grants. The grants file is guarded the same way: a
 // redirection onto it, or a program other than a reader given its path, is refused.
 //
-// Every other tier, and every command no descriptor declares, is allowed here: a hook
+// Every other tier is allowed here, and so is a command no descriptor declares unless the
+// user's unlisted-command setting says otherwise (unlisted.ts): a hook
 // cannot tell which skill is running, so the license of a restricted command stays the
 // skill's own check, and the host's approval step stays the gate for mutating and
 // destructive ones. The rule judges what the parser resolved; it cannot see a program
@@ -31,6 +32,7 @@ import type { Policy } from "./policy-schema.ts";
 import type { RuleContext, RuleVerdict } from "./rule.ts";
 import * as scope from "./scope.ts";
 import * as tiers from "./tiers.ts";
+import * as unlisted from "./unlisted.ts";
 
 export const name = "tiers";
 
@@ -98,6 +100,18 @@ function runsGrantTool(inv: Invocation): boolean {
   return !isReading(inv) && inv.args.some((a) => grants.namesGrantTool(a) || grants.mentionsGrantTool(a));
 }
 
+const UNLISTED_TOOL_DENY =
+  "guard-unlisted changes what the guard does with programs no descriptor describes, so only the user runs it, from their own terminal: no sanctioned substitute for an agent. Ask them to run it; never run it, copy it, or write its setting file.";
+
+/** True when the invocation runs the setting tool or writes its file: it is the program, a redirection onto it, or a
+ *  word of a program that is not a reader. The tool and the file share one name, so one check covers both. */
+function changesUnlistedSetting(inv: Invocation): boolean {
+  if (inv.program !== null && unlisted.namesUnlistedTool(inv.program)) return true;
+  if (inv.program !== null && STRING_RUNNERS.has(inv.program) && inv.args.some((a) => a.split(/\s+/).some(unlisted.namesUnlistedTool))) return true;
+  if (inv.redirects.some((r) => unlisted.mentionsUnlistedTool(r) || unlisted.namesUnlistedTool(r))) return true;
+  return !isReading(inv) && inv.args.some((a) => unlisted.namesUnlistedTool(a) || unlisted.mentionsUnlistedTool(a));
+}
+
 // Guard-owned lines appended to every refusal of a prohibited command. They are not policy text:
 // the first closes the obvious way around a refusal, the second hands the user the exact command
 // that can open a grantable unit, so the session never has to guess it.
@@ -112,9 +126,36 @@ export function denyReason(policy: Policy, program: string, route: string | unde
   return template.split("{program}").join(program).split("{route}").join(route === undefined ? "" : route);
 }
 
+/** The unlisted-command setting applied to what the descriptors do not describe: logged in allow mode, refused as a
+ *  grantable unit named by the program in deny mode. An invalid setting is deny, with the repair named. */
+function judgeUnlisted(invocations: readonly Invocation[], ctx: RuleContext): RuleVerdict | null {
+  const setting = ctx.unlisted;
+  if (setting === undefined) return null;
+  const functions = unlisted.definedFunctions(ctx.command);
+  const seen = new Set<string>();
+  for (const inv of invocations) {
+    if (!unlisted.isJudgeable(inv, functions) || inv.program === null || seen.has(inv.program)) continue;
+    if (tiers.resolve(ctx.tiers, inv.program, inv.args) !== null) continue;
+    seen.add(inv.program);
+    if (setting.mode === "allow") {
+      ctx.observed.push({ kind: "unlisted", program: inv.program, command: ctx.command });
+      continue;
+    }
+    if (ctx.grants !== undefined && grants.grantCovers(ctx.grants, inv.program)) {
+      ctx.observed.push({ kind: "granted", program: inv.program, command: ctx.command });
+      continue;
+    }
+    const lines = [ctx.policy.unlisted.denyText.split("{program}").join(inv.program), NO_CIRCUMVENTION, grantLine(inv.program)];
+    if (setting.problem !== null) lines.push(`The unlisted-command setting is invalid (${setting.problem}), so it is treated as deny. Tell the user to repair it: run guard-unlisted allow or guard-unlisted deny from their own terminal.`);
+    return { reason: lines.join(" ") };
+  }
+  return null;
+}
+
 export function evaluate(invocations: readonly Invocation[], ctx: RuleContext): RuleVerdict | null {
   if (invocations.some(runsGrantTool)) return { reason: GRANT_TOOL_DENY };
   if (invocations.some(writesGrantFile)) return { reason: GRANT_FILE_DENY };
+  if (invocations.some(changesUnlistedSetting)) return { reason: UNLISTED_TOOL_DENY };
   for (const inv of invocations) {
     if (inv.program === null) continue;
     const answer = tiers.resolve(ctx.tiers, inv.program, inv.args);
@@ -130,5 +171,5 @@ export function evaluate(invocations: readonly Invocation[], ctx: RuleContext): 
       return { reason: lines.join(" ") };
     }
   }
-  return null;
+  return judgeUnlisted(invocations, ctx);
 }

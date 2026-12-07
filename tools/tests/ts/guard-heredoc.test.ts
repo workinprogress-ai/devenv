@@ -131,7 +131,8 @@ describe("guard/heredoc: the policy's stance", () => {
   });
 
   it("records an unknown consumer as other, and a data or shell consumer not at all", () => {
-    expect(run("psql <<EOF\nselect 1;\nEOF").observed.map((o) => o.kind)).toEqual(["heredoc-other"]);
+    // psql is also an unlisted program; that observation is the unlisted setting's, not the heredoc rule's.
+    expect(run("psql <<EOF\nselect 1;\nEOF").observed.map((o) => o.kind).filter((k) => k !== "unlisted")).toEqual(["heredoc-other"]);
     expect(run("cat <<EOF\nhi\nEOF").observed).toEqual([]);
     expect(run("bash <<EOF\necho hi\nEOF").observed).toEqual([]);
   });
@@ -153,7 +154,7 @@ describe("guard/heredoc: the policy's stance", () => {
     expect(run("bash <<EOF\necho hi\nEOF", deny).exitCode).toBe(0);
     const other = run("psql <<EOF\nselect 1;\nEOF", deny);
     expect(other.exitCode).toBe(0);
-    expect(other.observed.map((o) => o.kind)).toEqual(["heredoc-other"]);
+    expect(other.observed.map((o) => o.kind).filter((k) => k !== "unlisted")).toEqual(["heredoc-other"]);
   });
 
   it("a heredoc observation is not a dynamic-program observation: it never triggers that stance", () => {

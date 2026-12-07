@@ -47,6 +47,8 @@ export interface Heredoc {
 
 export interface Invocation {
   program: string | null;
+  /** The program word as written when it named a path (`./run.sh`, `tools/x`): `program` is its file name alone. Absent for a bare name. */
+  programPath?: string;
   args: string[];
   env: Record<string, string>;
   cwd: Cwd | null;
@@ -654,9 +656,10 @@ function skipWrapper(name: string, words: Word[], i: number, base: Base, ctx: Ct
 
 const WRAPPERS = new Set(["command", "builtin", "exec", "env", "sudo", "doas", "nohup", "setsid", "time", "timeout", "nice", "ionice", "stdbuf", "xargs"]);
 
-function record(ctx: Ctx, base: Base, program: string | null, dynamic: boolean, args: string[]): void {
+function record(ctx: Ctx, base: Base, program: string | null, dynamic: boolean, args: string[], programPath?: string): void {
   ctx.out.invocations.push({
     program,
+    ...(programPath !== undefined ? { programPath } : {}),
     args,
     env: Object.assign({}, base.env),
     cwd: ctx.cwd,
@@ -728,7 +731,7 @@ function resolveWords(words: Word[], ctx: Ctx, base: Base): void {
     return;
   }
   const program = baseName(w.value);
-  record(ctx, base, program, false, args);
+  record(ctx, base, program, false, args, w.value.includes("/") ? w.value : undefined);
   // The text this command writes, when it is literal: a following `| bash` runs it.
   if (program === "cat" && base.heredoc !== null) base.out = base.heredoc.body;
   else if (program === "echo" || program === "printf") base.out = args.filter((a) => !a.startsWith("-")).join(" ");

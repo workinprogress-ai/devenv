@@ -69,7 +69,7 @@ describe("guard-grant: what may be granted", () => {
 
   it("refuses a command the descriptors do not declare, and one that is not prohibited", () => {
     expect(refusalFor("no-such-command")).toMatch(/not declared/);
-    expect(refusalFor("ls")).toMatch(/not declared/);
+    expect(refusalFor("cowsay")).toMatch(/not declared/);
     expect(refusalFor("az")).toMatch(/not prohibited/);
     expect(refusalFor("git status")).toMatch(/not prohibited/);
     expect(refusalFor("kubectl get")).toMatch(/not prohibited|not a declared form/);

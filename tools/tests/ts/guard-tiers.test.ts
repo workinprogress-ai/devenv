@@ -185,7 +185,7 @@ describe("guard/tiers: resolving", () => {
 
   it("an undeclared command is null, never a default tier", () => {
     expect(r("no-such-command")).toBeNull();
-    expect(r("ls")).toBeNull();
+    expect(r("cowsay")).toBeNull();
   });
 
   it("names that exist on every object are not commands", () => {

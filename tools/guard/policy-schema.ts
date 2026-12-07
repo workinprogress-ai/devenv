@@ -11,13 +11,14 @@ export interface Policy {
   schema: number;
   tiers: { denyText: string; denyTextNoRoute: string };
   parse: { onProblem: string; problemDenyText: string; onDynamicProgram: string; dynamicDenyText: string };
+  unlisted: { denyText: string };
   scope: { workspaceRoot: string; outsideWorkspace: string; unresolvableTarget: string; insideSubpaths: string[] };
   heredoc: { mode: string; denyText: string; interpreters: string[]; dataConsumers: string[] };
 }
 
 export const EXPECTATIONS = ["allow", "deny"];
 export const RULES = ["tiers", "heredoc", "parse"];
-const POLICY_SECTIONS = ["schema", "tiers", "parse", "scope", "heredoc"];
+const POLICY_SECTIONS = ["schema", "tiers", "parse", "unlisted", "scope", "heredoc"];
 export const CWD_KINDS = ["workspace", "outside", "unresolvable"];
 const OUTSIDE_VALUES = ["allow", "deny"];
 const UNRESOLVABLE_VALUES = ["inside", "outside"];
@@ -62,6 +63,15 @@ function checkParse(p: unknown, errors: string[]): void {
   if (!isNonBlankString(p.dynamicDenyText)) errors.push("parse.dynamicDenyText: must be a non-blank string");
 }
 
+function checkUnlisted(u: unknown, errors: string[]): void {
+  if (!isObject(u)) {
+    errors.push("unlisted: must be an object");
+    return;
+  }
+  if (!isNonBlankString(u.denyText)) errors.push("unlisted.denyText: must be a non-blank string");
+  else if (!u.denyText.includes("{program}")) errors.push("unlisted.denyText: must contain {program}");
+}
+
 function checkScope(s: unknown, errors: string[]): void {
   if (!isObject(s)) {
     errors.push("scope: must be an object");
@@ -104,6 +114,7 @@ export function validatePolicy(policy: unknown): string[] {
   }
   checkTiers(policy.tiers, errors);
   checkParse(policy.parse, errors);
+  checkUnlisted(policy.unlisted, errors);
   checkScope(policy.scope, errors);
   checkHeredoc(policy.heredoc, errors);
   return errors;

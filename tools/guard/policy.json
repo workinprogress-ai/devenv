@@ -10,6 +10,9 @@
     "onDynamicProgram": "allow",
     "dynamicDenyText": "This command builds its program name from a variable or glob, so it cannot be checked. Write the program name out."
   },
+  "unlisted": {
+    "denyText": "`{program}` is not described in the guard's command inventory, and the unlisted-command setting refuses what is not. Show the user the exact command and ask them to run it, or report the gap to the user instead of working around it."
+  },
   "scope": {
     "workspaceRoot": "derived",
     "outsideWorkspace": "allow",

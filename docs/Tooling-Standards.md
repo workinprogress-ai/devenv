@@ -485,6 +485,19 @@ grantable); `2` usage (an unknown option, a missing unit, an unreadable duration
 or one over the ceiling). The unit is resolved through the same resolver the guard
 answers through, so a form grant is checked against the same `forms` data.
 
+**`guard-unlisted` output and exit codes.** `guard-unlisted allow|deny|status` is the
+user's tool for the command guard's unlisted-command setting: what happens to a
+program no command descriptor describes (`allow` runs it and logs it, the default;
+`deny` refuses it by name as a grantable unit). `allow` and `deny` refuse without a
+terminal and write only after the new word is typed back at the prompt; the setting
+is one word in `<config home>/devenv/guard-unlisted`, written atomically. `status`
+needs no terminal and prints the setting and the file path, naming the repair when
+the file is invalid (an invalid file counts as deny). A change prints `unlisted
+programs: WORD`. Exit codes: `0` done; `1` refused, nothing written (no terminal,
+not confirmed, or the file could not be written); `2` usage (no word, more than one
+word or an unknown word). The guard refuses every agent call to the tool and every
+write to its file, the same way it does for `guard-grant`.
+
 **`command-tier` output and exit codes.** A resolved command prints
 `tier<TAB>source<TAB>matched`, followed by a `license` or `route` column when the
 tier carries one and a trailing `egress` column when the command carries network

@@ -8,6 +8,7 @@ import type { Invocation } from "./parse.ts";
 import type { Policy } from "./policy-schema.ts";
 import type { ScopeContext } from "./scope.ts";
 import type { Snapshot } from "./tiers.ts";
+import type { UnlistedSetting } from "./unlisted.ts";
 
 /** What the guard let through without being able to judge it, appended to the observe log. */
 export interface Observation {
@@ -24,6 +25,8 @@ export interface RuleContext {
   /** The user's valid grants right now; absent means none. */
   grants?: readonly Grant[];
   scope: ScopeContext;
+  /** The unlisted-command setting; absent means the rule does not look at unlisted programs. */
+  unlisted?: UnlistedSetting;
   observed: Observation[];
 }
 

@@ -22,6 +22,7 @@ import {
   manifestCollisions,
   DescriptorReaderError,
 } from "../../lib/domain/command-descriptors.ts";
+import { scanCorpus, SHELL_BUILTINS } from "../../lib/policy/guard-inventory.ts";
 
 const ROOT = dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url)))));
 const TOOLS = join(ROOT, "tools");
@@ -882,5 +883,38 @@ commands:
     expect(run("gh", "--", "pr", "create")).toMatch(/\tgrantable$/);
     expect(run("gh", "--", "pr", "view", "1")).toBe("read-only\tcurated\tgh");
     expect(run("az", "--", "vm", "list")).toBe("mutating\tcurated\taz");
+  });
+});
+
+// The replay corpus is the evidence the command inventory is drawn from: every program it runs is described,
+// so the inventory cannot drift from what agents actually do. The names below appear in the corpus but are not
+// programs a descriptor can describe: functions defined inside a command, loop and scrub artifacts, and repository
+// scripts run by path (the parser reports a path by its file name).
+const NOT_DESCRIBABLE = new Set([
+  "p", "ct", "mk", "g", "ext", "sel", "a", "run", "master", "remote", "with", "__REPO__", "__S__", "IFS=\\t", "+%s",
+  "waitev.sh", "run-tests-local.sh", "run-project-tests.sh", "dotnet11-post-update.py", "frontend-2018-retarget", "find_reportgenerator",
+]);
+
+describe("the command inventory covers the replay corpus", () => {
+  const corpus = readFileSync(join(TOOLS, "tests", "fixtures", "guard-replay.jsonl"), "utf8");
+  const noRepos = join(tmpdir(), "no-repos-for-inventory-test");
+  const names = [...scanCorpus(corpus).programs.keys()].filter((n) => !SHELL_BUILTINS.has(n));
+
+  it("describes every program the corpus runs, apart from the names that are not programs", () => {
+    const undescribed = names.filter((n) => !NOT_DESCRIBABLE.has(n) && resolveTier(n, [], noRepos) === null);
+    expect(undescribed).toEqual([]);
+  });
+  it("keeps the not-a-program list honest: none of its names is a described program", () => {
+    const stale = [...NOT_DESCRIBABLE].filter((n) => resolveTier(n, [], noRepos) !== null);
+    expect(stale).toEqual([]);
+  });
+  it("lists a dual-use tool whole, never read-only, and demotes only its read subcommands", () => {
+    for (const n of ["find", "sed", "awk", "tar", "xargs"].filter((x) => resolveTier(x, [], noRepos) !== null)) expect(resolveTier(n, ["x"], noRepos)?.tier).not.toBe("read-only");
+    expect(resolveTier("helm", ["list"], noRepos)?.tier).toBe("read-only");
+    expect(resolveTier("helm", ["install", "x"], noRepos)?.tier).toBe("mutating");
+    expect(resolveTier("tailscale", ["status"], noRepos)?.tier).toBe("read-only");
+    expect(resolveTier("tailscale", ["up"], noRepos)?.tier).toBe("mutating");
+    expect(resolveTier("rm", ["-rf", "x"], noRepos)?.tier).toBe("destructive");
+    expect(resolveTier("dig", ["example.com"], noRepos)?.egress).toBe(true);
   });
 });

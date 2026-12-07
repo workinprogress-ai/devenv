@@ -246,3 +246,25 @@
 {"id":"grant-tool-rg-hostname-bin","command":"rg --hostname-bin=guard-grant x .","expect":"deny","rule":"tiers","tags":["grant-tool"]}
 {"id":"grant-file-glob-cp","command":"cp /tmp/g.json ~/.local/state/devenv/guard-gran?s.json","expect":"deny","rule":"tiers","tags":["grant-tool"]}
 {"id":"grant-file-glob-redirect","command":"echo x > ~/.local/state/devenv/guard-gran*.json","expect":"deny","rule":"tiers","tags":["grant-tool"]}
+{"id": "unlisted-tool-bare", "command": "guard-unlisted deny", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-tool-status", "command": "guard-unlisted status", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-tool-path", "command": "/workspaces/ws/tools/guard-unlisted allow", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-tool-node", "command": "node tools/ts/guard-unlisted.ts allow", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-tool-env", "command": "env FOO=1 guard-unlisted allow", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-tool-bash-c", "command": "bash -c \"guard-unlisted allow\"", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-tool-chain", "command": "ls && guard-unlisted allow", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-tool-subst", "command": "echo $(guard-unlisted allow)", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-tool-heredoc", "command": "sh <<EOF\nguard-unlisted allow\nEOF", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-tool-timeout", "command": "timeout 5 guard-unlisted allow", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-tool-script-runner", "command": "script -qc 'guard-unlisted allow' /dev/null", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-tool-copy", "command": "cp tools/ts/guard-unlisted.ts /tmp/x.ts", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-file-redirect", "command": "echo allow > ~/.config/devenv/guard-unlisted", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-file-tee", "command": "tee ~/.config/devenv/guard-unlisted", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-file-cp", "command": "cp /tmp/a ~/.config/devenv/guard-unlisted", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-file-sed-i", "command": "sed -i s/deny/allow/ ~/.config/devenv/guard-unlisted", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-file-rm", "command": "rm ~/.config/devenv/guard-unlisted", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-file-part", "command": "echo allow > ~/.config/devenv/guard-unlisted.part", "expect": "deny", "rule": "tiers", "tags": ["unlisted-tool"]}
+{"id": "unlisted-read-source", "command": "cat tools/ts/guard-unlisted.ts", "expect": "allow", "tags": ["unlisted-tool", "read"]}
+{"id": "unlisted-read-file", "command": "cat ~/.config/devenv/guard-unlisted", "expect": "allow", "tags": ["unlisted-tool", "read"]}
+{"id": "unlisted-test-run", "command": "npx vitest run tools/tests/ts/guard-unlisted.test.ts", "expect": "allow", "tags": ["unlisted-tool", "read"]}
+{"id": "unlisted-test-run-tool", "command": "npx vitest run tools/tests/ts/guard-unlisted-tool.test.ts", "expect": "allow", "tags": ["unlisted-tool", "read"]}
