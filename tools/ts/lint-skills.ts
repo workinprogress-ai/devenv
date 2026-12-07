@@ -204,12 +204,17 @@ function descriptionEntryBytes(skillPath: string): number {
 
 // The rules component is the effective rules text: the provided file plus the committed fork overlay,
 // as the composition function produces it. The machine-local layer is not counted because the lint
-// cannot see other machines. A missing provided file measures 0 bytes.
+// cannot see other machines. A missing provided file measures 0 bytes; a file that does not compose
+// cannot be measured, and measuring it as 0 would let a reset lower the ceiling to nothing.
 function measureRules(): number {
   const input = readComposeInput(repoRoot);
   delete input.custom;
   const result = composeInstructions({ ...input, invariants: "" });
-  return result.ok ? Buffer.byteLength(result.rulesText) : 0;
+  if (!result.ok) {
+    const first = result.errors[0];
+    throw new Error(`the rules do not compose (${result.errors.length} error${result.errors.length === 1 ? "" : "s"}${first === undefined ? "" : `, first: ${first.file}:${first.line} ${first.message}`})`);
+  }
+  return Buffer.byteLength(result.rulesText);
 }
 
 function measureComponent(id: ComponentId, fullPath: string): number {
@@ -248,7 +253,11 @@ function resetAlwaysOnBaseline(): never {
     const path = current.components[id].path;
     const full = join(repoRoot, path);
     if (id !== "rules" && !existsSync(full)) return fail(`always-on component '${id}': ${path} does not exist`);
-    measured[id] = measureComponent(id, full);
+    try {
+      measured[id] = measureComponent(id, full);
+    } catch (e) {
+      return fail(`always-on component '${id}' cannot be measured: ${errorMessage(e)}. Fix it before resetting the ceiling`);
+    }
   }
 
   const result = resetBaseline(current, measured, resetReason);
@@ -692,7 +701,13 @@ if (haveRepoLayout) {
           err(`SK013 always-on component '${id}': ${c.path} does not exist (named by ${BASELINE_REL})`);
           continue;
         }
-        const bytes = measureComponent(id, full);
+        let bytes: number;
+        try {
+          bytes = measureComponent(id, full);
+        } catch (e) {
+          err(`SK013 always-on component '${id}' (${c.path}) cannot be measured: ${errorMessage(e)}`);
+          continue;
+        }
         if (bytes > c.ceiling) {
           err(
             `SK013 always-on component '${id}' (${c.path}) is ${bytes} bytes, ${bytes - c.ceiling} over its ceiling of ${c.ceiling}. ` +
@@ -703,7 +718,11 @@ if (haveRepoLayout) {
       // Information only: what a session loads from the two instruction files together.
       const loadedBytes = (["instructions", "rules"] as const).reduce((sum, id) => {
         const full = join(repoRoot, loaded.baseline.components[id].path);
-        return sum + (id === "rules" || existsSync(full) ? measureComponent(id, full) : 0);
+        try {
+          return sum + (id === "rules" || existsSync(full) ? measureComponent(id, full) : 0);
+        } catch {
+          return sum;
+        }
       }, 0);
       console.log(`info: instructions and rules together load ${loadedBytes} bytes`);
     }

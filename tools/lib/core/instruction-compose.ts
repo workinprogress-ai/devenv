@@ -196,6 +196,10 @@ export function parseRuleFile(text: string, file: string, layer: LayerName): Par
     if (current !== null) current.lines.push(line);
     else if (line.trim() !== "") err(lineNo, "text before the first rule heading");
   }
+  if (fence !== null) {
+    // A fence that never closes swallows every later heading, so a rule would vanish without a word.
+    err(lines.length, "a code fence is never closed, so every later rule heading is read as text");
+  }
   closeBlock();
   return { blocks, errors };
 }

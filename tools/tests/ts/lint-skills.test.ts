@@ -867,6 +867,18 @@ describe("SK014 and the rules ceiling", () => {
     expect(runLint().status).toBe(0);
   });
 
+  it("a rules file that does not compose fails SK013 as unmeasurable, and a reset refuses to lower the ceiling", () => {
+    baselineWith(1000);
+    put("copilot/copilot-rules.md", "## `one-rule`\n\nDo the thing.\n\n```sh\nnever closed\n\n## `two-rule`\n\nMore.\n");
+    const check = runLint();
+    expect(check.status).toBe(1);
+    expect(check.out).toMatch(/SK013 always-on component 'rules'.*cannot be measured/);
+    const reset = spawnSync("node", [SCRIPT, workDir, "--reset-always-on"], { encoding: "utf8", timeout: 60_000 });
+    expect(reset.status).toBe(1);
+    expect((reset.stdout ?? "") + (reset.stderr ?? "")).toContain("cannot be measured");
+    expect(readFileSync(join(workDir, "tools/config/always-on-baseline.json"), "utf8")).toContain('"ceiling": 1000');
+  });
+
   it("SK014 names the file, line and id for text outside blocks, a duplicate id and an empty body", () => {
     baselineWith(100000);
     put("copilot/copilot-rules.md", "stray text\n\n## `a`\n\nbody\n\n## `a`\n\nagain\n\n## `b`\n");

@@ -45,6 +45,13 @@ describe("parseRuleFile", () => {
     expect(blocks.find((b) => b.id === "english-codebase")?.body).toContain("### Scope");
   });
 
+  it("reports a code fence that is never closed, which would swallow every later rule", () => {
+    const { blocks, errors } = parseRuleFile("## `a`\n\nbody\n\n```sh\nopen\n\n## `b`\n\nbody\n", "f.md", "provided");
+    expect(blocks.map((b) => b.id)).toEqual(["a"]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.message).toMatch(/never closed/);
+  });
+
   it("reports line numbers", () => {
     const { blocks } = parseRuleFile("## `a`\n\nbody\n\n## `b`\n\nbody\n", "f.md", "provided");
     expect(blocks.map((b) => b.line)).toEqual([1, 5]);
