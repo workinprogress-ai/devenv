@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Meta-installer for the Kubernetes tooling set: k3d, k9s, telepresence.
-# These tools serve local AND remote clusters (k9s and telepresence target
-# any kubeconfig context — local k3d, staging, prod), so the set is provided
-# as one entry point for any cluster workflow, not only local development.
+# Meta-installer for the Kubernetes administration set: k9s, telepresence,
+# helm. Every tool in this set targets ANY kubeconfig context — a remote
+# cluster (staging, prod) or a local one — none of them needs a local
+# cluster factory. Pure clients: install this set on a remote-only machine
+# and cluster administration works in full.
+# (k3d — the local-cluster factory — lives in local-cluster-stack.sh: a
+# machine with no local cluster has no use for it.)
 # Fail-fast: the first failed component aborts the run.
 EXTRAS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-for script in k3d.sh k9s.sh telepresence.sh; do
+for script in k9s.sh telepresence.sh helm.sh; do
   echo "==> install-extras: ${script}"
   bash "${EXTRAS_DIR}/${script}"
 done
 
 echo ""
-echo "Kubernetes tooling set installed:"
-k3d version
+echo "Kubernetes administration set installed (k9s, telepresence, helm — any context, remote or local):"
 k9s version --short 2>/dev/null || k9s version
 telepresence version
+helm version --short

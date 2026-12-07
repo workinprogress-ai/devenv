@@ -71,7 +71,7 @@ describe("setup (bootstrap handoff contract)", () => {
     // order — the bash bootstrap's install_* before run_setup_first_run.
     const expectedOrder = [
       "apt-packages", "apt-repos", "apt-packages-extra", "dotnet",
-      "node-globals", "copilot-cli", "dotnet-tools", "repo-deps",
+      "home-ownership", "node-globals", "copilot-cli", "dotnet-tools", "repo-deps",
       "credentials", "bash-functions", "env-vars", "tool-symlinks",
       "devenvrc", "bashrc", "git-config", "instructions-compose", "copilot-instructions",
       "claude-integration", "instructions-links-check", "guard-snapshot", "claude-guard", "copilot-guard", "knowledge-sync", "engineering-sync",
@@ -147,11 +147,11 @@ describe("setup (bootstrap handoff contract)", () => {
       const status = r.status ?? 1;
       expect(status).toBe(0);
       const results = JSON.parse(stdout) as { step: string; status: string }[];
-      expect(results.length).toBe(29);
+      expect(results.length).toBe(30);
       expect(results.every((x) => x.status === "ok")).toBe(true);
       expect(results[0]?.step).toBe("apt-packages");
-      expect(results[8]?.step).toBe("credentials");
-      expect(results[28]?.step).toBe("cleanup");
+      expect(results[9]?.step).toBe("credentials");
+      expect(results[29]?.step).toBe("cleanup");
     } finally {
       rmSync(npmPrefix, { recursive: true, force: true });
     }

@@ -54,6 +54,32 @@ export CLAUDE_CLI_VERSION="2.1.337"
 # doctl (DigitalOcean CLI), pinned GitHub release
 export DOCTL_VERSION="2.7.0"
 
+# uv (astral-sh/uv), pinned GitHub release — the Python tooling set's
+# content: any Python project runs from it (uv-managed projects, uv run,
+# uv sync). Installed by the install-extras python-tools.sh package.
+export UV_VERSION="0.13.13"
+
+# sops (getsops/sops), pinned GitHub release — the secrets pipeline
+# (`envctl-init-secrets` encryption, sops --decrypt on apply/verify),
+# local-cluster content. Installed by the install-extras
+# local-cluster-stack.sh package. 3.10.x line: the flat-layout sops
+# release the decrypt probe handles alongside 3.13+.
+export SOPS_VERSION="3.10.2"
+
+# age / age-keygen (FiloSottile/age), pinned GitHub release — the age key
+# pair envctl-init-secrets generates, local-cluster content. 1.2.x line:
+# matches the environment contract in the infra docs. Installed by the
+# install-extras local-cluster-stack.sh package.
+export AGE_VERSION="1.2.1"
+
+# helm (helm/helm), pinned release on the vendor channel (get.helm.sh)
+# — the Kubernetes package manager (remote-capable client). 3.22.x line:
+# matches the environment contract in the infra docs. Installed by the
+# install-extras kubernetes-tools.sh set. The baltocdn apt repo (the old
+# route) was replaced by this channel after its TLS chain failed from
+# the dev container (Dec 2026).
+export HELM_VERSION="3.22.0"
+
 # .NET SDK channels installed side by side (space-separated, passed to
 # dotnet-install.sh one at a time)
 export DOTNET_CHANNELS="8.0 9.0 10.0 11.0"
@@ -88,6 +114,32 @@ export NVM_INSTALL_SHA256="69da4f89f430cd5d6e591c2ccfa2e9e3ad55564ba60f651f00da8
 # https://github.com/digitalocean/doctl/releases/download/v2.7.0/doctl-2.7.0-checksums.sha256
 export DOCTL_SHA256_AMD64="1033caac941fe6238aa3b3170ac2651117ab259f2eaaa87a252164ed4df405ee"
 export DOCTL_SHA256_ARM64="11d5a025183a64a415b1b72a97dc6356c3f8decaa402f61e5f769175cf7cd616"
+
+# uv ${UV_VERSION} linux tarballs. Source: the release API's published asset
+# digests (https://api.github.com/repos/astral-sh/uv/releases/tags/0.13.13);
+# also equal to the sha256 of the downloaded tarballs.
+export UV_SHA256_AMD64="f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9"
+export UV_SHA256_ARM64="0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e"
+
+# sops ${SOPS_VERSION} linux binaries (bare assets, no published checksum
+# file). Source: the sha256 of the downloaded assets at this pin, derived at
+# pin time and stable since (versioned URLs).
+export SOPS_SHA256_AMD64="79b0f844237bd4b0446e4dc884dbc1765fc7dedc3968f743d5949c6f2e701739"
+export SOPS_SHA256_ARM64="e91ddc04e6a78f5aed9e4fc347a279b539c43b74d99e6b8078e2f2f6f5b309f5"
+
+# age ${AGE_VERSION} linux tarballs. Source: the sha256 of the downloaded
+# tarballs at this pin (the release's .proof files are signatures, not
+# checksums; the tarball digests below were derived from the downloaded
+# bytes and are stable at these versioned URLs).
+export AGE_SHA256_AMD64="7df45a6cc87d4da11cc03a539a7470c15b1041ab2b396af088fe9990f7c79d50"
+export AGE_SHA256_ARM64="57fd79a7ece5fe501f351b9dd51a82fbee1ea8db65a8839db17f5c080245e99f"
+
+# helm ${HELM_VERSION} linux tarballs. Source: the vendor's own published
+# checksums at the versioned URLs
+# (https://get.helm.sh/helm-v3.22.0-linux-amd64.tar.gz.sha256sum and the
+# arm64 sibling — the get.helm.sh release channel).
+export HELM_SHA256_AMD64="1e4ab49e429626cf6c6958d914248b78c9730803c2751b87627e171dc800e7bb"
+export HELM_SHA256_ARM64="f14e804dfee240f55525b667488fe9adca349e63e00c9af634c0beb1421ac310"
 
 # .devcontainer/git-completion.bash is vendored, not downloaded: it is the
 # unmodified contrib/completion/git-completion.bash from the git v2.55.0 tag
