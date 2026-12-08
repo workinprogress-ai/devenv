@@ -75,8 +75,8 @@ updated_at_utc: <ISO-8601>
 **Description:** [What the system does, from the user's perspective. No implementation details.]
 
 **Acceptance Criteria:**
-- Given [context], when [action], then [outcome]
-- [Additional criterion]
+- **AC1** Given [context], when [action], then [outcome]
+- **AC2** [Additional criterion]
 
 **Dependencies:** None
 
@@ -87,7 +87,7 @@ updated_at_utc: <ISO-8601>
 **Description:** [...]
 
 **Acceptance Criteria:**
-- [...]
+- **AC1** [...]
 
 **Dependencies:** [SPEC-001](#spec-001-title)
 
@@ -100,7 +100,7 @@ updated_at_utc: <ISO-8601>
 **Description:** [...]
 
 **Acceptance Criteria:**
-- [...]
+- **AC1** [...]
 
 **Dependencies:** [SPEC-001](#spec-001-title), [SPEC-002](#spec-002-title)
 

@@ -1,6 +1,6 @@
 ---
 name: devenv-write-specifications
-description: 'Conduct a structured specifications interview to produce a user-oriented specifications document — built for business-facing authors: the AI does the technical heavy lifting and keeps the user in the loop in plain language. Also handles brainstorming and refinement on an existing Specifications-*.md (pass the file path to resume). USE WHEN the user says "write specifications", "write up specifications", "define the specifications for", "continue authoring specifications", "add more specifications", "I have a new idea", "brainstorm this change", "what if we...", or hands off a system idea that needs functional definition before planning begins. Produces a Specifications-<topic>-NNN.md covering system vision, acceptance-criteria-bearing items with IDs and a dependency graph, and stakeholder priority groupings (not a delivery roadmap — use /devenv-create-roadmap). DO NOT USE for known edits to existing specs (use /devenv-refine-specifications), quick clarifications, or code generation.'
+description: 'Conduct a structured specifications interview to produce a user-oriented specifications document — built for business-facing authors: the AI does the technical heavy lifting and keeps the user in the loop in plain language. Also handles brainstorming and refinement on an existing Specifications-*.md (pass the file path to resume). USE WHEN the user says "write specifications", "write up specifications", "define the specifications for", "continue authoring specifications", "add more specifications", "I have a new idea", "brainstorm this change", "what if we...", or hands off a system idea that needs functional definition before planning begins. Produces a Specifications-<topic>-NNN.md covering system vision, acceptance-criteria-bearing items with IDs and a dependency graph, prose acceptance cases per item, and stakeholder priority groupings (not a delivery roadmap — use /devenv-create-roadmap). DO NOT USE for known edits to existing specs (use /devenv-refine-specifications), quick clarifications, or code generation.'
 argument-hint: '[system name | path-to-existing-notes | issue number]'
 user-invocable: true
 ---
@@ -102,7 +102,7 @@ Track open questions as `Q-001`, `Q-002`, etc. (see [Q-NNN format](../_conventio
 
 **At session end**: update it with the current state.
 
-**When the specifications are complete and approved**: offer to delete it. Do not merge it to the main branch.
+**When the specifications are complete and approved, and their acceptance cases are approved**: offer to delete it. Do not merge it to the main branch.
 
 ## Output File
 
@@ -118,6 +118,8 @@ Produce a `Specifications-<topic>-NNN.md` file where:
 
 See [specifications-template.md](./references/specifications-template.md) for the full document structure.
 
+Acceptance cases are separate files, written in [Phase 4](#phase-4-acceptance-cases) at `docs/Acceptance/{PREFIX}/{ITEM}.md` beside the specifications folder — one file per specification item. See [acceptance-cases-guide.md](./references/acceptance-cases-guide.md).
+
 Do not write the file until Phase 3 is approved. During the session, work in chat and update `session_memory-specifications.md`.
 
 ### Multi-document projects (one doc per epic)
@@ -128,7 +130,7 @@ See [multi-doc-projects.md](./references/multi-doc-projects.md) for the full con
 
 ## Process
 
-This is a three-phase process for fresh specifications authoring. **Stop at each checkpoint** and wait for explicit approval before proceeding.
+This is a three-phase process for fresh specifications authoring, followed by a fourth phase that writes the acceptance cases. **Stop at each checkpoint** and wait for explicit approval before proceeding.
 
 ### Continuation mode (existing doc): brainstorming-first
 
@@ -281,12 +283,21 @@ Each specification item follows the template:
 **Description:** [What the system does, from the user's perspective. No implementation details.]
 
 **Acceptance Criteria:**
-- Given [context], when [action], then [outcome]
+- **AC1** Given [context], when [action], then [outcome]
+- **AC2** [Additional criterion]
 
 **Dependencies:** None (or markdown links to other specification item headings)
 
 ---
 ```
+
+**Acceptance criterion IDs.** Every acceptance criterion carries a bold `ACn` label, numbered from 1 within its specification item. The label is what other documents and tests refer to, so it never changes meaning:
+
+- The full ID is `{ITEM}:AC{n}` — the item ID, a colon, the label — for example `SPEC-001:AC2`. A sub-item uses its own ID (`LIN-001.1:AC1`). The colon is the separator because `.` already marks sub-items. Tests use the full ID verbatim as a tag (`@SPEC-001:AC2`).
+- The ID is derived from the item ID plus the label and never looked up, so it must not change when a criterion is reworded.
+- Labels are append-only and never reused. While items are still being drafted in chat, number criteria in order; once the specifications document is written, a new criterion takes the next free number, and a number whose criterion is removed is not handed out again (gaps are expected and harmless).
+- Number criteria in the order they appear. Do not renumber after a deletion, and do not move a label to a different criterion.
+
 
 **Good vs. bad:**
 
@@ -294,6 +305,8 @@ Each specification item follows the template:
 - Bad: "The API returns a JSON payload with order status fields."
 - Good: "Search results return within 200ms for queries matching fewer than 10,000 products."
 - Bad: "The system shall be fast."
+- Good: a criterion added to an item that has `AC1` and `AC2` is labelled `AC3`.
+- Bad: deleting `AC2` and relabelling `AC3` as `AC2`, or giving a removed number to a new criterion.
 
 Every specification ID referenced anywhere in the document must be a **markdown link** to that specification item's section heading.
 
@@ -329,6 +342,7 @@ Check for:
 - **Scope boundary violations** — specification items that describe behaviour the scope section marks as out of scope.
 - **Ambiguous shared terms** — the same word used with different meanings in different specification items (e.g. "user" meaning customer in one place, admin in another). These are not contradictions but will cause AI misreading.
 - **Dependency integrity gaps** — SPEC-A depends on SPEC-B, but SPEC-B's acceptance criteria do not actually satisfy what SPEC-A needs from it.
+- **Acceptance criterion label defects** — a criterion with no `ACn` label, a duplicate label within one item, labels not numbered from 1 in order, or a label reused for a different criterion.
 - **Implicit conflicts** — two specification items that don't directly contradict but together create an impossible or undesirable state.
 
 For each finding, produce a labelled finding block:
@@ -361,6 +375,7 @@ For each finding, offer:
 >
 > - Are all specifications correct and clearly stated?
 > - Are the acceptance criteria specific enough to test against?
+> - Does every acceptance criterion carry its `ACn` label, and are the labels stable?
 > - Are the dependencies accurate?
 > - Is anything missing?
 > - Are you satisfied with how each conflict was resolved?
@@ -421,7 +436,40 @@ The first group should be the MVP — the smallest set of specification items th
 >
 > When satisfied, tell me to write the output file."
 
-After approval, write the file per [Output File](#output-file) rules. Then offer to write Episodes and to run a Stability Audit before offering to delete `session_memory-specifications.md`.
+After approval, write the file per [Output File](#output-file) rules. Then offer to write Episodes and run the Stability Audit, then continue to Phase 4 (acceptance cases), before offering to delete `session_memory-specifications.md`.
+
+---
+
+### Phase 4: Acceptance Cases
+
+**Goal:** For every specification item, author the prose acceptance cases that make its acceptance criteria concrete. The specification comes first and the cases follow: a case never adds behavior the specification does not state.
+
+**When it runs:** after Phase 3 is approved and the specifications file is written, and after the [Stability Audit](#stability-audit-final-convergence-review) has declared stability — criteria that are still moving make cases churn. The user may pause at any item and resume in a later session; record in `session_memory-specifications.md` which items have approved case files and which are outstanding.
+
+**Standard:** follow [acceptance-cases-guide.md](./references/acceptance-cases-guide.md) for the structure, location, and rules. If the project has its own acceptance-case standard (for example `docs/Acceptance/README.md`), that standard governs.
+
+Work through the items in document order. For each item:
+
+1. **Draft the case file** at `docs/Acceptance/{PREFIX}/{ITEM}.md` (a sub-item gets its own file), with at least one case. Confirm the folder with the user the first time; it sits beside the folder that holds the specifications document.
+2. **Run the gate** before presenting the file:
+   - Every `ACn` of the item is covered by at least one case, and no case lacks a Covers entry.
+   - Every Covers entry and every Then tag names an existing label of its own item; a case that cannot be tied to a criterion is not written.
+   - Every Then outcome is tagged with an AC ID of its own item and follows from that criterion; outcomes that need judgement are marked *(judgement)*.
+   - Steps are user actions through the interface; Given uses named fixtures; the case never describes setup or teardown and never calls an endpoint.
+3. **If a case needs behavior the specification does not state, stop.** Raise it as a specification change first: with the user's approval, add or reword the criterion in the specifications document (a new criterion takes the next free `ACn`), then continue the case. Never let the case carry the behavior.
+4. **Present the file and get approval.** An item's file is one review unit, approved as a whole; several items may be presented together, but approval is per file.
+5. **Record the Given names** the file uses in session memory (plain-words fixture names, one name per starting state) so the owner of the test harness can build them. Do not author a fixture catalog.
+
+#### Phase 4 Checkpoint
+
+**STOP.** After the last item, present the coverage summary — items with approved case files, items outstanding, and any specification changes made along the way. Say:
+
+> "Here are the acceptance cases. [N] of [M] items have approved case files; every criterion of those items is covered.
+>
+> - Does each case match what you expect a tester to do and see?
+> - Are any criteria still uncovered, or any outcomes you'd call judgement calls?
+>
+> When satisfied, tell me the specifications work is complete."
 
 ---
 
@@ -476,6 +524,7 @@ Each round scans the complete specifications document:
 
 - Vision and scope for internal coherence
 - Specification Item descriptions against their acceptance criteria
+- Acceptance criterion labels: every criterion labelled, labels unique and in order within each item
 - Cross-specification item dependencies for integrity
 - Priority groupings for consistency with the stated MVP rationale
 - Open questions log — anything still `open` must be resolved or explicitly deferred
@@ -495,7 +544,7 @@ After the final clean pass, declare stability explicitly:
 
 > *"[Name], the document passed this round with 0 blocking and [N] minor notes. I believe it's stable. Here's what was addressed across the [N] review rounds: [brief summary]. Ready to mark this final and delete the session memory?"*
 
-Do not declare stability if blocking contradictions remain unresolved.
+Do not declare stability if blocking contradictions remain unresolved. Keep the session memory after declaring stability: [Phase 4](#phase-4-acceptance-cases) still needs it, and deletion is offered after the Phase 4 checkpoint.
 
 ---
 
@@ -556,6 +605,7 @@ Do not declare stability if blocking contradictions remain unresolved.
 - **Skipping or under-running the stability pressure-test loop.** It runs automatically at final form, loops to the bar (0 blocking, ≤ 3 minor), and never stops at the first clean-ish round if earlier rounds were heavy.
 - **Dropping open questions silently.** Every `Q-NNN` must end as `resolved` or `deferred` with a note.
 - Writing specification items without acceptance criteria.
+- Writing acceptance criteria without `ACn` labels, or renumbering, moving, or reusing a label.
 - Writing the output file before Phase 3 is approved.
 - Merging `session_memory-specifications.md` to the main branch.
 - Conflating priority groupings (this skill's Phase 3) with a delivery roadmap (`/devenv-create-roadmap`) or a plan (`/devenv-plan`).

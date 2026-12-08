@@ -1,6 +1,6 @@
 ---
 name: devenv-refine-specifications
-description: 'Revise an existing Specifications-*.md after priorities shift, new actors or scenarios surface, a finding invalidates an assumption, or implementation exposes gaps. USE WHEN the user says "refine/update the specifications", "the specifications need updating", hands off a stale specifications doc, hands off issue number(s) describing a needed specifications change (upstream-impact work orders) or asks to work the upstream-impact queue, or a change spans specifications and blueprint (cascade mode — one session edits both). Preserves SPEC-NNN IDs and dependency links, appends rather than reflows, deletes superseded items clean. If intake reveals a non-surgical change, stop and recommend /devenv-write-specifications continuation mode. DO NOT USE for creating a specifications doc (use /devenv-write-specifications), brainstorming broad changes (use /devenv-write-specifications), ad-hoc one-line edits (just edit the file), or blueprint-only revision (use /devenv-refine-blueprint).'
+description: 'Revise an existing Specifications-*.md after priorities shift, new actors or scenarios surface, a finding invalidates an assumption, or implementation exposes gaps. USE WHEN the user says "refine/update the specifications", "add acceptance cases", "the specifications need updating", hands off a stale specifications doc, hands off issue number(s) describing a needed specifications change (upstream-impact work orders) or asks to work the upstream-impact queue, or a change spans specifications and blueprint (cascade mode — one session edits both). Preserves SPEC-NNN IDs and dependency links, appends rather than reflows, deletes superseded items clean. If intake reveals a non-surgical change, stop and recommend /devenv-write-specifications continuation mode. DO NOT USE for creating a specifications doc (use /devenv-write-specifications), brainstorming broad changes (use /devenv-write-specifications), ad-hoc one-line edits (just edit the file), or blueprint-only revision (use /devenv-refine-blueprint).'
 argument-hint: 'Path to a Specifications-*.md file'
 user-invocable: true
 ---
@@ -23,6 +23,7 @@ Write specification items body sections as the current target behaviour and cons
 
 - The user has a `Specifications-*.md` that needs new specifications, revised acceptance criteria, new actors/scenarios, scope adjustments, or re-grouped priorities
 - A previous `/devenv-write-specifications` run is now out of date
+- The user wants acceptance cases added — cases that are missing, or specific cases they describe (these may turn out to be specification changes)
 - A research finding, blueprint, or implementation discovery surfaced specification items facts the doc didn't anticipate
 - New human communications (transcripts, emails, meeting notes) arrived after the original interview
 
@@ -95,6 +96,7 @@ Use `vscode_askQuestions` to gather:
 
 - **What's new** — actors, scenarios, specification items, constraints, scope items to add
 - **What's wrong** — sections whose descriptions or acceptance criteria are now misleading
+- **Acceptance cases to add** — cases the user wants written, or items whose criteria have no case yet
 - **What's no longer relevant** — sections to delete clean (IDs never reflow; the why, if significant, goes in an ADR)
 - **What changed priority** — specification items moving between `GROUP-NN`s, or the MVP definition shifting
 - **Open questions** — "Are there open questions from the original gathering session that were deferred and can now be resolved? Are there new ambiguities or tensions this refinement introduces?"
@@ -108,7 +110,12 @@ If the user provides communications artifacts, summarise each one separately (pr
 
 - **Never reflow IDs.** `SPEC-007` stays `SPEC-007` for its lifetime (the doc-split procedure is the sole exception, applied once at split time). New specification items get the next sequential number per category prefix (e.g. `AUTH-008`, `ORD-014`) — resolve via `next-id --file <doc> --prefix '<PREFIX>-' --full`. Gaps from deleted items are expected and harmless.
 - **Superseded specification items are deleted clean** — no strikethrough, no tombstone text. If the supersession is significant (a future implementer would ask why), write an ADR; otherwise delete silently. Update every `Dependencies:` reference pointing at the removed ID.
-- **Rewrite acceptance criteria in place as current truth.** Updated criteria keep the specification item's ID; the document never carries prior-state narrative. Prior wording lives in git history and, when significant, an ADR.
+- **Rewrite acceptance criteria in place as current truth, and keep their labels.** Updated criteria keep the specification item's ID and each criterion keeps its `ACn` label (full ID `{ITEM}:AC{n}`); the document never carries prior-state narrative. Prior wording lives in git history and, when significant, an ADR. Labels follow these rules:
+  - **Reworded or clarified** — a criterion that states the same requirement keeps its label. If it is unclear whether an edit is a clearer wording or a different requirement, ask the user.
+  - **Added** — a new criterion takes the next free number in its item (one more than the highest label ever used there). Never renumber existing criteria to make room.
+  - **Removed** — delete the criterion clean. Its number stays a gap: it is never reused, and there is no tombstone text, matching the delete-clean rule for items.
+  - **Split** — the original label stays on the part whose meaning survives; every other part takes a new appended label. If no part carries the original meaning, the original label is retired like a removal.
+  - **Changed requirement** — a different outcome, not clearer wording, is a removal plus an addition, so references to the old label never silently mean something else.
 - **Dependency links must stay valid.** If a specification item is superseded, walk every other specification item's `Dependencies:` line and update the link to point at the replacement (or remove the link). Verify with `spec-dependency-check <doc>` after the edit — it flags unknown references and cycles deterministically.
 - **Priority groupings can be re-ordered freely** — they are stakeholder priority, not delivery sequencing. New specification items need to be placed into a group.
 
@@ -145,6 +152,37 @@ If an `Episodes-<topic>-NNN.md` companion file exists, check whether any changed
 
 **Rewriting episodes is deliberate, not automatic.** Batch updates until specification items are stable. When rewriting: keep character names, places, and tone — only change what is now factually wrong.
 
+### 4c. Acceptance case check
+
+If acceptance case files exist for the changed items (`docs/Acceptance/{PREFIX}/{ITEM}.md`, per the [acceptance cases guide](../devenv-write-specifications/references/acceptance-cases-guide.md) or the project's own standard), check them against this refinement:
+
+1. For each item whose criteria were added, reworded, split, or removed, read its case file.
+2. List the affected cases: **stale** (a covered criterion was reworded, split, or removed), **orphaned** (Covers or a Then tag names a retired label), and **uncovered** (a new or split criterion that no case covers).
+3. Draft the case edits — update Covers and tags for splits, drop outcomes for removed criteria, add or extend cases for uncovered criteria — and show them to the user. **Apply them only on the user's approval:** a change to what a test expects is a meaning change, and meaning changes happen in the approved case. Never change a Then outcome automatically.
+4. If a case edit would need behavior the specification does not state, the specification changes first.
+
+Items with no case file yet need no action here; mention them if the project already has cases for other items.
+
+### 4d. Add acceptance cases
+
+Add cases when they are missing — a criterion no case covers (including new or split criteria from this refinement), or an item with no case file in a project that keeps cases — or when the user asks for specific ones. Follow the [acceptance cases guide](../devenv-write-specifications/references/acceptance-cases-guide.md), or the project's own standard when it has one.
+
+**Missing cases.** Draft them per the guide, one item file at a time, and present each file for approval as a whole.
+
+**A case the user describes.** Users often think of specifications in terms of acceptance cases, so a case they describe may really be a specification change. Before writing it, compare it with the item's current criteria and say which of three it is:
+
+- **Already specified** — the outcome follows from an existing criterion. Write the case and tie it to that criterion.
+- **Not yet specified** — it states behavior no criterion states (a new outcome, rule, or value). This is a specification change: propose it (a new criterion with the next free `ACn`, a reworded one, or a new item when none fits), apply it on the user's approval, and only then write the case against it. The case never carries behavior the specification lacks.
+- **Contradicts a criterion** — surface a `CONFLICT` block and resolve it before writing anything.
+
+When it is unclear which applies, ask rather than assume.
+
+**Linkage gate — both directions, before presenting any case file:**
+
+- Every case belongs to one specification item and covers at least one existing `ACn` of that item; every Covers entry and every Then tag resolves to a label that exists in the item.
+- Every criterion of an item whose case file is touched has at least one case. Criteria still without a case are reported to the user, never silently left.
+- A case that cannot be tied to a criterion is not written.
+
 ### 5. Write the result
 
 Overwrite the file in place. The user can `git diff` to review and revert.
@@ -172,6 +210,8 @@ See the stability audit protocol in [`/devenv-write-specifications` § Stability
 ## Anti-patterns
 
 - Silently overwriting acceptance criteria
+- Renumbering, moving, or reusing an `ACn` label, or leaving a retired label's number in place as tombstone text
+- Editing the expected outcomes in an acceptance case without the user's approval of the case change
 - Reflowing IDs (breaks links from blueprints, roadmaps, plans, and issues)
 - Keeping superseded specification items as strikethrough or tombstone text — delete them clean; an ADR holds the why when it matters
 - Rewriting the specifications doc from scratch — that's [`/devenv-write-specifications`](../devenv-write-specifications/SKILL.md), not refine
