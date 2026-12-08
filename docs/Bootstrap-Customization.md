@@ -271,7 +271,8 @@ Every retired bash provisioning function is now a step module invoked by
   `claude-integration.ts` (claude-integration), `instructions-links-check.ts` (instructions-links-check),
   `guard-snapshot.ts` (guard-snapshot), `claude-guard.ts` (claude-guard), `copilot-guard.ts` (copilot-guard),
   `knowledge-sync.ts` (knowledge-sync), `engineering-sync.ts` (engineering-sync),
-  `directories.ts` (directories), `nuget-sources.ts` (nuget-sources),
+  `directories.ts` (directories), `docker.ts` (docker),
+  `nuget-sources.ts` (nuget-sources),
   `npmrc.ts` (npmrc), `custom-bootstrap.ts` (custom-bootstrap),
   `cleanup.ts` (cleanup)
 - Shared: `provider-seam.ts` (token resolution + git auth header),

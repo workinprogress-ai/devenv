@@ -75,14 +75,14 @@ describe("setup (bootstrap handoff contract)", () => {
       "credentials", "bash-functions", "env-vars", "tool-symlinks",
       "devenvrc", "bashrc", "git-config", "instructions-compose", "copilot-instructions",
       "claude-integration", "instructions-links-check", "guard-snapshot", "claude-guard", "copilot-guard", "knowledge-sync", "engineering-sync",
-      "directories", "nuget-sources", "npmrc", "custom-bootstrap", "cleanup",
+      "directories", "docker", "nuget-sources", "npmrc", "custom-bootstrap", "cleanup",
     ];
     expect(lines).toEqual(expectedOrder);
   });
 
   it.skipIf(!process.env.DEVENV_SETUP_LIVE)("--all runs every step in order and completes in this container", () => {
     // This container's toolbox (workspace root) has satisfied .setup seeds +
-    // provider auth, so the full sequence succeeds: all 23 steps report ok.
+    // provider auth, so the full sequence succeeds: all 31 steps report ok.
     // The dev clone itself is seedless — provisioning targets the toolbox,
     // so the test passes the chain's handoff env explicitly, exactly as the
     // bootstrap's run_setup_first_run does.
@@ -109,7 +109,7 @@ describe("setup (bootstrap handoff contract)", () => {
     // enforcement; the strip is child-only and never touches the worker env.
     //
     // Gated by DEVENV_SETUP_LIVE (the one-command gate run-devenv-tests.sh
-    // exports it): the live 23-step chain takes ~3 minutes (real apt, npm,
+    // exports it): the live 31-step chain takes ~3 minutes (real apt, npm,
     // dotnet, side-repo fetches), so the plain `vitest run` inner loop
     // skips it — the stubbed suite below keeps orchestration coverage
     // there. `--all` still runs in CI, pre-push, and the gate script.
@@ -147,11 +147,11 @@ describe("setup (bootstrap handoff contract)", () => {
       const status = r.status ?? 1;
       expect(status).toBe(0);
       const results = JSON.parse(stdout) as { step: string; status: string }[];
-      expect(results.length).toBe(30);
+      expect(results.length).toBe(31);
       expect(results.every((x) => x.status === "ok")).toBe(true);
       expect(results[0]?.step).toBe("apt-packages");
       expect(results[9]?.step).toBe("credentials");
-      expect(results[29]?.step).toBe("cleanup");
+      expect(results[30]?.step).toBe("cleanup");
     } finally {
       rmSync(npmPrefix, { recursive: true, force: true });
     }

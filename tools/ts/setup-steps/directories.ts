@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // directories.ts — provision step: runtime directories, the C# debugger
 // download + sanity check, dotnet diagnostic optics, and the system settings
-// (inotify limit, docker group).
+// (inotify limit).
 //
 // Idempotent: mkdir -p everywhere; each optional install is skipped when its
 // marker/already-present check hits; the sysctl append is grep-guarded.
@@ -67,8 +67,5 @@ if (spawnSync("bash", ["-c", "command -v dotnet >/dev/null 2>&1"]).status === 0)
   const applied = spawnSync("sudo", ["sysctl", "-p"], { stdio: "pipe" });
   if ((applied.status ?? 1) !== 0) console.log("INFO: Some sysctl settings may not be applicable in container environment");
 }
-
-spawnSync("sudo", ["usermod", "-aG", "docker", "vscode"], { stdio: "ignore" });
-spawnSync("sudo", ["mkdir", "-p", "/etc/docker"], { stdio: "ignore" });
 
 console.log("directories: ok");

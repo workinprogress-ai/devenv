@@ -85,6 +85,7 @@ const PROVISION_STEPS: ProvisionStep[] = [
   { kind: "provision", name: "knowledge-sync", description: "sync the copilot knowledge side-repo", module: "knowledge-sync.ts" },
   { kind: "provision", name: "engineering-sync", description: "sync the engineering standards side-repo", module: "engineering-sync.ts" },
   { kind: "provision", name: "directories", description: "ensure runtime directories and settings exist", module: "directories.ts" },
+  { kind: "provision", name: "docker", description: "configure docker group membership and the nested daemon defaults", module: "docker.ts" },
   { kind: "provision", name: "nuget-sources", description: "configure NuGet package sources", module: "nuget-sources.ts" },
   { kind: "provision", name: "npmrc", description: "configure the user npmrc with provider credentials", module: "npmrc.ts" },
   { kind: "provision", name: "custom-bootstrap", description: "run fork/user custom bootstrap hooks if present", module: "custom-bootstrap.ts" },
