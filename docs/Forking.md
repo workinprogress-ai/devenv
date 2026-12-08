@@ -766,6 +766,8 @@ service:
 
 ### Example ruleset JSON (ruleset-default.json)
 
+The full shipped default — `tools/config/ruleset-default.json`, exactly as `repo-create` applies it (plus `source_type: "Repository"` near the top of the file, omitted here for brevity):
+
 ```json
 {
   "name": "{{repo_name}} Protection Ruleset",
@@ -779,19 +781,87 @@ service:
     }
   },
   "rules": [
+    { "type": "deletion" },
+    { "type": "non_fast_forward" },
+    { "type": "update" },
+    { "type": "creation" },
+    { "type": "required_linear_history" },
     {
       "type": "pull_request",
       "parameters": {
-        "required_approving_review_count": 1,
-        "require_code_owner_review": true
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": false,
+        "required_reviewers": [],
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "require_extra_approval_for_unattributed_changes": false,
+        "required_review_thread_resolution": true,
+        "allowed_merge_methods": [
+          "rebase"
+        ]
       }
     },
     {
-      "type": "required_linear_history"
+      "type": "commit_message_pattern",
+      "parameters": {
+        "operator": "regex",
+        "pattern": "^(feat|fix|chore|docs|style|refactor|perf|test|build|ci|revert|patch|minor|major)(\\([^)]+\\))?!?:\\s.+",
+        "negate": false,
+        "name": ""
+      }
+    },
+    {
+      "type": "commit_author_email_pattern",
+      "parameters": {
+        "operator": "ends_with",
+        "pattern": "@{{email_domain}}",
+        "negate": false,
+        "name": ""
+      }
+    },
+    {
+      "type": "committer_email_pattern",
+      "parameters": {
+        "operator": "ends_with",
+        "pattern": "@{{email_domain}}",
+        "negate": false,
+        "name": ""
+      }
+    }
+  ],
+  "bypass_actors": [
+    {
+      "actor_id": null,
+      "actor_type": "OrganizationAdmin",
+      "bypass_mode": "always"
+    },
+    {
+      "actor_id": 5,
+      "actor_type": "RepositoryRole",
+      "bypass_mode": "always"
     }
   ]
 }
 ```
+
+#### Copilot code review configuration
+
+The shipped default does **not** enable GitHub Copilot's automatic PR code review (org policy: review is human-driven, and `required_review_thread_resolution` stays on so human review threads still resolve before merge). The complete configuration for the rule, for an org that wants the bot, is this single object in the `rules` array:
+
+```json
+{
+  "type": "copilot_code_review",
+  "parameters": {
+    "review_on_push": false,
+    "review_draft_pull_requests": false
+  }
+}
+```
+
+- `review_on_push: false` — Copilot reviews when a PR is opened or marked ready, not on every push
+- `review_draft_pull_requests: false` — draft PRs are not reviewed
+
+Adding the object turns the bot on for newly created repos; removing it (the shipped state) leaves new repos without automatic Copilot review.
 
 **To create a ruleset JSON:**
 
