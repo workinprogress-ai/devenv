@@ -12,6 +12,10 @@ node_modules/
 .devcontainer/user-custom-bootstrap.sh
 .devcontainer/user-custom-scripts
 
+# user level dev container config
+.devcontainer/install-extras/config/dns-mapping.cfg 
+
+# installers
 dotnet-install.*
 
 # Runtime-generated files
