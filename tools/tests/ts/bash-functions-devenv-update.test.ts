@@ -24,6 +24,11 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const ROOT = dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url)))));
 const STEP = join(ROOT, "tools", "ts", "setup-steps", "bash-functions.ts");
 
+const IDENTITY = {
+  GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.test",
+  GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.test",
+};
+
 let TMP = "";
 let GEN = "";
 
@@ -155,6 +160,120 @@ function runUpdate(root: string, bin: string, log: string, startDir: string): { 
 const readLog = (log: string): string[] =>
   spawnSync("cat", [log], { encoding: "utf8" }).stdout?.split("\n").filter((l) => l !== "") ?? [];
 
+// A channel-capable fixture: origin bare repo + clone with the three
+// channels. Returns { root, log, bin, origin } where root is the clone
+// (DEVENV_ROOT) and channel branches exist per `channels` (branch -> tip
+// commit message helper "chan:<branch>").
+function channelFixture(channels: string[]): { root: string; log: string; bin: string; origin: string } {
+  const origin = tmpPath("origin.git");
+  const root = tmpPath("devenv");
+  const bin = tmpPath("bin");
+  const log = tmpPath("events.log");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(root, { recursive: true });
+
+  const env = { ...process.env, ...IDENTITY, HOME: tmpPath("home") };
+  const run = (args: string[], cwd: string) => {
+    let r = spawnSync("git", args, { cwd, encoding: "utf8", env });
+    if (r.status !== 0) r = spawnSync("git", args, { cwd, encoding: "utf8", env });
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr ?? ""}`);
+  };
+  mkdirSync(join(root, ".devcontainer"), { recursive: true });
+  cpSync(join(ROOT, ".devcontainer", "channel-helpers.bash"), join(root, ".devcontainer", "channel-helpers.bash"));
+  mkdirSync(origin, { recursive: true });
+  run(["init", "-q", "--bare", "-b", "master", origin], origin);
+  // Clone via a fresh dir and move it into place: git refuses to clone
+  // into a non-empty directory, but the fixture needs .devcontainer/ to
+  // pre-exist (the function sources channel-helpers.bash from it).
+  const staging = tmpPath("staging");
+  run(["clone", "-q", origin, staging], TMP);
+  for (const entry of readdirSync(staging)) {
+    renameSync(join(staging, entry), join(root, entry));
+  }
+  rmSync(staging, { recursive: true, force: true });
+  // The channel helper must be TRACKED in the fixture: the function's
+  // dirty-tree refusal fires on any untracked path, and a real devenv
+  // clone has .devcontainer/ committed. All stubs are written before this
+  // commit for the same reason.
+  // Stub git-update: the channel tests assert git/update interactions at
+  // the function's level; the real tool's own suite covers its logic.
+  writeFileSync(
+    join(bin, "git-update"),
+    [
+      "#!/usr/bin/env bash",
+      'echo git-update >> "$DEVENV_UPDATE_LOG"',
+      "exit 0",
+      "",
+    ].join("\n"),
+  );
+  chmodSync(join(bin, "git-update"), 0o755);
+
+  // Stub bootstrap + post-update (same shape as fixtureRoot).
+  writeFileSync(
+    join(root, ".devcontainer", "bootstrap.sh"),
+    [
+      "#!/usr/bin/env bash",
+      'echo "bootstrap:$1" >> "$DEVENV_UPDATE_LOG"',
+      "exit 0",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(root, ".devcontainer", "post-update.bash"),
+    [
+      "#!/usr/bin/env bash",
+      "_DEVENV_POST_UPDATE_LOADED=1",
+      "devenv_post_update() {",
+      '  echo "post-update:$1:$2:$3" >> "$DEVENV_UPDATE_LOG"',
+      "  return 0",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  chmodSync(join(root, ".devcontainer", "bootstrap.sh"), 0o755);
+  run(["add", "-A"], root);
+  run(["commit", "-q", "-m", "fixture: channel helper + stubs"], root);
+  run(["commit", "-q", "--allow-empty", "-m", "master base"], root);
+  run(["push", "-q", "origin", "master"], root);
+  for (const ch of channels) {
+    const branch = ch === "master" ? "master" : `channels/${ch}`;
+    if (ch === "master") continue;
+    run(["checkout", "-q", "-b", branch], root);
+    run(["commit", "-q", "--allow-empty", "-m", `chan:${branch}`], root);
+    run(["push", "-q", "origin", branch], root);
+    run(["checkout", "-q", "master"], root);
+  }
+  // Clean tree on master, all channels pushed.
+  return { root, log, bin, origin };
+}
+
+function runSwitch(
+  root: string, bin: string, log: string, args: string[], startDir: string,
+): { status: number; out: string } {
+  const script = [
+    `source '${GEN}'`,
+    `cd '${startDir}'`,
+    `devenv-update ${args.map((a) => `'${a}'`).join(" ")}; rc=$?`,
+    `echo "cwd-after=$(pwd)"`,
+    "exit $rc",
+  ].join("\n");
+  const r = spawnSync("bash", ["-c", script], {
+    encoding: "utf8",
+    env: {
+      ...process.env, ...IDENTITY,
+      DEVENV_ROOT: root,
+      DEVENV_UPDATE_LOG: log,
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+    },
+  });
+  return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
+}
+
+const currentBranch = (root: string): string =>
+  (spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: root, encoding: "utf8", env: { ...process.env, ...IDENTITY } }).stdout ?? "").trim();
+
+
+
 describe("devenv-update function (runtime sequence)", () => {
   it("runs the full sequence in order: git-update, bootstrap update tasks, post-update scan", () => {
     const { root, log, bin } = fixtureRoot();
@@ -245,124 +364,6 @@ describe("devenv-update function (runtime sequence)", () => {
 // checkout behavior are exercised against real git ancestry.
 
 describe("devenv-update --channel (switching)", () => {
-  const IDENTITY = {
-    GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.test",
-    GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.test",
-  };
-
-  // A channel-capable fixture: origin bare repo + clone with the three
-  // channels. Returns { root, log, bin, origin } where root is the clone
-  // (DEVENV_ROOT) and channel branches exist per `channels` (branch -> tip
-  // commit message helper "chan:<branch>").
-  function channelFixture(channels: string[]): { root: string; log: string; bin: string; origin: string } {
-    const origin = tmpPath("origin.git");
-    const root = tmpPath("devenv");
-    const bin = tmpPath("bin");
-    const log = tmpPath("events.log");
-    mkdirSync(bin, { recursive: true });
-    mkdirSync(root, { recursive: true });
-
-    const env = { ...process.env, ...IDENTITY, HOME: tmpPath("home") };
-    const run = (args: string[], cwd: string) => {
-      let r = spawnSync("git", args, { cwd, encoding: "utf8", env });
-      if (r.status !== 0) r = spawnSync("git", args, { cwd, encoding: "utf8", env });
-      if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr ?? ""}`);
-    };
-    mkdirSync(join(root, ".devcontainer"), { recursive: true });
-    cpSync(join(ROOT, ".devcontainer", "channel-helpers.bash"), join(root, ".devcontainer", "channel-helpers.bash"));
-    mkdirSync(origin, { recursive: true });
-    run(["init", "-q", "--bare", "-b", "master", origin], origin);
-    // Clone via a fresh dir and move it into place: git refuses to clone
-    // into a non-empty directory, but the fixture needs .devcontainer/ to
-    // pre-exist (the function sources channel-helpers.bash from it).
-    const staging = tmpPath("staging");
-    run(["clone", "-q", origin, staging], TMP);
-    for (const entry of readdirSync(staging)) {
-      renameSync(join(staging, entry), join(root, entry));
-    }
-    rmSync(staging, { recursive: true, force: true });
-    // The channel helper must be TRACKED in the fixture: the function's
-    // dirty-tree refusal fires on any untracked path, and a real devenv
-    // clone has .devcontainer/ committed. All stubs are written before this
-    // commit for the same reason.
-    // Stub git-update: the channel tests assert git/update interactions at
-    // the function's level; the real tool's own suite covers its logic.
-    writeFileSync(
-      join(bin, "git-update"),
-      [
-        "#!/usr/bin/env bash",
-        'echo git-update >> "$DEVENV_UPDATE_LOG"',
-        "exit 0",
-        "",
-      ].join("\n"),
-    );
-    chmodSync(join(bin, "git-update"), 0o755);
-
-    // Stub bootstrap + post-update (same shape as fixtureRoot).
-    writeFileSync(
-      join(root, ".devcontainer", "bootstrap.sh"),
-      [
-        "#!/usr/bin/env bash",
-        'echo "bootstrap:$1" >> "$DEVENV_UPDATE_LOG"',
-        "exit 0",
-        "",
-      ].join("\n"),
-    );
-    writeFileSync(
-      join(root, ".devcontainer", "post-update.bash"),
-      [
-        "#!/usr/bin/env bash",
-        "_DEVENV_POST_UPDATE_LOADED=1",
-        "devenv_post_update() {",
-        '  echo "post-update:$1:$2:$3" >> "$DEVENV_UPDATE_LOG"',
-        "  return 0",
-        "}",
-        "",
-      ].join("\n"),
-    );
-    chmodSync(join(root, ".devcontainer", "bootstrap.sh"), 0o755);
-    run(["add", "-A"], root);
-    run(["commit", "-q", "-m", "fixture: channel helper + stubs"], root);
-    run(["commit", "-q", "--allow-empty", "-m", "master base"], root);
-    run(["push", "-q", "origin", "master"], root);
-    for (const ch of channels) {
-      const branch = ch === "master" ? "master" : `channels/${ch}`;
-      if (ch === "master") continue;
-      run(["checkout", "-q", "-b", branch], root);
-      run(["commit", "-q", "--allow-empty", "-m", `chan:${branch}`], root);
-      run(["push", "-q", "origin", branch], root);
-      run(["checkout", "-q", "master"], root);
-    }
-    // Clean tree on master, all channels pushed.
-    return { root, log, bin, origin };
-  }
-
-  function runSwitch(
-    root: string, bin: string, log: string, args: string[], startDir: string,
-  ): { status: number; out: string } {
-    const script = [
-      `source '${GEN}'`,
-      `cd '${startDir}'`,
-      `devenv-update ${args.map((a) => `'${a}'`).join(" ")}; rc=$?`,
-      `echo "cwd-after=$(pwd)"`,
-      "exit $rc",
-    ].join("\n");
-    const r = spawnSync("bash", ["-c", script], {
-      encoding: "utf8",
-      env: {
-        ...process.env, ...IDENTITY,
-        DEVENV_ROOT: root,
-        DEVENV_UPDATE_LOG: log,
-        PATH: `${bin}:${process.env.PATH ?? ""}`,
-      },
-    });
-    return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
-  }
-
-  const currentBranch = (root: string): string =>
-    (spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: root, encoding: "utf8", env: { ...process.env, ...IDENTITY } }).stdout ?? "").trim();
-
-
   it("forward switch (master -> beta): checks out the channel, runs the full update sequence", () => {
     const { root, log, bin } = channelFixture(["beta"]);
     const startDir = tmpPath("start");
@@ -540,5 +541,173 @@ describe("devenv-update --channel (switching)", () => {
     expect(r.out).toContain("unpushed commits");
     expect(currentBranch(root)).toBe("channels/beta");
     expect(readLog(log)).toEqual([]);
+  });
+});
+
+describe("devenv-update --version / --tag (pinning)", () => {
+  // A pin-capable fixture: master with two release tags, v2.0.0 ahead of
+  // v1.0.0 (master itself sits at v2.0.0). Returns { root, log, bin } with
+  // DEVENV_ROOT as the clone; stubs tracked so the dirty-tree guard is quiet.
+  function versionFixture(): { root: string; log: string; bin: string; v1: string; v2: string } {
+    const { root, log, bin } = channelFixture([]);
+    const env = { ...process.env, ...IDENTITY };
+    const tag = (name: string) =>
+      spawnSync("git", ["tag", name], { cwd: root, encoding: "utf8", env });
+    tag("v1.0.0");
+    const v1 = (spawnSync("git", ["rev-parse", "v1.0.0"], { cwd: root, encoding: "utf8", env }).stdout ?? "").trim();
+    // One commit past v1.0.0 becomes v2.0.0 and the branch tip.
+    spawnSync("git", ["commit", "-q", "--allow-empty", "-m", "release 2"], { cwd: root, encoding: "utf8", env });
+    tag("v2.0.0");
+    const v2 = (spawnSync("git", ["rev-parse", "v2.0.0"], { cwd: root, encoding: "utf8", env }).stdout ?? "").trim();
+    return { root, log, bin, v1, v2 };
+  }
+
+  function runPin(
+    root: string, bin: string, log: string, args: string[], startDir: string,
+  ): { status: number; out: string } {
+    const script = [
+      `source '${GEN}'`,
+      `cd '${startDir}'`,
+      `devenv-update ${args.map((a) => `'${a}'`).join(" ")}; rc=$?`,
+      `echo "cwd-after=$(pwd)"`,
+      "exit $rc",
+    ].join("\n");
+    const r = spawnSync("bash", ["-c", script], {
+      encoding: "utf8",
+      env: {
+        ...process.env, ...IDENTITY,
+        DEVENV_ROOT: root,
+        DEVENV_UPDATE_LOG: log,
+        PATH: `${bin}:${process.env.PATH ?? ""}`,
+      },
+    });
+    return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
+  }
+
+  const head = (root: string): string =>
+    (spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8", env: { ...process.env, ...IDENTITY } }).stdout ?? "").trim();
+  const branch = (root: string): string =>
+    (spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: root, encoding: "utf8", env: { ...process.env, ...IDENTITY } }).stdout ?? "").trim();
+
+  it("forward pin (--version v1): detaches at the tag, runs the scan from pre-checkout HEAD", () => {
+    const { root, log, bin, v2 } = versionFixture();
+    const startDir = tmpPath("start");
+    mkdirSync(startDir, { recursive: true });
+    const r = runPin(root, bin, log, ["--version", "v2.0.0"], startDir);
+    // The fixture's master is AT v2.0.0's commit: HEAD is an ancestor
+    // (identical), the forward lane runs, and the scan range is empty.
+    expect(r.status).toBe(0);
+    expect(head(root)).toBe(v2);
+    expect(branch(root)).toBe("HEAD");
+    expect(readLog(log)).toEqual(["bootstrap:run_update_tasks", `post-update:${v2}:HEAD:${v2}`]);
+    expect(r.out).toContain(`cwd-after=${startDir}`);
+  });
+
+  it("forward pin with the bare version number normalizes to the v-prefixed tag", () => {
+    const { root, log, bin } = versionFixture();
+    const startDir = tmpPath("start");
+    mkdirSync(startDir, { recursive: true });
+    // v3 exists ahead of master: a genuine forward move onto the new tag.
+    spawnSync("git", ["commit", "-q", "--allow-empty", "-m", "release 3"], { cwd: root, encoding: "utf8", env: { ...process.env, ...IDENTITY } });
+    spawnSync("git", ["tag", "v3.0.0"], { cwd: root, encoding: "utf8", env: { ...process.env, ...IDENTITY } });
+    const r = runPin(root, bin, log, ["--version", "3.0.0"], startDir);
+    expect(r.status).toBe(0);
+    expect(branch(root)).toBe("HEAD");
+    expect(head(root)).toBe(
+      (spawnSync("git", ["rev-parse", "v3.0.0"], { cwd: root, encoding: "utf8", env: { ...process.env, ...IDENTITY } }).stdout ?? "").trim(),
+    );
+  });
+
+  it("--tag is a synonym for --version", () => {
+    const { root, log, bin, v1 } = versionFixture();
+    const startDir = tmpPath("start");
+    mkdirSync(startDir, { recursive: true });
+    const r = runPin(root, bin, log, ["--tag", "1.0.0"], startDir);
+    expect(r.status).toBe(0);
+    expect(head(root)).toBe(v1);
+    expect(branch(root)).toBe("HEAD");
+  });
+
+  it("backward pin: detaches at the older tag, skips scan/bootstrap, prints the rebuild message", () => {
+    const { root, log, bin, v1 } = versionFixture();
+    const startDir = tmpPath("start");
+    mkdirSync(startDir, { recursive: true });
+    const r = runPin(root, bin, log, ["--version", "v1.0.0"], startDir);
+    expect(r.status).toBe(0);
+    expect(head(root)).toBe(v1);
+    expect(branch(root)).toBe("HEAD");
+    expect(r.out).toContain("Pinned to v1");
+    expect(r.out).toContain("ALWAYS requires a container rebuild");
+    expect(readLog(log)).toEqual([]);
+  });
+
+  it("unknown version: exit 2 with recent-tag hints, nothing moves", () => {
+    const { root, log, bin } = versionFixture();
+    const startDir = tmpPath("start");
+    mkdirSync(startDir, { recursive: true });
+    const before = head(root);
+    const r = runPin(root, bin, log, ["--version", "9.9.9"], startDir);
+    expect(r.status).toBe(2);
+    expect(r.out).toContain("unknown version '9.9.9'");
+    expect(r.out).toContain("recent:");
+    expect(head(root)).toBe(before);
+    expect(branch(root)).toBe("master");
+    expect(readLog(log)).toEqual([]);
+  });
+
+  it("--version with a missing value: usage error, exit 2", () => {
+    const { root, log, bin } = versionFixture();
+    const startDir = tmpPath("start");
+    mkdirSync(startDir, { recursive: true });
+    const r = runPin(root, bin, log, ["--version"], startDir);
+    expect(r.status).toBe(2);
+    expect(r.out).toContain("requires a release version");
+  });
+
+  it("--version with an extra argument: refused, exit 2", () => {
+    const { root, log, bin } = versionFixture();
+    const startDir = tmpPath("start");
+    mkdirSync(startDir, { recursive: true });
+    const r = runPin(root, bin, log, ["--version", "v1", "extra"], startDir);
+    expect(r.status).toBe(2);
+    expect(r.out).toContain("takes exactly one value");
+  });
+
+  it("dirty tree: refused before any mutation, exit 1", () => {
+    const { root, log, bin } = versionFixture();
+    const startDir = tmpPath("start");
+    mkdirSync(startDir, { recursive: true });
+    writeFileSync(join(root, "dirty.txt"), "x");
+    const r = runPin(root, bin, log, ["--version", "v1"], startDir);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("before pinning a version");
+    expect(branch(root)).toBe("master");
+    expect(readLog(log)).toEqual([]);
+  });
+
+  it("plain devenv-update while pinned: refuses with the un-pin pointer, exit 1", () => {
+    const { root, log, bin } = versionFixture();
+    const startDir = tmpPath("start");
+    mkdirSync(startDir, { recursive: true });
+    spawnSync("git", ["checkout", "-q", "--detach", "v1.0.0"], { cwd: root, encoding: "utf8", env: { ...process.env, ...IDENTITY } });
+    const r = runPin(root, bin, log, [], startDir);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("pinned at v1.0.0");
+    expect(r.out).toContain("--channel <name>");
+    expect(readLog(log)).toEqual([]);
+    expect(head(root)).toBe(
+      (spawnSync("git", ["rev-parse", "v1.0.0"], { cwd: root, encoding: "utf8", env: { ...process.env, ...IDENTITY } }).stdout ?? "").trim(),
+    );
+  });
+
+  it("--channel while pinned: returns to the channel (un-pin path works)", () => {
+    const { root, log, bin } = versionFixture();
+    const startDir = tmpPath("start");
+    mkdirSync(startDir, { recursive: true });
+    spawnSync("git", ["checkout", "-q", "--detach", "v1.0.0"], { cwd: root, encoding: "utf8", env: { ...process.env, ...IDENTITY } });
+    const r = runPin(root, bin, log, ["--channel", "master"], startDir);
+    // master's tip is ahead of the pin: a forward move back onto the channel.
+    expect(r.status).toBe(0);
+    expect(branch(root)).toBe("master");
   });
 });

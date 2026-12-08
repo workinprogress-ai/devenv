@@ -11,6 +11,15 @@ cd "$script_folder" || exit 1
 devenv=$(dirname "$script_folder")
 
 CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+
+# A detached HEAD is a version pin (devenv-update --version): there is no
+# upstream to compare against, and offering an update would fail inside
+# git-update. Stay silent with a one-line pointer instead.
+if [ "$CURRENT_BRANCH" = "HEAD" ]; then
+    echo "devenv is pinned to a version ($(git describe --tags 2>/dev/null || echo "unknown")); run 'devenv-update --channel <name>' to return to a channel."
+    exit 0
+fi
+
 LOCAL_HASH=$(git rev-parse "$CURRENT_BRANCH")
 REMOTE_HASH=$(git rev-parse "origin/$CURRENT_BRANCH" 2>/dev/null)
 BASE_HASH=$(git merge-base "$CURRENT_BRANCH" "origin/$CURRENT_BRANCH" 2>/dev/null)

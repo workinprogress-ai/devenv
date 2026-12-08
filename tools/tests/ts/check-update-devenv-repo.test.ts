@@ -490,3 +490,20 @@ describe("check-update-devenv-repo", () => {
     expect(subjects).toContain("consumer note");
   });
 });
+
+describe("check-update-devenv-repo (version pin)", () => {
+  it("detached HEAD (a version pin): prints the pinned notice, no update offer, exit 0", () => {
+    // Detach at the current commit — the shape devenv-update --version leaves.
+    git(["tag", "v1.0.0"], CLONE);
+    git(["checkout", "-q", "--detach", "v1.0.0"], CLONE);
+    // Even with an update available on origin (advanceOrigin moves origin/master
+    // ahead), the pin notice is the only output and the run stays silent about updates.
+    advanceOrigin();
+    const r = runCheck("y");
+    expect(r.status).toBe(0);
+    expect(r.out).toContain("pinned to a version");
+    expect(r.out).toContain("v1.0.0");
+    expect(r.out).not.toContain("Do you want to update?");
+    expect(logContent()).not.toContain("ran");
+  });
+});

@@ -2872,8 +2872,26 @@ Refusals: an unknown channel name, a missing value, or extra arguments exit
 with usage (status 2); uncommitted or untracked changes refuse the switch
 before anything moves (status 1).
 
-See [Channels](./Channels.md) for the full channel model, including running
-multiple channels side by side.
+**Pinning to a version** — pass `--version <v>` (synonym `--tag <v>`; the `v`
+prefix is optional — `8.5.0` and `v8.5.0` name the same tag) to check out a
+release tag instead of riding a channel:
+
+```bash
+devenv-update --version 8.5.0    # pin to the 8.5.0 release
+devenv-update --tag v8.5.0       # same thing
+```
+
+Forward pins (your HEAD is an ancestor of the tag) run the full trailer scan
+and bootstrap like a forward channel switch; backward pins skip the scan and
+require a container rebuild, like a backward channel switch. While pinned the
+HEAD is detached: plain `devenv-update` refuses with an un-pin pointer, the
+shell-start update check prints a pinned notice instead of offering an update,
+and `--channel <name>` returns to a channel at any time. `--version` and
+`--channel` cannot be combined; an unknown version exits 2 with the most
+recent tags as a hint.
+
+See [Channels](./Channels.md) for the full channel model — the pinning model
+and running multiple channels side by side.
 
 ### `devenv-channel-promote`
 

@@ -54,6 +54,28 @@ Both directions fetch first, so the switch always decides against the remote's *
 
 Refusals: unknown channel names and argument misuse exit 2 with usage; uncommitted or untracked changes refuse the switch before anything moves.
 
+## Pinning to a version
+
+`devenv-update --version <v>` (synonym `--tag <v>`) pins the devenv to a release tag instead of riding a channel. The version may be given with or without the `v` prefix — `8.5.0` and `v8.5.0` name the same tag. Tags come from the repo's releases (semantic-release publishes `v*` tags on master; every recent tag is reachable from all channels):
+
+```bash
+devenv-update --version 8.5.0    # pin to the 8.5.0 release
+devenv-update --tag v8.5.0       # same thing
+```
+
+Direction works like a channel switch:
+
+- **Forward** (your HEAD is an ancestor of the tag): the tag is checked out, the new commits' `Devenv-Action` trailers are scanned exactly like a normal update, and bootstrap re-runs — same semantics as a forward channel switch.
+- **Backward** (an older tag, or one that diverged): the tag is checked out and the scan/bootstrap are skipped deliberately (they would describe a downgrade as fresh work); **rebuild the container** (`Dev Containers: Rebuild Container`), same as a backward channel switch.
+
+The pin detaches HEAD from any channel branch. While pinned:
+
+- Plain `devenv-update` refuses with a pointer (there is no upstream to pull) — it never attempts the update.
+- The shell-start update check prints a one-line pinned notice instead of offering an update.
+- `--channel <name>` returns to a channel at any time (the channel branches are untouched by a pin — no reset, nothing lost); `--version <v>` moves the pin to another release.
+
+Refusals: unknown versions exit 2 with the most recent tags as a hint; uncommitted or untracked changes refuse before anything moves; `--version` and `--channel` cannot be combined.
+
 ## Running multiple channels at once
 
 Two channels can run simultaneously as long as the **clone folder names differ** — for example `~/devenv` (master) and `~/devenv-beta` (beta). Each clone is its own dev container with its own sandbox:
