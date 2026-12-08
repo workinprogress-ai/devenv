@@ -140,6 +140,10 @@ export TZ=${bashQuote(tz)}
 export DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE=false
 export DOTNET_USE_POLLING_FILE_WATCHER=true
 
+# Keep the output of processes started by MSBuild tasks (the test console of
+# \`dotnet test\`) on stdout: on an interactive terminal it is otherwise dropped.
+export MSBUILDENSURESTDOUTFORTASKPROCESSES=1
+
 # Core paths
 export DEVENV_ROOT="${root}"
 export devenv="${root}"

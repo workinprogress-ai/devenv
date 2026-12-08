@@ -59,6 +59,14 @@ describe("env-vars step", () => {
     expect(sourced("DIGITALOCEAN_API_TOKEN")).toBe("");
   });
 
+  it("exports MSBUILDENSURESTDOUTFORTASKPROCESSES=1 with its explanatory comment", () => {
+    expect(runStep().status).toBe(0);
+    expect(sourced("MSBUILDENSURESTDOUTFORTASKPROCESSES")).toBe("1");
+    expect(readFileSync(envFile, "utf8")).toContain(
+      "# Keep the output of processes started by MSBuild tasks",
+    );
+  });
+
   it("a seed with quotes and substitutions is stored literally and never executed", () => {
     const hostile = `a"b'c$(touch ${box}/RAN)\`touch ${box}/RAN2\``;
     writeFileSync(join(box, ".setup", "digitalocean_token.txt"), `${hostile}\n`);
