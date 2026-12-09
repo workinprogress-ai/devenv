@@ -88,7 +88,7 @@ If surgical, continue with the workflow below.
 ### 1. Load and parse
 
 - Read the file. Identify all top-level numbered sections (`## 1. Vision`, `## 2. Specification Items`, `## 3. Priority Groups`, etc.).
-- Run `spec-dependency-check <doc>` for the authoritative inventory: `SPEC-NNN` IDs (with their category prefix scheme), the dependency edges between them, and `GROUP-NN` group-order violations — no hand-walking of `Dependencies:` lines.
+- Run `spec-dependency-check <doc>` for the authoritative inventory: item IDs, the dependency edges between them, and `GROUP-NN` group-order violations — no hand-walking of `Dependencies:` lines. The checker matches `SPEC-NNN` headings only, so a document using category prefixes (`FNL-`, `ORD-`, …) reports `no-spec-ids`; fall back to a manual inventory walk of the item headings then, and say so.
 
 ### 2. Interview the user about what changed
 
@@ -160,6 +160,7 @@ If acceptance case files exist for the changed items (`docs/Acceptance/{PREFIX}/
 2. List the affected cases: **stale** (a covered criterion was reworded, split, or removed), **orphaned** (Covers or a Then tag names a retired label), and **uncovered** (a new or split criterion that no case covers).
 3. Draft the case edits — update Covers and tags for splits, drop outcomes for removed criteria, add or extend cases for uncovered criteria — and show them to the user. **Apply them only on the user's approval:** a change to what a test expects is a meaning change, and meaning changes happen in the approved case. Never change a Then outcome automatically.
 4. If a case edit would need behavior the specification does not state, the specification changes first.
+5. Every case edit updates the traceability artifacts in the same change: the case file, its area `Index.md` row, and the item's `Acceptance cases:` line in the specifications document must stay in step (see the guide's [Traceability](../devenv-write-specifications/references/acceptance-cases-guide.md#traceability) section). A case is only added to the index and the specification line when the user approves the case edit.
 
 Items with no case file yet need no action here; mention them if the project already has cases for other items.
 
@@ -167,7 +168,7 @@ Items with no case file yet need no action here; mention them if the project alr
 
 Add cases when they are missing — a criterion no case covers (including new or split criteria from this refinement), or an item with no case file in a project that keeps cases — or when the user asks for specific ones. Follow the [acceptance cases guide](../devenv-write-specifications/references/acceptance-cases-guide.md), or the project's own standard when it has one.
 
-**Missing cases.** Draft them per the guide, one item file at a time, and present each file for approval as a whole.
+**Missing cases.** Draft them per the guide, one item file at a time, and present each file for approval as a whole. A case has these parts, in this order: Summary, Covers, Given, Steps, Then, Evidence — and every case has an Evidence entry stating what a run must capture so a reviewer can see the outcome without rerunning it. The project's own standard governs where it differs (and the guide's [Traceability](../devenv-write-specifications/references/acceptance-cases-guide.md#traceability) section defines the index and link rules). Cases are written only for criteria in the current specification: a request that reaches into a later version ("up to v2") is answered by pointing at that version's refinement pass when it arrives, with no provisional cases for criteria that do not exist yet.
 
 **A case the user describes.** Users often think of specifications in terms of acceptance cases, so a case they describe may really be a specification change. Before writing it, compare it with the item's current criteria and say which of three it is:
 
@@ -182,6 +183,9 @@ When it is unclear which applies, ask rather than assume.
 - Every case belongs to one specification item and covers at least one existing `ACn` of that item; every Covers entry and every Then tag resolves to a label that exists in the item.
 - Every criterion of an item whose case file is touched has at least one case. Criteria still without a case are reported to the user, never silently left.
 - A case that cannot be tied to a criterion is not written.
+- Every case appears in its area `Index.md`, and every area appears in the master `docs/Acceptance/Index.md` (the index rows exist before the file is presented).
+- Every Covers entry links to the covered specification item's heading, the area index links back to the item, and the item's `Acceptance cases:` line lists the covering cases — every link target exists.
+- Every case has an Evidence entry (the project's standard governs if it differs).
 
 ### 5. Write the result
 
@@ -212,6 +216,9 @@ See the stability audit protocol in [`/devenv-write-specifications` § Stability
 - Silently overwriting acceptance criteria
 - Renumbering, moving, or reusing an `ACn` label, or leaving a retired label's number in place as tombstone text
 - Editing the expected outcomes in an acceptance case without the user's approval of the case change
+- Writing a case without an Evidence entry.  If evidence is not possible, document why.
+- Writing provisional cases for a later version's criteria — cases exist only for the current specification
+- Adding, renaming, or removing a case without updating its area `Index.md` and the item's `Acceptance cases:` line in the same change
 - Reflowing IDs (breaks links from blueprints, roadmaps, plans, and issues)
 - Keeping superseded specification items as strikethrough or tombstone text — delete them clean; an ADR holds the why when it matters
 - Rewriting the specifications doc from scratch — that's [`/devenv-write-specifications`](../devenv-write-specifications/SKILL.md), not refine

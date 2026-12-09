@@ -21,7 +21,7 @@ A single specifications doc is the right default. For large initiatives — mult
   ```
 
   In-doc dependencies stay bare (`Depends on: ORD-002`).
-- Acceptance cases follow the item IDs, so each epic's cases land in its own prefix folder (`docs/Acceptance/ORD/ORD-001.md`); no extra convention is needed beyond the unique prefixes.
+- Acceptance cases follow the item IDs, so each epic's cases land in its own prefix folder (`docs/Acceptance/ORD/ORD-001.md`); no extra convention is needed beyond the unique prefixes. Each prefix folder holds its own `Index.md`, and the `docs/Acceptance/Index.md` master index covers every area (see [acceptance-cases-guide.md](acceptance-cases-guide.md)).
 - Each doc has its own `GROUP-NN` priority groups, scoped to that epic. There is no project-wide priority grouping at the specifications layer — cross-epic sequencing is the roadmap's job, see [`/devenv-create-roadmap`](../../devenv-create-roadmap/SKILL.md).
 
 **Process for a multi-doc project:**

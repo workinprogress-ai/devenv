@@ -78,6 +78,8 @@ updated_at_utc: <ISO-8601>
 - **AC1** Given [context], when [action], then [outcome]
 - **AC2** [Additional criterion]
 
+**Acceptance cases:** [TC-…]([case-file]) (added as cases are written — see [acceptance-cases-guide.md](acceptance-cases-guide.md))
+
 **Dependencies:** None
 
 ---
@@ -88,6 +90,8 @@ updated_at_utc: <ISO-8601>
 
 **Acceptance Criteria:**
 - **AC1** [...]
+
+**Acceptance cases:** [TC-…]([case-file])
 
 **Dependencies:** [SPEC-001](#spec-001-title)
 
@@ -101,6 +105,8 @@ updated_at_utc: <ISO-8601>
 
 **Acceptance Criteria:**
 - **AC1** [...]
+
+**Acceptance cases:** [TC-…]([case-file])
 
 **Dependencies:** [SPEC-001](#spec-001-title), [SPEC-002](#spec-002-title)
 

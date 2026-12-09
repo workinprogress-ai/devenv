@@ -1,6 +1,6 @@
 ---
 name: devenv-write-specifications
-description: 'Conduct a structured specifications interview to produce a user-oriented specifications document — built for business-facing authors: the AI does the technical heavy lifting and keeps the user in the loop in plain language. Also handles brainstorming and refinement on an existing Specifications-*.md (pass the file path to resume). USE WHEN the user says "write specifications", "write up specifications", "define the specifications for", "continue authoring specifications", "add more specifications", "I have a new idea", "brainstorm this change", "what if we...", or hands off a system idea that needs functional definition before planning begins. Produces a Specifications-<topic>-NNN.md covering system vision, acceptance-criteria-bearing items with IDs and a dependency graph, prose acceptance cases per item, and stakeholder priority groupings (not a delivery roadmap — use /devenv-create-roadmap). DO NOT USE for known edits to existing specs (use /devenv-refine-specifications), quick clarifications, or code generation.'
+description: 'Conduct a structured specifications interview to produce a user-oriented specifications document — for business-facing authors: the AI does the heavy lifting, the user stays in the loop in plain language. Also handles brainstorming on an existing Specifications-*.md (pass its path). USE WHEN the user says "write specifications", "write up specifications", "define the specifications for", "continue authoring specifications", "add more specifications", "I have a new idea", "brainstorm this change", "what if we...", or hands off a system idea needing functional definition before planning. Produces a Specifications-<topic>-NNN.md with system vision, ACn-labelled items with IDs and a dependency graph, acceptance cases per item (two-way linked and indexed), and stakeholder priority groups (not a delivery roadmap — use /devenv-create-roadmap). DO NOT USE for known edits to existing specs (use /devenv-refine-specifications), quick clarifications, or code generation.'
 argument-hint: '[system name | path-to-existing-notes | issue number]'
 user-invocable: true
 ---
@@ -102,7 +102,7 @@ Track open questions as `Q-001`, `Q-002`, etc. (see [Q-NNN format](../_conventio
 
 **At session end**: update it with the current state.
 
-**When the specifications are complete and approved, and their acceptance cases are approved**: offer to delete it. Do not merge it to the main branch.
+**When the specifications are complete and approved, and their acceptance cases (with their index files and `Acceptance cases:` links) are approved**: offer to delete it. Do not merge it to the main branch.
 
 ## Output File
 
@@ -298,7 +298,6 @@ Each specification item follows the template:
 - Labels are append-only and never reused. While items are still being drafted in chat, number criteria in order; once the specifications document is written, a new criterion takes the next free number, and a number whose criterion is removed is not handed out again (gaps are expected and harmless).
 - Number criteria in the order they appear. Do not renumber after a deletion, and do not move a label to a different criterion.
 
-
 **Good vs. bad:**
 
 - Good: "The system displays order status to the customer."
@@ -446,7 +445,7 @@ After approval, write the file per [Output File](#output-file) rules. Then offer
 
 **When it runs:** after Phase 3 is approved and the specifications file is written, and after the [Stability Audit](#stability-audit-final-convergence-review) has declared stability — criteria that are still moving make cases churn. The user may pause at any item and resume in a later session; record in `session_memory-specifications.md` which items have approved case files and which are outstanding.
 
-**Standard:** follow [acceptance-cases-guide.md](./references/acceptance-cases-guide.md) for the structure, location, and rules. If the project has its own acceptance-case standard (for example `docs/Acceptance/README.md`), that standard governs.
+**Standard:** follow [acceptance-cases-guide.md](./references/acceptance-cases-guide.md) for the structure, location, traceability, and rules. If the project has its own acceptance-case standard (for example `docs/Acceptance/README.md`), that standard governs.
 
 Work through the items in document order. For each item:
 
@@ -456,9 +455,13 @@ Work through the items in document order. For each item:
    - Every Covers entry and every Then tag names an existing label of its own item; a case that cannot be tied to a criterion is not written.
    - Every Then outcome is tagged with an AC ID of its own item and follows from that criterion; outcomes that need judgement are marked *(judgement)*.
    - Steps are user actions through the interface; Given uses named fixtures; the case never describes setup or teardown and never calls an endpoint.
+   - Every case carries the six parts — Summary, Covers, Given, Steps, Then, Evidence — and every case has an Evidence entry saying what a run must capture so a reviewer can see the outcome without rerunning it.
+   - Every Covers entry is a link to the covered specification item's heading, the file opens with a link to its item, and the item's `Acceptance cases:` line in the specifications document lists the covering cases.
+   - Every case has a row in the area `Index.md`, and the area has a row in the master `docs/Acceptance/Index.md`.
 3. **If a case needs behavior the specification does not state, stop.** Raise it as a specification change first: with the user's approval, add or reword the criterion in the specifications document (a new criterion takes the next free `ACn`), then continue the case. Never let the case carry the behavior.
 4. **Present the file and get approval.** An item's file is one review unit, approved as a whole; several items may be presented together, but approval is per file.
 5. **Record the Given names** the file uses in session memory (plain-words fixture names, one name per starting state) so the owner of the test harness can build them. Do not author a fixture catalog.
+6. **Keep the traceability artifacts in step** — the case files, the indexes, and the specification `Acceptance cases:` lines must stay in step: a case is added to all three (or removed from all three) in the same change. When the set grows past a handful of files, prefer regenerating the indexes, Covers links, and `Acceptance cases:` lines with a deterministic script over hand edits (see the guide's [Traceability](./references/acceptance-cases-guide.md#traceability) section); propose the generator's output for approval like any case edit.
 
 #### Phase 4 Checkpoint
 
@@ -606,6 +609,8 @@ Do not declare stability if blocking contradictions remain unresolved. Keep the 
 - **Dropping open questions silently.** Every `Q-NNN` must end as `resolved` or `deferred` with a note.
 - Writing specification items without acceptance criteria.
 - Writing acceptance criteria without `ACn` labels, or renumbering, moving, or reusing a label.
+- Writing a case without an Evidence entry, or with unlinked Covers entries.
+- Adding, renaming, or removing a case without updating its area `Index.md`, the master index, and the item's `Acceptance cases:` line in the same change.
 - Writing the output file before Phase 3 is approved.
 - Merging `session_memory-specifications.md` to the main branch.
 - Conflating priority groupings (this skill's Phase 3) with a delivery roadmap (`/devenv-create-roadmap`) or a plan (`/devenv-plan`).
