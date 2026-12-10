@@ -75,6 +75,20 @@ if ! pgrep -f -- "--session-reaper-watchdog" >/dev/null 2>&1; then
     ( bash "$(readlink -f "${BASH_SOURCE[0]}")" --session-reaper-watchdog </dev/null >/dev/null 2>&1 & )
 fi
 
+# VS Code's agent-host endpoint registry lives under ~/.config, which outlives a
+# container rebuild. A leftover entry whose recorded PID was reused by an
+# unrelated process in the new container is judged alive, so new Copilot chats
+# dial a dead port instead of starting a fresh agent host. Entries written
+# before this container booted can only be stale; newer ones are left alone.
+# Always returns 0 so a clean sweep cannot trip the ERR trap.
+prune_stale_agent_host_entries() {
+    local dir="$HOME/.config/Code/agent-host/local-endpoint/entries"
+    [ -d "$dir" ] || return 0
+    find "$dir" -maxdepth 1 -name '*.json' ! -newer /proc/1 -delete 2>/dev/null || true
+    return 0
+}
+prune_stale_agent_host_entries
+
 # Function to run bootstrap with proper locking
 run_bootstrap() {
     # shellcheck disable=SC2034
