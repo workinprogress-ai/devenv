@@ -76,15 +76,31 @@ The memory repo (the `[ops] memory_repo` target) is the agent's own
 **dedicated repo** — an `agent.*`-class repository, per org, carrying
 the database (`agent/` — INDEX, environments, worklogs, events,
 tools, topology, pipelines, tooling-gaps) and the class registry
-(`envs/`). One pointer resolves everything: the intake resolves the
+(`envs/<app>/<env>/`). One pointer resolves everything: the intake resolves the
 memory repo once and reads its INDEX; the registry is read from the
 same repo. See [memory.md](./memory.md) for the taxonomy and the
 write rules.
 
 ## Registry authority (env classes)
 
-Environment classes resolve from the memory repo's `envs/` registry —
-the authoritative class source, never eyeballed, never assumed from
-cluster-name heuristics. An environment with no registry entry triggers
+Environment classes resolve from the memory repo's `envs/<app>/<env>/`
+registry — the authoritative class source, never eyeballed, never assumed
+from cluster-name heuristics. A deployment with no registry entry triggers
 the guided scan → classify → save flow (see
 [env-classes.md](./env-classes.md)).
+
+## The target and the guard (intake outputs)
+
+- **App and environment.** `ops-orient` lists the apps the cloned repos
+  declare (each infra repo's `app.yaml`); on the manual floor, read each
+  cloned infra repo's `app.yaml` yourself. The session coordination file
+  records the app, the environment, and the infra repo path, and every
+  app-targeting call passes `--infra <path>` (see
+  [env-classes.md](./env-classes.md#the-target-app-environment-context)).
+  Several apps and no stated target: ask which one, never pick.
+- **Guard state.** The 🧠 bootup states whether the command guard is
+  installed (the rule and its file checks live in
+  [env-classes.md](./env-classes.md#preconditions)), asks the user to
+  confirm the session started after the install before the first
+  lower/upper mutation, and tells the user to run `guard-doctor` for the
+  full check.

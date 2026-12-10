@@ -20,11 +20,12 @@ guided scan would benefit from full context.
   per-call approval — the `kube-*` read family, the raw `kubectl`
   read grammar, `terraform-plan`, repo archaeology (`git log/show`,
   pipeline status and history), file reads across every cloned repo,
-  `ops-orient`, `env-scan` (scan mode), web lookups for upstream
-  documentation. The mutation matrix's read-only row: direct, in bulk.
+  `ops-orient`, `env-scan` (scan mode; every app-targeting call passes
+  `--infra`), web lookups for upstream documentation. The mutation matrix's read-only row: direct, in bulk.
 - **Write latitude (the exploration ruling)**: database writes are
   un-gated during exploration — memory writes, INDEX updates,
-  worklog appends, `env-scan --save`, registry saves. The user
+  worklog appends, `env-scan --save`, registry saves (under
+  `envs/<app>/<env>/`). The user
   reviews at the persist gate: the closeout asks the one final
   question and the `local-repo-persist-changes` engine turns the
   writes into a reviewable PR — the human reviews memory the same

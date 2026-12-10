@@ -344,7 +344,7 @@ provider keys. `[ops]` is read at runtime via `config-read ops <key>`:
 ```ini
 [ops]
 # The agent repo (agent.* class): the database (agent/ root — INDEX,
-# worklogs, events, tools) + the envs/ registry (owner/repo).
+# worklogs, events, tools) + the envs/<app>/<env>/ registry (owner/repo).
 memory_repo=agent.<name>
 # Tool repositories in the operate toolbox (owner/repo, comma-separated);
 # tool.ops is the hub that knows the rest (hub-and-spoke).
@@ -367,7 +367,7 @@ approved workspace structure — future skills slot in by creating their
 own namespace directory, no coordination needed. The directory is
 gitignored by the devenv repo; its lifetime is the workspace, not any
 repo. The ops skill's local home is
-`.local-memory/skills/devenv-operate/envs/local/` (the two-home memory
+`.local-memory/skills/devenv-operate/envs/<app>/local/` (the two-home memory
 split: local-class work memory stays local; deployed-class work history
 lands in the `[ops]` memory repo). A fork inherits the structure as-is —
 the namespace rule is what keeps it collision-free.

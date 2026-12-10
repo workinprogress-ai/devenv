@@ -27,10 +27,12 @@ not responding — find out why", and this lane owns it.
 
 The `kube-*` read family is the default lane: `kube-list-pods`,
 `kube-logs`, `kube-pod-select`, `kube-deployment-select`,
-`kube-set-context`, `kube-events`, `kube-describe`, `kube-top`,
+`kube-events`, `kube-describe`, `kube-top`,
 `kube-rollout` (status/history only). Raw `kubectl` read verbs are open
-through the curated grammar (`kubectl get/describe/logs/top/events/config`);
-mutating verbs route to the confirm-guarded family. Note the mutating
+through the curated grammar (`kubectl get/describe/logs/top/events`);
+mutating verbs route to the confirm-guarded family. Every call names its
+target with `--context <kubecontext>` from the registry entry (never the
+active kubeconfig context); `kubectl config` is not an open read. Note the mutating
 surface adjacent to diagnosis: `kube-pod-exec` (arbitrary execution
 inside a target — see the Mutation Lane's privileged-surface rules),
 `kube-forward-ports` / `kube-intercept` (traffic rerouting — ladder

@@ -53,7 +53,23 @@ standard reset.
 ## Working with a cluster
 
 - `kube-set-context` lists/switches contexts — k3d contexts appear as
-  `k3d-<cluster>` and are selected like any other context.
+  `k3d-<cluster>` and are selected like any other context. It rewrites the
+  kubeconfig's current context, so every later `kube-*` call that names no
+  context follows the switch.
+- Every `kube-*` wrapper takes `--context NAME` and applies it to every kubectl
+  call it makes, name resolution and listing included (`kube-intercept` also
+  passes it to `telepresence connect` and `telepresence helm install`, and with
+  `--context` it attaches only to a daemon that reports that same context —
+  otherwise it refuses before anything mutates the cluster and names the quit-and-retry
+  step, which ends the daemons of the user's own session). Name the context on each call instead of
+  relying on the active one: `kube-logs --context k3d-smoke -n prod myapp`. The
+  flag goes before the resource word (some wrappers also accept the spaced
+  `--context NAME` form directly after it); a `--context` among the arguments forwarded to the final
+  kubectl call is refused as usage (it would target a different cluster than
+  the resolution did), while one after the command in `kube-pod-exec` or
+  `kube-pod-console` belongs to that command. `kube-set-context` takes no
+  `--context`, since it is the switcher. Confirmation prompts for scale, restart
+  and delete name the context actually targeted.
 - `k9s` opens the terminal dashboard over the current context; point it at any
   context directly with `k9s --context k3d-smoke` (or `kube-set-context` first).
   Launching k9s from a non-interactive shell (script, agent) traps the terminal

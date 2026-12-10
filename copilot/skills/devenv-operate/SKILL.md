@@ -69,7 +69,7 @@ phases may come back here (see [Plan-Following and Consult](#plan-following-and-
 
 ## Core Principles
 
-- **Registry authority.** Environment classes resolve from the memory repo's `envs/` registry — the authoritative source. Never eyeballed, never assumed from cluster names. No registry entry → the guided scan → classify → save flow, which is a discovery lane, not a mutation lane.
+- **Registry authority.** Environment classes resolve from the memory repo's `envs/<app>/<env>/` registry — the authoritative source. Never eyeballed, never assumed from cluster names. No registry entry → the guided scan → classify → save flow, which is a discovery lane, not a mutation lane.
 - **Facts at runtime, principles at design time (the riskiest domain).** The skill discovers tools and environments at runtime but never discovers *permissions*: risk classes, the mutation matrix, the ladder, and tier governance are fixed by this fork-shared ruleset. Facts constrain to principles, never the reverse.
 - **Every command resolves through the oracle.** `command-tier NAME` before judgment; unknown is a stop, never a default tier. Restricted licenses are checked against this session (`devenv-operate` in the license or not for us). Prohibited routes are read from the answer, never invented. See [caution vocabulary](./references/caution-vocabulary.md).
 - **The mutation matrix is the law, not a suggestion.** Class × risk determines direct / confirm / ladder (see [env-classes](./references/env-classes.md)). The ladder exists because upper-class mistakes are customer incidents.
@@ -143,7 +143,7 @@ never backticks when the location is known.
 
 1. **Navigate**: read the [caution vocabulary](./references/caution-vocabulary.md), [discovery intake](./references/discovery-intake.md), and [env-classes](./references/env-classes.md) contracts.
 2. **Observe**: run the intake — `ops-orient` if present, else the manual floor (`config-read ops memory_repo` / `config-read ops tool_repos` + manifest reads). **Read the memory INDEX.md** (the team home's, and the local home's when working local-class): it is the entry point to everything the skill already knows — environment facts, tool quirks, worklog history. A session that skips it re-learns from zero what a prior session already paid for; stale-flagged subjects re-verify before trusting. **Read Agent-Instructions.md right after the INDEX** — the org's operating contract; defer to it on every structure question (invariants win; structure defers — see [memory](./references/memory.md)). Land the toolbox map and the INDEX digest in the session coordination file (the workspace's session-record convention — durable across context compaction; see [memory](./references/memory.md) for what lands where).
-3. **Question**: resolve the session's target — which environment (class from the registry), what question or symptom. An unregistered environment starts the guided scan, not a mutation.
+3. **Question**: resolve the session's target — which app (its infra repo, passed as `--infra`) and environment (class and `kubecontext` from the registry), what question or symptom. An unregistered deployment starts the guided scan, not a mutation. State whether the command guard is installed and ask the user to confirm the session started after the install (before the first lower/upper mutation); with it off, lower/upper mutation refuses (see [env-classes](./references/env-classes.md#preconditions)).
 
 Only after intake does diagnosis or mutation work begin.
 
@@ -192,6 +192,8 @@ the guarded ones); (4) re-invoke the deploy with `--ack-manual <id>`
 per completed action — the ack records executor identity (`human` or
 `licensed-frame`) in the record. Never ack an action you did not
 actually perform; never let an instruction's script bypass the matrix.
+
+Targeting: every `kube-*` call carries `--context <kubecontext>` from the registry; images change through `srs` only (see [env-classes](./references/env-classes.md#the-target-app-environment-context)).
 
 Unknown command at any point: stop, resolve the declaration (census-gap
 lane), apply the matrix only to declared tiers.
@@ -323,7 +325,7 @@ protocol updates land through the same write rules (PR lane; see
 ## Memory and Wrap-Up
 
 - Memory has two homes, split by class (see [memory](./references/memory.md)):
-  local-class work memory → `<DEVENV_ROOT>/.local-memory/skills/devenv-operate/envs/local/`
+  local-class work memory → `<DEVENV_ROOT>/.local-memory/skills/devenv-operate/envs/<app>/local/`
   (never pushed); deployed-class work history + durable knowledge → the
   agent repo's `agent/` (the team home — an `agent.*`-class repo
   resolved from `[ops] memory_repo`). Worklog entries are append-only

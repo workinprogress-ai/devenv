@@ -27,7 +27,7 @@ future self is the audience.
 |---|---|---|
 | Deployed-environment work history (staging/production) | lower / upper | the **team home** — the agent repo's `agent/` (resolved from `[ops] memory_repo`) |
 | Cross-environment durable knowledge (topology, tools, pipelines, events, tooling gaps) | all | the **team home** (agent-owned, human-reviewed) |
-| Local-environment work memory | local | the **local home** — `<DEVENV_ROOT>/.local-memory/skills/devenv-operate/envs/local/` (never pushed; gitignored) |
+| Local-environment work memory | local | the **local home** — `<DEVENV_ROOT>/.local-memory/skills/devenv-operate/envs/<app>/local/` (never pushed; gitignored) |
 
 The split's point: local-class learnings (scratch clusters, dev
 experiments, throwaway state) never pollute team memory, while
@@ -44,7 +44,7 @@ The **local home's structure is workspace DNA** (documented in the
 devenv's Bootstrap-Customization): `.local-memory/skills/<skill-name>/`
 — skill-namespaced so future skills slot in without collision.
 Operate's local memory lives at
-`.local-memory/skills/devenv-operate/envs/local/`.
+`.local-memory/skills/devenv-operate/envs/<app>/local/`.
 
 ## The org's operating contract (Agent-Instructions.md)
 
@@ -96,14 +96,14 @@ conflict is surfaced to the user — structure defers, safety never.
     issues.md                         the issue-status ledger — one row
                                       per issue operate filed or adopted
                                       (see the issue lane)
-  envs/                               the class registry (config.json
-                                      per env — the agent's classification
+  envs/<app>/<env>/                   the class registry (config.json
+                                      per deployment — the agent's classification
                                       judgment; the deployed-state record
                                       owner is separate — resolved from the
                                       org's own tooling, never named here)
 
 <local home>/.local-memory/skills/devenv-operate/
-  envs/local/                         the local env's worklog + learnings
+  envs/<app>/local/                   the local env's worklog + learnings
   INDEX.md                            the local mirror's entry point
 ```
 
