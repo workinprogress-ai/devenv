@@ -407,6 +407,14 @@ describe("command-tier CLI", () => {
     expect(r.out.trim()).toBe("read-only\tcurated\tcurl\tegress");
   });
 
+  it("declares logcli as a read-only, egress-marked curated command", () => {
+    const r = run(["logcli"]);
+    expect(r.status).toBe(0);
+    expect(r.out.trim()).toBe("read-only\tcurated\tlogcli\tegress");
+    const form = run(["logcli", "--", "query", "{app=\"x\"}"]);
+    expect(form.out.trim()).toBe("read-only\tcurated\tlogcli\tegress");
+  });
+
   it("a reader failure exits 6, distinct from unknown (exit 1)", () => {
     const scratch = mkdtempSync(join(tmpdir(), "tier-reader-"));
     try {

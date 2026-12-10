@@ -104,6 +104,7 @@ export function reposRoot(explicit?: string): string | null {
  * shared tier vocabulary, or missing required fields) is WARNED on stderr
  * and treated as absent — one bad repo never bricks the layer, and an
  * invalid entry is never resolved (it would print `undefined` as a tier).
+ * A comment-only or empty manifest declares nothing yet: absent, silently.
  * Returns null when the repo is not cloned, has no manifest, or the
  * manifest is invalid — unknown, never defaulted, never a crash.
  */
@@ -119,7 +120,11 @@ export function readRepoManifest(repoDir: string, reposRootDir?: string): RepoMa
     warnInvalid(path, `unparseable YAML: ${(err as Error).message.split("\n")[0]}`);
     return null;
   }
-  if (parsed === null || typeof parsed !== "object" || !Array.isArray(parsed.executables)) {
+  // A comment-only (or empty) manifest parses to nothing: a repo that has not declared any
+  // executables yet, e.g. a template's placeholder. That is absence, not a malformed
+  // manifest, so it stays silent; every other bad shape below still warns.
+  if (parsed === undefined || parsed === null) return null;
+  if (typeof parsed !== "object" || !Array.isArray(parsed.executables)) {
     warnInvalid(path, "no executables list");
     return null;
   }

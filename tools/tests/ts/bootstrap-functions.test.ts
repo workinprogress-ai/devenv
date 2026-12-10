@@ -495,6 +495,10 @@ describe("bootstrap: entry path", () => {
     expect(src(join(PROVISION, "apt-packages.ts"))).toContain('"fzf"');
   });
 
+  it("the OS package set installs unzip (the logcli release is a zip)", () => {
+    expect(src(join(PROVISION, "apt-packages.ts"))).toContain('"unzip"');
+  });
+
   it("the OS package set no longer installs bats (no suite runs it)", () => {
     expect(src(join(PROVISION, "apt-packages.ts"))).not.toContain('"bats"');
   });

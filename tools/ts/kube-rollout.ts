@@ -9,7 +9,7 @@ import { errorMessage } from "../lib/core/logging.ts";
 import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { logError } from "../lib/core/logging.ts";
-import { listDeployments, resolveNamespace, spawnKubectlInherit } from "../lib/domain/kube/kube.ts";
+import { applyKubeContext, listDeployments, resolveNamespace, spawnKubectlInherit } from "../lib/domain/kube/kube.ts";
 
 assertNodeFloor();
 
@@ -26,6 +26,7 @@ Read-only by design: restart and undo are mutations and stay out of this
 wrapper.
 
 Options:
+  --context NAME         Kubernetes context for every kubectl call (default: the active context)
   -n, --namespace NS     Namespace (flag > KUBE_NAMESPACE env > partial match >
                          current-context default)
 ${usageCommonFlags({ noDryRun: true, noDevenv: true })}`);
@@ -36,7 +37,7 @@ ${usageCommonFlags({ noDryRun: true, noDevenv: true })}`);
 // words (subcommand + name), then optionally one namespace option directly
 // after (the family form), then everything after is forwarded verbatim.
 function splitRollout(argv: string[]): { head: string[]; rest: string[] } {
-  const valueFlags = ["-n", "--namespace"];
+  const valueFlags = ["-n", "--namespace", "--context"];
   const head: string[] = [];
   let i = 0;
   while (i < argv.length) {
@@ -85,9 +86,13 @@ try {
     version: "1.0.0",
     argv: head,
     noDryRun: true,
-    options: { namespace: { type: "string", short: "n" } },
+    options: {
+      namespace: { type: "string", short: "n" },
+      context: { type: "string" },
+    },
   });
   if (cli.common.help) usage();
+  applyKubeContext(cli.values["context"], forwarded);
   sub = cli.positionals[0] ?? "";
   namePart = cli.positionals[1] ?? "";
   nsInput = (cli.values["namespace"] as string | undefined) ?? "";

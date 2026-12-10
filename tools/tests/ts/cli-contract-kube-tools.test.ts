@@ -252,3 +252,109 @@ describe("non-forwarding tools reject stray options", () => {
     expect(kubectlCalls()).toEqual([]);
   });
 });
+
+// Every wrapper takes the explicit --context and every kubectl call it makes carries it
+// (resolution and listing included), so the registry's kubecontext, not the ambient one, is targeted.
+const CONTEXT_CASES: Array<[string, string[]]> = [
+  ["kube-list-pods", ["--context", "ctxA", "-n", "prod"]],
+  ["kube-pod-select", ["--context", "ctxA", "-n", "prod", "myapp"]],
+  ["kube-deployment-select", ["--context", "ctxA", "-n", "prod", "myapp"]],
+  ["kube-logs", ["--context", "ctxA", "-n", "prod", "myapp"]],
+  ["kube-pod-exec", ["--context", "ctxA", "-n", "prod", "myapp", "ls"]],
+  ["kube-pod-console", ["--context", "ctxA", "-n", "prod", "myapp", "ls"]],
+  ["kube-describe", ["--context", "ctxA", "-n", "prod", "myapp"]],
+  ["kube-events", ["--context", "ctxA", "-n", "prod", "myapp"]],
+  ["kube-rollout", ["--context", "ctxA", "-n", "prod", "status", "myapp"]],
+  ["kube-top", ["--context", "ctxA", "pods", "-n", "prod"]],
+  ["kube-pod-delete", ["--context", "ctxA", "-n", "prod", "myapp", "--yes"]],
+  ["kube-pod-restart", ["--context", "ctxA", "-n", "prod", "myapp", "--yes"]],
+  ["kube-pod-scale", ["--context", "ctxA", "-n", "prod", "myapp", "2", "--yes"]],
+];
+
+describe.each(CONTEXT_CASES)("%s --context", (tool, args) => {
+  it("puts --context on every kubectl call, including resolution", () => {
+    const r = run(tool, args);
+    const calls = kubectlCalls();
+    expect(calls.length, r.stderr).toBeGreaterThan(1);
+    for (const c of calls) expect(c).toMatch(/ --context ctxA( |$)/);
+  });
+
+  it("adds no --context when the flag is not given", () => {
+    const withoutFlag = args.filter((a, i) => a !== "--context" && args[i - 1] !== "--context");
+    run(tool, withoutFlag);
+    const calls = kubectlCalls();
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) expect(c).not.toContain("--context");
+  });
+
+  it("accepts the --context=NAME form", () => {
+    const attached = args.flatMap((a, i) => (a === "--context" ? [`--context=${args[i + 1]}`] : args[i - 1] === "--context" ? [] : [a]));
+    run(tool, attached);
+    const calls = kubectlCalls();
+    expect(calls.length).toBeGreaterThan(1);
+    for (const c of calls) expect(c).toMatch(/ --context ctxA( |$)/);
+  });
+});
+
+describe("--context edge cases", () => {
+  it("destructive confirm lines name the explicit context", () => {
+    const r = run("kube-pod-scale", ["--context", "ctxA", "-n", "prod", "myapp", "2", "--yes"]);
+    expect(r.stdout).toContain("(context ctxA)");
+  });
+
+  it("--context after the pod word still belongs to the wrapper", () => {
+    run("kube-pod-exec", ["myapp", "--context", "ctxA", "-n", "prod", "ls"]);
+    expect(kubectlCalls().some((c) => c === "kubectl exec myapp-1 -n prod --context ctxA -- ls")).toBe(true);
+  });
+
+  it("a --context after the command word reaches the pod command, not kubectl", () => {
+    run("kube-pod-exec", ["-n", "prod", "myapp", "mytool", "--context", "inner"]);
+    const exec = kubectlCalls().filter((c) => c.startsWith("kubectl exec"));
+    expect(exec).toEqual(["kubectl exec myapp-1 -n prod -- mytool --context inner"]);
+  });
+
+  it.each(["kube-logs", "kube-describe", "kube-events", "kube-rollout", "kube-top"])(
+    "%s refuses a --context forwarded to the final kubectl call (exit 2, no kubectl call)",
+    (tool) => {
+      const word = tool === "kube-rollout" ? ["status", "myapp"] : tool === "kube-top" ? ["pods"] : ["myapp"];
+      // A --context right after the resource word is the wrapper's own; one behind another kubectl option is forwarded.
+      const r = run(tool, ["-n", "prod", ...word, "-o", "wide", "--context", "other"]);
+      expect(r.status).toBe(EXIT_MISUSE);
+      expect(r.stderr + r.stdout).toContain("--context");
+      expect(kubectlCalls()).toEqual([]);
+    },
+  );
+
+  it("an empty --context value is misuse", () => {
+    const r = run("kube-list-pods", ["--context", "", "-n", "prod"]);
+    expect(r.status).toBe(EXIT_MISUSE);
+    expect(kubectlCalls()).toEqual([]);
+  });
+});
+
+describe("long-running tools carry --context too", () => {
+  /** Run a tool that stays alive by design until the bounded timeout stops it. */
+  function runBounded(tool: string, args: string[]): void {
+    spawnSync("node", [toolScript(tool), ...args], {
+      cwd: TMP,
+      encoding: "utf8",
+      input: "",
+      timeout: 4_000,
+      env: {
+        ...procEnv,
+        DEVENV_ROOT: join(TMP, "devenv-root"),
+        DEVENV_ROOT_SET: "1",
+        KUBE_NO_INTERACTIVE: "1",
+        PATH: pathWithStubs(join(TMP, "bin")),
+      },
+    });
+  }
+
+  it("kube-forward-ports: the port-forward child and its resolution calls target the explicit context", () => {
+    runBounded("kube-forward-ports", ["--context", "ctxA", "-n", "prod", "myapp=8080"]);
+    const calls = kubectlCalls();
+    expect(calls.some((c) => c.startsWith("kubectl port-forward -n prod myapp-1 8080:8080 --context ctxA"))).toBe(true);
+    for (const c of calls) expect(c).toMatch(/ --context ctxA( |$)/);
+  });
+});
+

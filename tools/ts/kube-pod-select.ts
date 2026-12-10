@@ -10,7 +10,7 @@ import { EXIT_CONFLICT, EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit
 import { logError } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { select } from "../lib/ui/prompts.ts";
-import { kubeInteractive, listPods, resolveNamespace } from "../lib/domain/kube/kube.ts";
+import { applyKubeContext, kubeInteractive, listPods, resolveNamespace } from "../lib/domain/kube/kube.ts";
 
 assertNodeFloor();
 
@@ -22,6 +22,7 @@ when several match. Prints the selected pod name.
 
 Options:
 ${usageCommonFlags({ noDryRun: true, noDevenv: true })}
+  --context NAME         Kubernetes context for every kubectl call (default: the active context)
   -n, --namespace NS     Namespace (flag > KUBE_NAMESPACE env > partial match >
                          current-context default)
 
@@ -41,9 +42,11 @@ try {
     options: {
       namespace: { type: "string" },
       n: { type: "string" },
+      context: { type: "string" },
     },
   });
   if (cli.common.help) usage();
+  applyKubeContext(cli.values["context"]);
   nsInput = (cli.values.namespace as string | undefined) ?? (cli.values.n as string | undefined) ?? "";
   filter = cli.positionals[0] ?? "";
   header = cli.positionals[1] ?? "";

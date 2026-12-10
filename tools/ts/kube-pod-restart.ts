@@ -11,7 +11,7 @@ import { logError } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { confirm } from "../lib/ui/prompts.ts";
 import {
-  KUBE_CONFIRM_DECLINED_STATUS,
+  applyKubeContext, KUBE_CONFIRM_DECLINED_STATUS,
   currentContext,
   listDeployments,
   resolveNamespace,
@@ -28,6 +28,7 @@ or multiple matches so a partial name can never restart an unintended workload.
 
 Options:
 ${usageCommonFlags({ noDryRun: true, noDevenv: true })}
+  --context NAME         Kubernetes context for every kubectl call (default: the active context)
   -n, --namespace NS     Namespace`);
   process.exit(0);
 }
@@ -44,10 +45,12 @@ try {
     options: {
       namespace: { type: "string" },
       n: { type: "string" },
+      context: { type: "string" },
       yes: { type: "boolean", default: false },
     },
   });
   if (cli.common.help) usage();
+  applyKubeContext(cli.values["context"]);
   depPart = cli.positionals[0] ?? "";
   nsInput = (cli.values.namespace as string | undefined) ?? (cli.values.n as string | undefined) ?? "";
   assumeYes = cli.values["yes"] === true;

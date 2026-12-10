@@ -86,7 +86,7 @@ beforeEach(() => {
       // Single-quoted JSON with a conditional namespace fragment: the
       // var-set case splices ', "namespace": "<value>"' before the closing
       // brace (validated both ways — unset renders the original shape).
-      '    status) if [[ -n "${TP_DISCONNECTED:-}" ]]; then echo \'{"user_daemon": {"status": "Not connected"}}\'; elif [[ -n "${TP_DAEMON_NS:-}" ]]; then echo \'{"user_daemon": {"status": "Connected", "namespace": "\'"$TP_DAEMON_NS"\'"}}\'; else echo \'{"user_daemon": {"status": "Connected"}}\'; fi ;;',
+      '    status) if [[ -n "${TP_DISCONNECTED:-}" ]]; then echo \'{"user_daemon": {"status": "Not connected"}}\'; else extra=""; [[ -n "${TP_DAEMON_NS:-}" ]] && extra="$extra, \\"namespace\\": \\"$TP_DAEMON_NS\\""; [[ -n "${TP_DAEMON_CTX:-}" ]] && extra="$extra, \\"kubernetes_context\\": \\"$TP_DAEMON_CTX\\""; echo "{\\"user_daemon\\": {\\"status\\": \\"Connected\\"$extra}}"; fi ;;',
       "    *) exit 0 ;;",
       "esac",
       "",
@@ -321,6 +321,26 @@ describe("kube-intercept daemon-namespace alignment", () => {
     expect(callsContain("--port 8080:http")).toBe(true);
   });
 
+  it("the daemon connect and every kubectl call carry an explicit --context", () => {
+    spawnSync("node", [toolScript("kube-intercept"), "--context", "ctxA", "-n", "web", "api=8080"], {
+      encoding: "utf8",
+      env: env({ TP_DISCONNECTED: "1", STUB_KUBECTL_DEPLOYS: "api-1" }),
+      timeout: 10_000,
+    });
+    expect(callsContain("telepresence connect --namespace web --context ctxA")).toBe(true);
+    expect(kubectlArgvContains("kubectl get deployments -n web -o json --context ctxA")).toBe(true);
+    // The traffic-manager probe and the deployment resolution carry it too.
+    expect(kubectlArgvContains("kubectl get deployment traffic-manager -n ambassador --no-headers --context ctxA")).toBe(true);
+    expect(kubectlArgvContains("--context ctxA")).toBe(true);
+  });
+
+  it("a refused attach has no side effects: the traffic-manager step never runs", () => {
+    const r = runIntercept(["--context", "ctxA", "-n", "web", "api=8080"], { TP_DAEMON_NS: "web", TP_DAEMON_CTX: "ctxB", STUB_KUBECTL_DEPLOYS: "api-1" });
+    expect(r.status).not.toBe(0);
+    expect(callsContain("telepresence helm install")).toBe(false);
+    expect(kubectlArgvContains("traffic-manager")).toBe(false);
+  });
+
   it("attaching to a daemon connected in another namespace refuses with the actionable fix", () => {
     // TP_DAEMON_NS makes the stub's status JSON report the daemon's
     // namespace; a mismatch must refuse before any intercept runs, naming
@@ -336,9 +356,63 @@ describe("kube-intercept daemon-namespace alignment", () => {
     expect(callsContain("telepresence intercept")).toBe(false);
   });
 
+  it("the namespace-mismatch retry hint keeps an explicit --context", () => {
+    const r = runIntercept(["--context", "ctx-a", "-n", "web", "api=8080"], {
+      TP_DAEMON_NS: "default",
+      TP_DAEMON_CTX: "ctx-a",
+      STUB_KUBECTL_DEPLOYS: "api-1",
+    });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("kube-intercept --context ctx-a -n <ns>");
+  });
+
   it("attaching to a daemon connected in the target namespace proceeds", () => {
     const r = runIntercept(["-n", "web", "api=8080"], {
       TP_DAEMON_NS: "web",
+      STUB_KUBECTL_DEPLOYS: "api-1",
+    });
+    expect(r.status).toBe(0);
+    expect(callsContain("telepresence intercept api")).toBe(true);
+  });
+});
+
+describe("kube-intercept explicit --context on every cluster-targeting telepresence call", () => {
+  it("the traffic-manager install carries the context", () => {
+    // The default stub has no traffic-manager, so the install path runs.
+    runIntercept(["--context", "ctxA", "-n", "web", "api=8080"], { TP_DAEMON_NS: "web", TP_DAEMON_CTX: "ctxA", STUB_KUBECTL_DEPLOYS: "api-1" });
+    expect(callsContain("telepresence helm install --context ctxA")).toBe(true);
+  });
+
+  it("without --context the install carries none", () => {
+    runIntercept(["-n", "web", "api=8080"], { TP_DAEMON_NS: "web", STUB_KUBECTL_DEPLOYS: "api-1" });
+    expect(callsContain("telepresence helm install")).toBe(true);
+    expect(callsContain("telepresence helm install --context")).toBe(false);
+  });
+
+  it("attaching to a daemon connected to another context refuses before any intercept runs", () => {
+    const r = runIntercept(["--context", "ctxA", "-n", "web", "api=8080"], {
+      TP_DAEMON_NS: "web",
+      TP_DAEMON_CTX: "ctxB",
+      STUB_KUBECTL_DEPLOYS: "api-1",
+    });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("connected to context 'ctxB'");
+    expect(r.out).toContain("'ctxA'");
+    expect(r.out).toContain("telepresence quit --stop-daemons");
+    expect(callsContain("telepresence intercept")).toBe(false);
+  });
+
+  it("a daemon that does not report its context cannot be confirmed, so it refuses too", () => {
+    const r = runIntercept(["--context", "ctxA", "-n", "web", "api=8080"], { TP_DAEMON_NS: "web", STUB_KUBECTL_DEPLOYS: "api-1" });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("cannot be confirmed");
+    expect(callsContain("telepresence intercept")).toBe(false);
+  });
+
+  it("attaching to a daemon connected to the named context proceeds", () => {
+    const r = runIntercept(["--context", "ctxA", "-n", "web", "api=8080"], {
+      TP_DAEMON_NS: "web",
+      TP_DAEMON_CTX: "ctxA",
       STUB_KUBECTL_DEPLOYS: "api-1",
     });
     expect(r.status).toBe(0);

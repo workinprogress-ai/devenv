@@ -4,7 +4,7 @@
 // via kube-pod-select; forwards run in parallel and reconnect until
 // interrupted. SIGINT/SIGTERM stops all forwards cleanly.
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { EXIT_CONFLICT, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
@@ -12,7 +12,7 @@ import { errorMessage } from "../lib/core/logging.ts";
 import { logError } from "../lib/core/logging.ts";
 import { EXIT_GENERAL_ERROR } from "../lib/core/exit-codes.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
-import { listPods, resolveNamespace } from "../lib/domain/kube/kube.ts";
+import { applyKubeContext, listPods, resolveNamespace, spawnKubectlStream } from "../lib/domain/kube/kube.ts";
 
 assertNodeFloor();
 
@@ -27,6 +27,7 @@ Pods are resolved via kube-pod-select (auto-select on a unique match).
 All forwards run in parallel and reconnect when they die until interrupted.
 
 Options:
+  --context NAME       Kubernetes context for every kubectl call (default: the active context)
   -n, --namespace NS   Namespace
 ${usageCommonFlags({ noDryRun: true })}`);
   process.exit(status);
@@ -42,9 +43,11 @@ try {
     noDryRun: true,
     options: {
       namespace: { type: "string", short: "n" },
+      context: { type: "string" },
     },
   });
   if (cli.common.help) usage();
+  applyKubeContext(cli.values["context"]);
   nsInput = (cli.values["namespace"] as string | undefined) ?? "";
   mappingsRaw = [...cli.positionals];
 } catch (err) {
@@ -154,7 +157,7 @@ for (const mapping of mappings) {
 console.log("Starting port-forwards...");
 let terminated = false;
 
-const children: ReturnType<typeof spawn>[] = [];
+const children: ReturnType<typeof spawnKubectlStream>[] = [];
 
 function cleanup(): void {
   console.error("\nStopping all port-forwards...");
@@ -172,9 +175,7 @@ for (const f of forwards) {
   const runOnce = (): void => {
     if (terminated) return;
     console.log(`[${label}] Starting port-forward...`);
-    const child = spawn("kubectl", ["port-forward", "-n", ns, f.pod, `${f.localPort}:${f.podPort}`], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const child = spawnKubectlStream(["port-forward", "-n", ns, f.pod, `${f.localPort}:${f.podPort}`]);
     children.push(child);
     child.stdout?.on("data", (d: Buffer) => process.stdout.write(`[${label}] ${d.toString()}`));
     child.stderr?.on("data", (d: Buffer) => process.stdout.write(`[${label}] ${d.toString()}`));

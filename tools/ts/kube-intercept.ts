@@ -22,7 +22,7 @@ import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage, logError } from "../lib/core/logging.ts";
 import { EXIT_GENERAL_ERROR } from "../lib/core/exit-codes.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
-import { listDeployments, resolveNamespace, spawnKubectl } from "../lib/domain/kube/kube.ts";
+import { applyKubeContext, kubeContext, listDeployments, resolveNamespace, spawnKubectl } from "../lib/domain/kube/kube.ts";
 
 assertNodeFloor();
 
@@ -49,9 +49,12 @@ Lifecycle: when the wrapper starts the telepresence daemons it keeps running
 with a watchdog (reconnect re-establishes intercepts) — stop it with Ctrl-C
 (interactive) or SIGINT/SIGTERM (exit 130, daemons stop). When attaching to
 already-running daemons, interactive runs stay foreground; non-interactive
-runs exit 0 after starting intercepts (the daemons hold them).
+runs exit 0 after starting intercepts (the daemons hold them). With --context,
+the wrapper attaches only to daemons that report that same context and refuses
+otherwise, before anything mutates the cluster.
 
 Options:
+  --context NAME       Kubernetes context for every kubectl and telepresence call (default: the active context)
   -n, --namespace NS   Namespace
 ${usageCommonFlags({ noDryRun: true })}`);
   process.exit(status);
@@ -67,9 +70,11 @@ try {
     noDryRun: true,
     options: {
       namespace: { type: "string", short: "n" },
+      context: { type: "string" },
     },
   });
   if (cli.common.help) usage();
+  applyKubeContext(cli.values["context"]);
   nsInput = (cli.values["namespace"] as string | undefined) ?? "";
   mappingsRaw = [...cli.positionals];
 } catch (err) {
@@ -90,7 +95,7 @@ if (resolution.kind === "unreachable") {
   } else if (probe.status !== 0) {
     console.error("kubectl exists but fails to run (broken install or shim) — reinstall kubectl");
   } else {
-    console.error("kubectl is present but cannot reach the cluster — check the current context (kube-set-context) and that the cluster is up");
+    console.error("kubectl is present but cannot reach the cluster — check the context in use (the --context value, or the active context) and that the cluster is up");
   }
   process.exit(EXIT_GENERAL_ERROR);
 }
@@ -350,6 +355,7 @@ function telepresenceConnected(): boolean {
 interface UserDaemonStatus {
   status?: string;
   namespace?: string;
+  kubernetes_context?: string;
 }
 
 function telepresenceUserDaemon(): UserDaemonStatus | undefined {
@@ -369,7 +375,13 @@ function telepresenceUserDaemon(): UserDaemonStatus | undefined {
  * misleading "workload not found" (the workloads are never looked for in
  * the right namespace). */
 function connectArgv(): string[] {
-  return ["connect", "--namespace", ns];
+  return ["connect", "--namespace", ns, ...contextArgs()];
+}
+
+/** `--context NAME` for the telepresence calls that target a cluster, or nothing without an explicit context. */
+function contextArgs(): string[] {
+  const ctx = kubeContext();
+  return ctx === undefined ? [] : ["--context", ctx];
 }
 
 function ensureOssClient(): void {
@@ -436,6 +448,44 @@ process.on("SIGTERM", () => cleanup(130));
 
 ensureOssClient();
 
+/** Refuse to attach to a daemon that is connected to another namespace or cluster than this run targets.
+ * Runs before anything mutates the cluster (only reads precede it), so a refusal has no side effects. */
+function refuseMismatchedDaemon(daemon: UserDaemonStatus | undefined): void {
+  // Telepresence resolves intercept workloads in the daemon's connected
+  // namespace; a daemon connected to another namespace fails every
+  // intercept with a misleading "workload not found". Re-pointing a live
+  // daemon is not possible (connect errors with "Cluster configuration
+  // changed"), so the actionable fix is a daemon restart — name it.
+  const daemonNs = daemon?.namespace;
+  if (daemonNs !== undefined && daemonNs !== ns) {
+    console.error(`telepresence daemons are connected to namespace '${daemonNs}' but the intercepts target '${ns}' — intercepts would fail with "workload not found". Quit and let this run reconnect them:`);
+    const keepContext = kubeContext();
+    console.error(`    telepresence quit --stop-daemons && kube-intercept ${keepContext !== undefined ? `--context ${keepContext} ` : ""}-n <ns> DEPLOY=<port-spec>`);
+    process.exit(EXIT_GENERAL_ERROR);
+  }
+  // The same holds for the cluster: an explicit --context promises the intercepts land
+  // there, and a daemon connected elsewhere would create them on the wrong cluster. A
+  // daemon that does not report its context cannot be confirmed, so it refuses too.
+  // Quitting is the user's call: it ends the daemons of their own session.
+  const wantContext = kubeContext();
+  if (wantContext !== undefined && daemon?.kubernetes_context !== wantContext) {
+    const have = daemon?.kubernetes_context;
+    console.error(
+      have === undefined
+        ? `telepresence daemons are already connected but do not report their context, so '${wantContext}' cannot be confirmed — intercepts could land on another cluster. If the daemons are yours to stop, quit them and let this run reconnect:`
+        : `telepresence daemons are connected to context '${have}' but --context names '${wantContext}' — intercepts would land on the wrong cluster. If the daemons are yours to stop, quit them and let this run reconnect:`,
+    );
+    console.error("    telepresence quit --stop-daemons && kube-intercept --context <ctx> -n <ns> DEPLOY=<port-spec>");
+    process.exit(EXIT_GENERAL_ERROR);
+  }
+}
+
+// One status read decides attach vs connect, and a mismatched attach is refused before the
+// traffic-manager step can mutate the cluster.
+const existingDaemon = telepresenceUserDaemon();
+const attaching = existingDaemon?.status === "Connected";
+if (attaching) refuseMismatchedDaemon(existingDaemon);
+
 // Ensure the OSS traffic-manager exists (install when missing). The OSS
 // client does not auto-install on connect (enterprise clients do), so this
 // must run before the first connect attempt. The check targets the OSS
@@ -450,7 +500,7 @@ try {
 }
 if (tm.status !== 0) {
   console.log("Installing OSS traffic-manager on cluster...");
-  const helm = spawnSync("telepresence", ["helm", "install"], { stdio: "inherit" });
+  const helm = spawnSync("telepresence", ["helm", "install", ...contextArgs()], { stdio: "inherit" });
   if (helm.status === null && helm.signal === "SIGINT") cleanup(130);
   if (helm.status !== 0) {
     console.error("telepresence helm install failed — cannot intercept without a traffic-manager");
@@ -458,7 +508,7 @@ if (tm.status !== 0) {
   }
 }
 
-if (!telepresenceConnected()) {
+if (!attaching) {
   console.log("Starting telepresence...");
   // Set before the connect attempt: a SIGINT during connect (partial
   // daemons already running) must take the quit-daemons cleanup path, not
@@ -472,19 +522,6 @@ if (!telepresenceConnected()) {
   }
   startWatchdog();
 } else {
-  // Attach path: the daemon is already connected — guard the namespace.
-  // Telepresence resolves intercept workloads in the daemon's connected
-  // namespace; a daemon connected to another namespace fails every
-  // intercept with a misleading "workload not found". Re-pointing a live
-  // daemon is not possible (connect errors with "Cluster configuration
-  // changed"), so the actionable fix is a daemon restart — name it.
-  const daemon = telepresenceUserDaemon();
-  const daemonNs = daemon?.namespace;
-  if (daemonNs !== undefined && daemonNs !== ns) {
-    console.error(`telepresence daemons are connected to namespace '${daemonNs}' but the intercepts target '${ns}' — intercepts would fail with "workload not found". Quit and let this run reconnect them:`);
-    console.error("    telepresence quit --stop-daemons && kube-intercept -n <ns> DEPLOY=<port-spec>");
-    process.exit(EXIT_GENERAL_ERROR);
-  }
   console.log("Telepresence already connected (attaching; daemons are left running on exit).");
 }
 

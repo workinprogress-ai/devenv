@@ -13,7 +13,7 @@ import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { splitAfterPodWord } from "../lib/core/forward-argv.ts";
 import { logError } from "../lib/core/logging.ts";
-import { listPods, resolveNamespace, spawnKubectlInherit } from "../lib/domain/kube/kube.ts";
+import { applyKubeContext, listPods, resolveNamespace, spawnKubectlInherit } from "../lib/domain/kube/kube.ts";
 
 assertNodeFloor();
 
@@ -25,6 +25,7 @@ match; errors when none matches). All kubectl-options are forwarded verbatim
 (-f, --tail=100, --since=1h, -p, ...).
 
 Options:
+  --context NAME         Kubernetes context for every kubectl call (default: the active context)
   -n, --namespace NS     Namespace
 ${usageCommonFlags({ noDryRun: true, noDevenv: true })}`);
   process.exit(0);
@@ -33,7 +34,7 @@ ${usageCommonFlags({ noDryRun: true, noDevenv: true })}`);
 // Option scanning stops after the pod word and the namespace option that may
 // directly follow it: the first other token and everything after is forwarded
 // verbatim (the child's -n/-h/-f are never ours). `--` ends scanning.
-const { head, rest: forwarded } = splitAfterPodWord(process.argv.slice(2), ["-n", "--namespace"]);
+const { head, rest: forwarded } = splitAfterPodWord(process.argv.slice(2), ["-n", "--namespace", "--context"]);
 
 let podPart = "";
 let nsInput = "";
@@ -43,9 +44,13 @@ try {
     version: "1.0.0",
     argv: head,
     noDryRun: true,
-    options: { namespace: { type: "string", short: "n" } },
+    options: {
+      namespace: { type: "string", short: "n" },
+      context: { type: "string" },
+    },
   });
   if (cli.common.help) usage();
+  applyKubeContext(cli.values["context"], forwarded);
   podPart = cli.positionals[0] ?? "";
   nsInput = (cli.values["namespace"] as string | undefined) ?? "";
 } catch (err) {

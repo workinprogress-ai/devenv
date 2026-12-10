@@ -110,6 +110,50 @@ describe("repo-manifests reader", () => {
     expect(all.map((x) => x.name)).not.toContain("tool.broken");
   });
 
+  describe("manifests that declare nothing", () => {
+    const empty = mkdtempSync(join(tmpdir(), "repo-manifests-empty-"));
+    const read = (repo: string, yaml: string): { manifest: ReturnType<typeof readRepoManifest>; warned: boolean } => {
+      writeManifestRaw(empty, repo, yaml);
+      const spy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      try {
+        const manifest = readRepoManifest(repo, empty);
+        return { manifest, warned: spy.mock.calls.length > 0 };
+      } finally {
+        spy.mockRestore();
+      }
+    };
+
+    it("a comment-only manifest is absent without a warning", () => {
+      const r = read("tool.comments", "# placeholder: executables are declared when the tool lands\n# executables: []\n");
+      expect(r.manifest).toBeNull();
+      expect(r.warned).toBe(false);
+    });
+
+    it("an empty file is absent without a warning", () => {
+      const r = read("tool.blank", "");
+      expect(r.manifest).toBeNull();
+      expect(r.warned).toBe(false);
+    });
+
+    it("an explicit empty executables list is a valid manifest and stays silent", () => {
+      const r = read("tool.noexe", "name: tool.noexe\nexecutables: []\n");
+      expect(r.manifest?.executables).toEqual([]);
+      expect(r.warned).toBe(false);
+    });
+
+    it("a scalar document still warns", () => {
+      const r = read("tool.scalar", "just a string\n");
+      expect(r.manifest).toBeNull();
+      expect(r.warned).toBe(true);
+    });
+
+    it("an object without an executables list still warns", () => {
+      const r = read("tool.nolist", "name: tool.nolist\n");
+      expect(r.manifest).toBeNull();
+      expect(r.warned).toBe(true);
+    });
+  });
+
   it("rejects an entry outside the shared tier vocabulary (treated as undeclared)", () => {
     const dir = join(scratch, "tool.badtier", ".devenv");
     mkdirSync(dir, { recursive: true });

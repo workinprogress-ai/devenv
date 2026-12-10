@@ -15,9 +15,10 @@
 #
 # Scope is census-bounded: commands this container/bootstrap actually
 # installs and agents actually invoke (the census-gap loop is the growth
-# mechanism — never an attempt to declare the whole system). Commands from
-# the extras catalog that are NOT installed here (k9s, telepresence, doctl,
-# helm, mongosh) are absent on purpose.
+# mechanism — never an attempt to declare the whole system). The extras-catalog
+# commands the container installs and agents invoke (k3d, k9s, telepresence,
+# doctl, helm, logcli, mongosh) carry entries below; a command this container
+# does not install has none, and resolves as unknown.
 #
 # Vocabulary: the command-vs-caller caution vocabulary (see
 # command-descriptors.yaml's header). route: names the sanctioned
@@ -163,6 +164,11 @@ commands:
     tier: read-only
     egress: true
     note: network data flow orthogonal to state mutation — never auto-allowed
+  # --- Loki log query client: read-only state-wise, egress-marked, judgment lane ---
+  - name: logcli
+    tier: read-only
+    egress: true
+    note: Loki query client — reads logs over HTTP and writes nothing; egress-marked so it stays off the generated autoApprove list
   # --- terraform: plan/validate read grammar; apply-class routes to the guarded wrapper ---
   - name: terraform
     tier: prohibited

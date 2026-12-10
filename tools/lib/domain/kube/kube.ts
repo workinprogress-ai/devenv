@@ -1,21 +1,67 @@
 // domain/kube/kube.ts — Kubernetes listing + resolution primitives (listing
 // lives here; interactive pickers are ui flows in the calling tools).
 //
-// Every function shells to kubectl through spawnSyncCli — no direct kubectl
-// call lives outside this module. All commands are argv arrays (never shell
-// strings), so user-supplied patterns/namespaces are never interpolated into
-// a shell; regex filters reach kubectl's JSON output through jq's --arg
-// binding exactly as the bash lib did (metacharacter-safe).
+// Every context-bearing kubectl call goes through this module, so the explicit
+// --context a wrapper was given reaches resolution and the final call alike
+// (the single exception is kubectl's client-version probe, which targets no
+// cluster). All commands are argv arrays (never shell strings), so
+// user-supplied patterns/namespaces are never interpolated into a shell; regex
+// filters reach kubectl's JSON output through jq's --arg binding exactly as
+// the bash lib did (metacharacter-safe).
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { errorMessage } from "../../core/logging.ts";
 import { SPAWN_MAX_BUFFER, assertSpawnCompleted } from "../../core/spawn.ts";
+
+// ---------------------------------------------------------------------------
+// Explicit context
+// ---------------------------------------------------------------------------
+
+let explicitContext: string | undefined;
+
+/** Pin every kubectl call this process makes to one context (`--context NAME`).
+ * Unset (undefined) keeps kubectl's own active-context behaviour. */
+export function setKubeContext(name: string | undefined): void {
+  explicitContext = name;
+}
+
+/** The explicit context set for this process, if any. */
+export function kubeContext(): string | undefined {
+  return explicitContext;
+}
+
+/** Apply a wrapper's parsed `--context` value: an empty value or a `--context`
+ * forwarded to the child command is a usage error (throws), because the
+ * forwarded copy would target a different cluster than resolution did. */
+export function applyKubeContext(value: unknown, forwarded: readonly string[] = []): void {
+  if (forwarded.some((a) => a === "--context" || a.startsWith("--context="))) {
+    throw new Error("--context belongs before the resource word (or before the forwarded command), not among the forwarded arguments");
+  }
+  if (value === undefined) return;
+  if (typeof value !== "string" || value === "") throw new Error("--context requires a context name");
+  setKubeContext(value);
+}
+
+/** kubeconfig-only verbs: they read or edit the kubeconfig itself and take no target. */
+const KUBECONFIG_VERBS = new Set(["current-context", "get-contexts", "use-context"]);
+
+/** Insert the explicit context after the verb's arguments and before any `--`
+ * separator (what follows `--` belongs to the child command). */
+function withContext(args: string[]): string[] {
+  if (explicitContext === undefined) return args;
+  if (args[0] === "config" && KUBECONFIG_VERBS.has(args[1] ?? "")) return args;
+  const sep = args.indexOf("--");
+  const at = sep === -1 ? args.length : sep;
+  return [...args.slice(0, at), "--context", explicitContext, ...args.slice(at)];
+}
 
 /** The one seam for kubectl in this module: tests assert the argv through
  * this function; the recording-stub suites drive it via PATH. */
 export function spawnKubectl(args: string[]): { stdout: string; status: number } {
-  const r = spawnSync("kubectl", args, { encoding: "utf8", maxBuffer: SPAWN_MAX_BUFFER });
-  assertSpawnCompleted(r, ["kubectl", ...args]);
+  const argv = withContext(args);
+  const r = spawnSync("kubectl", argv, { encoding: "utf8", maxBuffer: SPAWN_MAX_BUFFER });
+  assertSpawnCompleted(r, ["kubectl", ...argv]);
   return { stdout: r.stdout ?? "", status: r.status ?? 1 };
 }
 
@@ -23,8 +69,14 @@ export function spawnKubectl(args: string[]): { stdout: string; status: number }
  * the terminal). The complement of spawnKubectl for the tools whose kubectl
  * calls are interactive or long-running (exec/logs/delete/scale). */
 export function spawnKubectlInherit(args: string[]): { ok: boolean; status: number } {
-  const r = spawnSync("kubectl", args, { stdio: "inherit" });
+  const r = spawnSync("kubectl", withContext(args), { stdio: "inherit" });
   return { ok: r.status === 0, status: r.status ?? 1 };
+}
+
+/** Long-lived kubectl child with piped output (port-forward): the asynchronous
+ * complement of spawnKubectl, carrying the same explicit context. */
+export function spawnKubectlStream(args: string[]): ChildProcess {
+  return spawn("kubectl", withContext(args), { stdio: ["ignore", "pipe", "pipe"] });
 }
 
 /** Exit status when the user declines a destructive-action confirmation */
@@ -153,9 +205,11 @@ export function resolveNamespace(argNs: string): NamespaceResolution {
   return { kind: "resolved", ns: currentNamespaceDefault() };
 }
 
-/** The kubectl current-context name, or "unknown" when it cannot be read —
- * shown in confirmation prompts so the target cluster is never implicit. */
+/** The context kubectl calls target — the explicit one when set, otherwise the
+ * kubeconfig current-context, or "unknown" when it cannot be read — shown in
+ * confirmation prompts so the target cluster is never implicit. */
 export function currentContext(): string {
+  if (explicitContext !== undefined) return explicitContext;
   const { stdout, status } = spawnKubectl(["config", "current-context"]);
   return status === 0 && stdout.trim() !== "" ? stdout.trim() : "unknown";
 }

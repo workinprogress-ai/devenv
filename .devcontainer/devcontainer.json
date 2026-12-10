@@ -218,7 +218,6 @@
                     "kube-logs": true,
                     "kube-pod-select": true,
                     "kube-rollout": true,
-                    "kube-set-context": true,
                     "kube-top": true,
                     "lint-documentation": true,
                     "lint-scripts": true,

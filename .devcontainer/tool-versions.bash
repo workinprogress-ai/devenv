@@ -80,6 +80,14 @@ export AGE_VERSION="1.2.1"
 # the dev container (Dec 2026).
 export HELM_VERSION="3.22.0"
 
+# logcli (grafana/loki), pinned GitHub release — Loki's command-line query
+# client, the read path of the operate toolbox's log query (`obs-logs` hands
+# its arguments straight to it). 3.5.x line: the Loki release the infra repo's
+# helm/releases.yaml deploys (chart grafana/loki 6.45.0 = appVersion 3.5.7);
+# re-pin together with that chart. Installed by the install-extras
+# kubernetes-tools.sh set.
+export LOGCLI_VERSION="3.5.7"
+
 # .NET SDK channels installed side by side (space-separated, passed to
 # dotnet-install.sh one at a time)
 export DOTNET_CHANNELS="8.0 9.0 10.0 11.0"
@@ -140,6 +148,13 @@ export AGE_SHA256_ARM64="57fd79a7ece5fe501f351b9dd51a82fbee1ea8db65a8839db17f5c0
 # arm64 sibling — the get.helm.sh release channel).
 export HELM_SHA256_AMD64="1e4ab49e429626cf6c6958d914248b78c9730803c2751b87627e171dc800e7bb"
 export HELM_SHA256_ARM64="f14e804dfee240f55525b667488fe9adca349e63e00c9af634c0beb1421ac310"
+
+# logcli ${LOGCLI_VERSION} linux zips. Source: the release's own SHA256SUMS
+# at the versioned URL
+# (https://github.com/grafana/loki/releases/download/v3.5.7/SHA256SUMS,
+# the logcli-linux-amd64.zip and logcli-linux-arm64.zip lines).
+export LOGCLI_SHA256_AMD64="ab2feb3995f0ecf38b6d484b0d786d6ace95c35360d14a9f52913886e5a37dd2"
+export LOGCLI_SHA256_ARM64="ec36ca0d05fe247fc5551e75c4fbc79f80470fe543b9dc61df77d1a089eca8b7"
 
 # .devcontainer/git-completion.bash is vendored, not downloaded: it is the
 # unmodified contrib/completion/git-completion.bash from the git v2.55.0 tag

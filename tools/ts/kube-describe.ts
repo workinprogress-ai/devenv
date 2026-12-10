@@ -10,7 +10,7 @@ import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { logError } from "../lib/core/logging.ts";
 import {
-  listDeployments,
+  applyKubeContext, listDeployments,
   listPods,
   listStatefulsets,
   resolveNamespace,
@@ -43,6 +43,7 @@ are forwarded verbatim.
 
 Options:
   -k, --kind KIND         Resource kind (default: pod)
+  --context NAME         Kubernetes context for every kubectl call (default: the active context)
   -n, --namespace NS     Namespace (flag > KUBE_NAMESPACE env > partial match >
                          current-context default)
 ${usageCommonFlags({ noDryRun: true, noDevenv: true })}`);
@@ -53,7 +54,7 @@ ${usageCommonFlags({ noDryRun: true, noDevenv: true })}`);
 // then optionally one namespace option directly after it (the family
 // form), then everything after is forwarded verbatim.
 function splitDescribe(argv: string[]): { head: string[]; rest: string[] } {
-  const valueFlags = ["-n", "--namespace", "-k", "--kind"];
+  const valueFlags = ["-n", "--namespace", "-k", "--kind", "--context"];
   const head: string[] = [];
   let i = 0;
   while (i < argv.length) {
@@ -100,9 +101,11 @@ try {
     options: {
       namespace: { type: "string", short: "n" },
       kind: { type: "string", short: "k" },
+      context: { type: "string" },
     },
   });
   if (cli.common.help) usage();
+  applyKubeContext(cli.values["context"], forwarded);
   namePart = cli.positionals[0] ?? "";
   nsInput = (cli.values["namespace"] as string | undefined) ?? "";
   kindInput = (cli.values["kind"] as string | undefined) ?? "";

@@ -17,7 +17,7 @@ const STABLE_PACKAGES = [
   "curl", "wget", "gnupg", "bash-completion", "iputils-ping", "uuid", "fzf",
   "gcc", "g++", "make", "xmlstarlet", "redis-tools", "cifs-utils",
   "xmlstarlet", "software-properties-common", "sshfs", "apt-transport-https",
-  "ca-certificates", "shellcheck", "ripgrep", "parallel",
+  "ca-certificates", "shellcheck", "ripgrep", "parallel", "unzip",
 ];
 
 function apt(args: string[]): void {

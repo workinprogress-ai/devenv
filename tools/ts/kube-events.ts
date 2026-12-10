@@ -11,7 +11,7 @@ import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { logError } from "../lib/core/logging.ts";
 import {
-  listDeployments,
+  applyKubeContext, listDeployments,
   listPods,
   listStatefulsets,
   resolveNamespace,
@@ -45,6 +45,7 @@ forwarded verbatim (--watch, --sort-by=.lastTimestamp, ...).
 
 Options:
   -k, --kind KIND         Resource kind for the fragment (default: pod)
+  --context NAME         Kubernetes context for every kubectl call (default: the active context)
   -n, --namespace NS     Namespace (flag > KUBE_NAMESPACE env > partial match >
                          current-context default)
 ${usageCommonFlags({ noDryRun: true, noDevenv: true })}`);
@@ -59,7 +60,7 @@ ${usageCommonFlags({ noDryRun: true, noDevenv: true })}`);
 // any other leading flag is a kubectl flag and is forwarded, not parsed.
 // A leading `--` is consumed with the resource word after it.
 function splitEvents(argv: string[]): { head: string[]; rest: string[] } {
-  const valueFlags = ["-n", "--namespace", "-k", "--kind"];
+  const valueFlags = ["-n", "--namespace", "-k", "--kind", "--context"];
   const houseFlags = new Set(["-h", "--help", "-v", "--version", "-V", "--verbose"]);
   const head: string[] = [];
   const rest: string[] = [];
@@ -76,7 +77,7 @@ function splitEvents(argv: string[]): { head: string[]; rest: string[] } {
       if (valueFlags.includes(a) && i + 1 < argv.length && word === "") {
         head.push(a, argv[i + 1] as string);
         i += 2;
-      } else if (houseFlags.has(a) && word === "") {
+      } else if ((houseFlags.has(a) || a.startsWith("--context=")) && word === "") {
         head.push(a);
         i += 1;
       } else {
@@ -89,7 +90,7 @@ function splitEvents(argv: string[]): { head: string[]; rest: string[] } {
     word = a;
     i += 1;
     // family form: one namespace option directly after the word
-    if (i < argv.length && ["-n", "--namespace"].includes(argv[i] as string) && i + 1 < argv.length) {
+    if (i < argv.length && ["-n", "--namespace", "--context"].includes(argv[i] as string) && i + 1 < argv.length) {
       head.push(argv[i++] as string, argv[i++] as string);
     }
     break;
@@ -113,9 +114,11 @@ try {
     options: {
       namespace: { type: "string", short: "n" },
       kind: { type: "string", short: "k" },
+      context: { type: "string" },
     },
   });
   if (cli.common.help) usage();
+  applyKubeContext(cli.values["context"], forwarded);
   resourcePart = cli.positionals[0] ?? "";
   nsInput = (cli.values["namespace"] as string | undefined) ?? "";
   kindInput = (cli.values["kind"] as string | undefined) ?? "";

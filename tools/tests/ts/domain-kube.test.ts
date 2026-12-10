@@ -19,6 +19,11 @@ import {
   currentNamespaceDefault,
   resolveSingleMatch,
   getResourceJson,
+  setKubeContext,
+  kubeContext,
+  applyKubeContext,
+  currentContext,
+  spawnKubectlInherit,
 } from "../../lib/domain/kube/kube.ts";
 
 let stubDir = "";
@@ -200,6 +205,83 @@ describe("domain/kube", () => {
     installKubectlStub({ logPath: join(stubDir, "log") });
     const out = getResourceJson("deployment", "api", "web");
     expect(out).toContain("items");
+  });
+});
+
+describe("domain/kube explicit context", () => {
+  afterEach(() => setKubeContext(undefined));
+
+  it("adds no context argument while none is set", () => {
+    const log = join(stubDir, "log");
+    installKubectlStub({ logPath: log });
+    spawnKubectl(["get", "pods", "-n", "web"]);
+    expect(readLog(log)).toEqual(["kubectl get pods -n web"]);
+  });
+
+  it("appends --context after the verb's arguments", () => {
+    const log = join(stubDir, "log");
+    installKubectlStub({ logPath: log });
+    setKubeContext("k3d-local");
+    spawnKubectl(["get", "pods", "-n", "web"]);
+    expect(readLog(log)).toEqual(["kubectl get pods -n web --context k3d-local"]);
+  });
+
+  it("inserts --context before a -- separator so the child command keeps its arguments", () => {
+    const log = join(stubDir, "log");
+    installKubectlStub({ logPath: log });
+    setKubeContext("k3d-local");
+    spawnKubectlInherit(["exec", "myapp-1", "-n", "web", "--", "echo", "-n", "hi"]);
+    expect(readLog(log)).toEqual(["kubectl exec myapp-1 -n web --context k3d-local -- echo -n hi"]);
+  });
+
+  it("carries the context through every listing and resolution call", () => {
+    const log = join(stubDir, "log");
+    installKubectlStub({ namespaces: ["web"], pods: ["myapp-1"], logPath: log });
+    setKubeContext("k3d-local");
+    expect(resolveNamespace("web").kind).toBe("resolved");
+    expect(listPods({ namespace: "web", filter: "myapp" })).toEqual(["myapp-1"]);
+    const calls = readLog(log);
+    expect(calls.length).toBeGreaterThan(1);
+    for (const c of calls) expect(c).toContain("--context k3d-local");
+  });
+
+  it("leaves the kubeconfig-only config verbs untargeted", () => {
+    const log = join(stubDir, "log");
+    installKubectlStub({ logPath: log });
+    setKubeContext("k3d-local");
+    spawnKubectl(["config", "get-contexts", "-o", "name"]);
+    spawnKubectl(["config", "use-context", "staging"]);
+    spawnKubectl(["config", "current-context"]);
+    expect(readLog(log)).toEqual([
+      "kubectl config get-contexts -o name",
+      "kubectl config use-context staging",
+      "kubectl config current-context",
+    ]);
+  });
+
+  it("currentContext reports the explicit context without asking kubectl", () => {
+    const log = join(stubDir, "log");
+    installKubectlStub({ logPath: log });
+    setKubeContext("k3d-local");
+    expect(currentContext()).toBe("k3d-local");
+    expect(readLog(log)).toEqual([]);
+  });
+
+  it("applyKubeContext sets the context, ignores an absent flag, and refuses misuse", () => {
+    applyKubeContext(undefined);
+    expect(kubeContext()).toBeUndefined();
+    applyKubeContext("k3d-local");
+    expect(kubeContext()).toBe("k3d-local");
+    setKubeContext(undefined);
+    expect(() => applyKubeContext("")).toThrow("--context requires a context name");
+    // Without the flag, a --context among the forwarded arguments is still refused: the wrapper's
+    // own resolution step would otherwise select against the active context while the forwarded
+    // copy acts on another cluster.
+    expect(() => applyKubeContext(undefined, ["-o", "wide", "--context", "other"])).toThrow("--context belongs before");
+    expect(() => applyKubeContext(undefined, ["--context=other"])).toThrow("--context belongs before");
+    expect(() => applyKubeContext(undefined, ["-f", "--context", "other"])).toThrow("not among the forwarded");
+    expect(() => applyKubeContext(undefined, ["--context=other"])).toThrow("not among the forwarded");
+    expect(kubeContext()).toBeUndefined();
   });
 });
 
