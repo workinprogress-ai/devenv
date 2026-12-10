@@ -14,10 +14,6 @@ import {
 
 assertNodeFloor();
 
-// TODO:DEVENV[Plan-skills-audit-remediation-001]: the Implementation_plan-*.md
-// filename alias is legacy — see the sunset note in plan-parse.ts and drop all
-// three carriers together (remove when no live plan file carries that prefix).
-
 const SCRIPT_VERSION = "1.0.0";
 
 function usage(): never {

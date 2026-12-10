@@ -115,7 +115,6 @@ if (files.length === 0) {
 
 // Session memory and plan files carry free-form AI content that does not
 // conform to doc lint rules.
-// TODO:DEVENV[Plan-skills-audit-remediation-001]: the Implementation_plan-*.md filename alias is legacy — see the sunset note in plan-parse.ts and drop all three carriers together.
 const filtered = files.filter((f) => {
   const b = basename(f);
   return !(b.startsWith("session_") && b.includes("memory")) && !/^Plan-.*\.md$/.test(b) && !/^Implementation_plan-.*\.md$/.test(b);
