@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# durable: yes
 set -euo pipefail
 
 # local-cluster-stack.sh — the local-only cluster stack, complete in one

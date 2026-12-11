@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# durable: yes
 set -euo pipefail
 
 : "${HOME:=/root}"   # set -u guard: menu snippets read ${HOME}

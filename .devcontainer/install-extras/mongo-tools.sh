@@ -1,22 +1,32 @@
 #!/bin/bash
+# durable: yes
 set -euo pipefail
 
 # Install MongoDB command-line tools
 # Includes mongosh (MongoDB Shell), mongodump, mongorestore, and other database utilities.
-# Supports both ARM64 and AMD64 architectures.
+# Supports both ARM64 and AMD64 architectures; any other architecture fails loudly.
+
+arch=$(uname -m)
+case "$arch" in
+    x86_64)
+        tools_url=https://fastdl.mongodb.org/tools/db/mongodb-database-tools-ubuntu2204-x86_64-100.9.4.deb
+        shell_url=https://downloads.mongodb.com/compass/mongodb-mongosh_2.1.5_amd64.deb
+        ;;
+    aarch64|arm64)
+        tools_url=https://fastdl.mongodb.org/tools/db/mongodb-database-tools-ubuntu2204-arm64-100.9.4.deb
+        shell_url=https://downloads.mongodb.com/compass/mongodb-mongosh_2.1.5_arm64.deb
+        ;;
+    *)
+        echo "ERROR: Unsupported architecture: $arch" >&2
+        exit 1
+        ;;
+esac
 
 tmp_dir=$(mktemp -d)
 cd "$tmp_dir"
 
-arch=$(uname -m)
-
-if [ "$arch" = "aarch64" ]; then
-    wget -O mongo-shell.deb https://downloads.mongodb.com/compass/mongodb-mongosh_2.1.5_arm64.deb
-    wget -O mongo-tools.deb https://fastdl.mongodb.org/tools/db/mongodb-database-tools-ubuntu2204-arm64-100.9.4.deb
-else
-    wget -O mongo-tools.deb https://fastdl.mongodb.org/tools/db/mongodb-database-tools-ubuntu2204-x86_64-100.9.4.deb
-    wget -O mongo-shell.deb https://downloads.mongodb.com/compass/mongodb-mongosh_2.1.5_amd64.deb
-fi
+wget -O mongo-tools.deb "$tools_url"
+wget -O mongo-shell.deb "$shell_url"
 
 sudo apt-get update -y
 sudo apt-get install -y ./mongo-tools.deb

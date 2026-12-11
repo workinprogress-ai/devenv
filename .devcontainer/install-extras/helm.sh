@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# durable: yes
 set -euo pipefail
 
 # Install Helm package manager for Kubernetes, from the vendor's release

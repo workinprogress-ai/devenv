@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# durable: yes
 set -euo pipefail
 
 # Install Flatpak package manager

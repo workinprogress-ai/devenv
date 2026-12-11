@@ -1,20 +1,25 @@
 // install-extras — pick an "extra" from .devcontainer/install-extras and run
 // it: fzf picker (clack select on a TTY; numbered
-// fallback otherwise), filter with auto-run on a single match, multi via -m.
+// fallback otherwise), filter with auto-run on a single match, multi via -m,
+// and --durable to also register each successfully installed extra in the user
+// custom bootstrap so it is installed again whenever the container is rebuilt.
+// An extra declares whether it can run durable in its own header ("# durable: yes").
 
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { selfRoot } from "../lib/core/self-root.ts";
+import { siblingInvocation } from "../lib/core/sibling.ts";
 import { select, multiSelect } from "../lib/ui/prompts.ts";
 import { EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 
 assertNodeFloor();
 
 let multi = false;
+let durable = false;
 let extrasDir = "";
 let filter = "";
 try {
@@ -25,23 +30,33 @@ try {
     noDryRun: true,
     options: {
       multi: { type: "boolean", short: "m", default: false },
+      durable: { type: "boolean", default: false },
       dir: { type: "string" },
     },
   });
   if (cli.common.help) {
-    console.log(`Usage: install-extras [-m|--multi] [--dir <extras-dir>] [filter]
+    console.log(`Usage: install-extras [-m|--multi] [--durable] [--dir <extras-dir>] [filter]
 
 Pick an "extra" from .devcontainer/install-extras and run it: picker on a
 TTY (multi via -m), numbered fallback otherwise; a filter with a single
 match auto-runs.
 
+--durable also registers every extra that installed successfully in
+.devcontainer/user-custom-bootstrap.sh (via devenv-add-custom-bootstrap), so it
+is installed again on every container rebuild. Re-running adds no duplicate.
+Each extra declares whether it can run durable in its header ("# durable: yes"
+or "# durable: no — <reason>"); a selection containing one that cannot, or that
+declares nothing, is refused before anything is installed.
+
 Options:
 ${usageCommonFlags({ noDryRun: true, noDevenv: true })}
   -m, --multi             Multi-select mode
+  --durable               Re-install the chosen extras on every container bootstrap
   --dir <extras-dir>      Extras directory (default: $DEVENV_ROOT/.devcontainer/install-extras)`);
     process.exit(0);
   }
   multi = cli.values.multi === true;
+  durable = cli.values.durable === true;
   extrasDir = typeof cli.values.dir === "string" ? cli.values.dir : "";
   filter = cli.positionals[0] ?? "";
 } catch (err) {
@@ -52,6 +67,11 @@ ${usageCommonFlags({ noDryRun: true, noDevenv: true })}
 
 // The checkout root: the documented DEVENV_ROOT override, else this tool's own checkout.
 const devenvRoot = process.env.DEVENV_ROOT ?? selfRoot(import.meta.url);
+if (durable && extrasDir !== "") {
+  // A custom directory is machine-specific: the recorded bootstrap entry would not find it later.
+  console.error("❌ --durable cannot be combined with --dir: the bootstrap entry resolves extras from the default directory.");
+  process.exit(EXIT_MISUSE);
+}
 if (extrasDir === "") extrasDir = join(devenvRoot, ".devcontainer", "install-extras");
 
 if (!existsSync(extrasDir) || !statSync(extrasDir).isDirectory()) {
@@ -99,6 +119,57 @@ if (filter !== "" && candidates.length === 1) {
   }
 }
 
+// An extra declares in its first lines whether it can run durable: "# durable: yes" or
+// "# durable: no — <reason>". A script that declares nothing is treated as unable.
+function durableDeclaration(script: string): { durable: boolean; reason: string } {
+  for (const line of readFileSync(script, "utf8").split("\n").slice(0, 15)) {
+    const m = /^#\s*durable:\s*(yes|no)\b\s*(?:[—–-]+\s*(.*))?$/.exec(line);
+    if (m) return { durable: m[1] === "yes", reason: m[2] ?? "" };
+  }
+  return { durable: false, reason: 'it does not declare durable support (add "# durable: yes" or "# durable: no — <reason>" near the top)' };
+}
+
+if (durable) {
+  const refused = chosen.map((f) => ({ f, d: durableDeclaration(f) })).filter((x) => !x.d.durable);
+  if (refused.length > 0) {
+    for (const { f, d } of refused) {
+      console.error(`❌ --durable is not supported for ${basename(f)}${d.reason !== "" ? `: ${d.reason}` : ""}.`);
+    }
+    console.error("Nothing was installed. Run it without --durable, or deselect it.");
+    process.exit(EXIT_MISUSE);
+  }
+}
+
+// The line a durable extra leaves in user-custom-bootstrap.sh. The script's full file name makes
+// the filter match exact, so a bootstrap run never opens a menu. The runner is addressed through
+// DEVENV_TOOLS because the bootstrap stage exports it but does not put tools/ on PATH; the
+// ${DEVENV_TOOLS:-} form keeps an unset variable from aborting the hook (it runs under set -u).
+// A failing extra only warns: the setup step aborts the whole bootstrap when the hook fails.
+function durableEntry(script: string): string {
+  const name = basename(script);
+  return `"\${DEVENV_TOOLS:-}/install-extras" ${name} || echo "WARN: durable extra ${name} failed" >&2`;
+}
+
+// Registers the entry once through devenv-add-custom-bootstrap; returns false on failure.
+function registerDurable(script: string): boolean {
+  const entry = durableEntry(script);
+  const bootstrap = join(devenvRoot, ".devcontainer", "user-custom-bootstrap.sh");
+  if (existsSync(bootstrap) && readFileSync(bootstrap, "utf8").split("\n").includes(entry)) {
+    console.log(`• Already registered for bootstrap: ${basename(script)}`);
+    return true;
+  }
+  const add = siblingInvocation("devenv-add-custom-bootstrap", [entry]);
+  const r = spawnSync(add.command, add.args, {
+    stdio: "inherit",
+    env: { ...process.env, DEVENV_ROOT: devenvRoot },
+  });
+  if (r.status !== 0) {
+    console.error(`❌ Could not register ${basename(script)} for bootstrap`);
+    return false;
+  }
+  return true;
+}
+
 // Execute selections in order.
 let exitCode = 0;
 for (const script of chosen) {
@@ -107,6 +178,8 @@ for (const script of chosen) {
   if (r.status !== 0) {
     console.error(`❌ Script exited with code ${r.status}: ${script}`);
     exitCode = r.status ?? 1;
+  } else if (durable && !registerDurable(script)) {
+    exitCode = exitCode || 1;
   }
 }
 process.exit(exitCode);

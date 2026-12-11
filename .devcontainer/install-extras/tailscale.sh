@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# durable: no — it prompts for an auth key and a hostname, which a non-interactive bootstrap cannot answer (it registers its own startup hook)
 set -euo pipefail
 
 # Install and configure Tailscale VPN in the dev container

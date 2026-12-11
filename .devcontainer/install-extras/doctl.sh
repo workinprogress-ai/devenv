@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# durable: yes
 set -euo pipefail
 
 # Install doctl - DigitalOcean CLI tool
@@ -9,17 +10,6 @@ echo "Installing doctl (DigitalOcean CLI)..."
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/../tool-versions.bash"
-
-# Add DigitalOcean GPG key
-if ! curl -fsSL https://repos.insights.digitalocean.com/sonar-agent.asc 2>/dev/null | gpg --dearmor 2>/dev/null | sudo tee /usr/share/keyrings/digitalocean.gpg > /dev/null 2>&1; then
-  echo "ERROR: Failed to fetch and import DigitalOcean GPG key"
-  exit 1
-fi
-
-# Add DigitalOcean repository
-echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/digitalocean.gpg] https://repos.insights.digitalocean.com/apt/do-agent main main" | sudo tee /etc/apt/sources.list.d/digitalocean.list > /dev/null
-
-echo "Downloading doctl v${DOCTL_VERSION}..."
 
 # Detect architecture
 ARCH=$(uname -m)
@@ -37,6 +27,17 @@ case "$ARCH" in
     exit 1
     ;;
 esac
+
+# Add DigitalOcean GPG key
+if ! curl -fsSL https://repos.insights.digitalocean.com/sonar-agent.asc 2>/dev/null | gpg --dearmor 2>/dev/null | sudo tee /usr/share/keyrings/digitalocean.gpg > /dev/null 2>&1; then
+  echo "ERROR: Failed to fetch and import DigitalOcean GPG key"
+  exit 1
+fi
+
+# Add DigitalOcean repository
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/digitalocean.gpg] https://repos.insights.digitalocean.com/apt/do-agent main main" | sudo tee /etc/apt/sources.list.d/digitalocean.list > /dev/null
+
+echo "Downloading doctl v${DOCTL_VERSION}..."
 
 # Download and install doctl
 DOWNLOAD_URL="https://github.com/digitalocean/doctl/releases/download/v${DOCTL_VERSION}/doctl-${DOCTL_VERSION}-linux-${ARCH_SUFFIX}.tar.gz"

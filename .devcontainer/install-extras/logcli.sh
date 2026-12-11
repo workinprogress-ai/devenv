@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# durable: yes
 set -euo pipefail
 
 # Install logcli, Grafana Loki's command-line query client, from the Loki

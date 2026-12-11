@@ -88,6 +88,19 @@ export HELM_VERSION="3.22.0"
 # kubernetes-tools.sh set.
 export LOGCLI_VERSION="3.5.7"
 
+# Postman (desktop API client), pinned release on the vendor channel
+# (dl.pstmn.io). Installed by the install-extras postman.sh script. The
+# versioned URL serves the same bytes as the "latest" URL did at pin time.
+export POSTMAN_VERSION="12.40.4"
+
+# Azure CLI (az), pinned package from Microsoft's apt repo
+# (packages.microsoft.com/repos/azure-cli), installed by the install-extras
+# az-cli.sh script. The repo's signing key is trusted only when its fingerprint
+# equals the one below (Microsoft's published signing key); apt then verifies the
+# signed repo metadata and the package hashes, so no separate digest is pinned.
+export AZ_CLI_VERSION="2.94.1"
+export AZ_CLI_APT_KEY_FPR="BC528686B50D79E339D3721CEB3E94ADBE1229CF"
+
 # .NET SDK channels installed side by side (space-separated, passed to
 # dotnet-install.sh one at a time)
 export DOTNET_CHANNELS="8.0 9.0 10.0 11.0"
@@ -155,6 +168,15 @@ export HELM_SHA256_ARM64="f14e804dfee240f55525b667488fe9adca349e63e00c9af634c0be
 # the logcli-linux-amd64.zip and logcli-linux-arm64.zip lines).
 export LOGCLI_SHA256_AMD64="ab2feb3995f0ecf38b6d484b0d786d6ace95c35360d14a9f52913886e5a37dd2"
 export LOGCLI_SHA256_ARM64="ec36ca0d05fe247fc5551e75c4fbc79f80470fe543b9dc61df77d1a089eca8b7"
+
+# postman ${POSTMAN_VERSION} linux tarballs. Postman publishes no checksum, so
+# these are the sha256 of the tarballs downloaded from the versioned URLs
+# (https://dl.pstmn.io/download/version/12.40.4/linux_64 and the linux_arm64
+# sibling) at pin time; the amd64 digest also equals the one served by the
+# "latest" URL that day. They guard against later drift at the versioned URL,
+# not against a bad first download.
+export POSTMAN_SHA256_AMD64="29962061a4823dd8c81601c17030c91509951fa1be4ed4879357dfa2b4b61470"
+export POSTMAN_SHA256_ARM64="3848b98810618a60c9fb7187c182dc47c0bd7d60d903b46b33500db9726739e2"
 
 # .devcontainer/git-completion.bash is vendored, not downloaded: it is the
 # unmodified contrib/completion/git-completion.bash from the git v2.55.0 tag

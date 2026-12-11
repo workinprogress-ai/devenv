@@ -2732,6 +2732,7 @@ install-extras [OPTIONS] [FILTER]
 **Options:**
 
 - `-m, --multi` - Multi-select mode (install several extras at once)
+- `--durable` - Also register each successfully installed extra in the user custom bootstrap, so it is installed again on every container bootstrap (see [Durable installs](#durable-installs))
 - `--dir PATH` - Override the extras directory (default: `.devcontainer/install-extras/`)
 - `FILTER` - Filter extras by name; auto-runs if only one match
 
@@ -2757,6 +2758,10 @@ install-extras tailscale
 
 # Filter list (shows interactive menu if multiple matches)
 install-extras mongo
+
+# Install now and on every future container bootstrap
+install-extras --durable helm
+install-extras --durable -m
 ```
 
 **Available Extras:**
@@ -2771,11 +2776,34 @@ install-extras mongo
 - `mongo-tools.sh` - MongoDB CLI tools
 - `mongo-compass.sh` - MongoDB Compass GUI
 - `chromium.sh`, `firefox.sh` - Web browsers
+- `postman.sh` - Postman desktop API client (pinned, checksum-verified tarball unpacked to `/opt/Postman`, linked as `postman`; GUI, so it needs the container desktop)
 - `flatpak.sh` - Flatpak package manager
 - `zsh.sh` - zsh with devenv bash configuration
 - `tailscale.sh` - Tailscale VPN with SOCKS5 proxy
 - `doctl.sh` - DigitalOcean CLI tool
 - `claude.sh` - Claude Code CLI (pinned npm global; a working `claude` already on the PATH is left alone)
+- `az-cli.sh` - Azure CLI (`az`), pinned package from Microsoft's apt repo; the signing key is accepted only with the pinned fingerprint, an `az` already at the pinned version is left alone
+
+**Architecture support.** Every extra installs on both x86_64 and aarch64, or exits non-zero with an `ERROR:` line naming the architecture it cannot do — never a silent success. `mongo-compass.sh` is x86_64-only and refuses aarch64 that way. Scripts with no architecture logic of their own (apt, npm or a vendor installer picks the right build) are `chromium.sh`, `firefox.sh`, `flatpak.sh`, `zsh.sh`, `dns-hijack.sh`, `claude.sh`, `tailscale.sh` and `kubernetes-tools.sh`. `tools/tests/ts/install-extras-arch.test.ts` enforces the rule: a new extra must reject an unknown `uname -m` before it downloads anything or calls `sudo`, or be added to that test's `ARCH_INDEPENDENT` list.
+
+#### Durable installs
+
+Extras install into the running container, so a rebuilt container loses them. `--durable` makes an install permanent: after an extra installs successfully, the runner registers it in `.devcontainer/user-custom-bootstrap.sh` (through [`devenv-add-custom-bootstrap`](#devenv-add-custom-bootstrap)), and the bootstrap runs it again on every container creation:
+
+```bash
+install-extras --durable helm
+# adds to .devcontainer/user-custom-bootstrap.sh:
+"${DEVENV_TOOLS:-}/install-extras" helm.sh || echo "WARN: durable extra helm.sh failed" >&2
+```
+
+- **Each extra declares whether it can run durable**, in a header line near the top of the script: `# durable: yes`, or `# durable: no — <reason>`. The runner reads it; the scripts contain no durable logic. A test requires every extra to declare one, and a script that declares nothing is treated as unable.
+- **Refused before anything is installed:** a selection that contains an extra declaring `no` (or nothing), and `--durable` combined with `--dir` (a custom directory would not exist at bootstrap). `tailscale.sh` (prompts for an auth key and hostname) and `dns-hijack.sh` (needs a machine-local mapping file) declare `no`; both register their own startup hook.
+- **One entry per extra**, including in `-m` multi-select mode. Re-running adds no duplicate; an extra that fails to install is not registered.
+- **The entry uses the script's full file name** (`helm.sh`), so the filter match is exact and a bootstrap run never opens a menu.
+- **A failing extra only warns.** The setup step aborts the whole bootstrap when `user-custom-bootstrap.sh` fails, so each entry ends in a `|| echo "WARN: ..."` guard: one bad extra (a network blip, a retired download) cannot block the container, but the failure is still printed.
+- **The runner is called through `$DEVENV_TOOLS`**, because the bootstrap stage exports it but does not put `tools/` on `PATH`.
+- **Extras run on every bootstrap**, so they should be safe to repeat. Several installers skip a version that is already present (`claude.sh`, `python-tools.sh`, `postman.sh`, the pinned tools in `local-cluster-stack.sh`); the others simply install again, which costs bootstrap time.
+- To remove a durable extra, delete its line from `.devcontainer/user-custom-bootstrap.sh`.
 
 #### DNS Hijack Setup
 

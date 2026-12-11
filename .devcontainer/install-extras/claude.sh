@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# durable: yes
 set -euo pipefail
 
 # Install the Claude Code CLI (npm package @anthropic-ai/claude-code) onto the active node.

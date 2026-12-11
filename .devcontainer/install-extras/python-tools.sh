@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# durable: yes
 set -euo pipefail
 
 # python-tools.sh — the Python tooling set: uv (astral-sh/uv), the

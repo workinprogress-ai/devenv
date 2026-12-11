@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# durable: yes
 set -euo pipefail
 
 # Meta-installer for the Kubernetes administration set: k9s, telepresence,

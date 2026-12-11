@@ -1,4 +1,5 @@
 #!/bin/bash
+# durable: no — it needs a machine-local mapping file (it registers its own startup hook)
 set -e
 
 # Path overrides (environment variables; defaults are the real system paths):
