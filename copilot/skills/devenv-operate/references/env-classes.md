@@ -50,14 +50,40 @@ declarations with possibly different classes.
   first).
 - **A context name is only a label until it is checked.** The same name
   can point at different servers on different machines, and the `kube-*`
-  wrappers do not check it. Before the first `kube-*` call of a session
-  against an environment — and again after any change of target — run
-  `env-scan <env> --infra <path>`: it proves the declared context reaches
-  the cluster's declared server (and warns when the context name reads as
-  a different class than the declaration). A refusal stops the session
-  from acting on that cluster (🛑). `srs` and `envctl` run the same check
-  themselves; the wrappers' gap is a known limit, which this step
-  closes.
+  wrappers do not check it. A passing `env-scan <env> --infra <path>` is a
+  hard precondition of the first `kube-*` call of a session against an
+  environment, and again after any change of target: without one this
+  session for this target, the `kube-*` call does not run (🛑). It proves
+  the declared context reaches the cluster's declared server. It checks
+  only the context the declaration names: a different context passed to a
+  `kube-*` wrapper (or to `env-scan --context`) is a change of target and
+  needs its own passing `env-scan` with that same `--context`. "Passing" means
+  exit 0 and no `STRICTER` class warning in its output: a warning that the name
+  reads stricter than the declaration exits 0 but is a stop, not a pass. A change to
+  the kubeconfig itself (a `kubectl config set-cluster` or `set-context`,
+  a different `KUBECONFIG`, a VPN or telepresence swap) is also a change of
+  target: the same context name may now reach another server, so the earlier
+  pass proves nothing and the check runs again before the next `kube-*` call. A refusal
+  stops the session from acting on that cluster (🛑). `srs` and `envctl`
+  run the same check themselves; the wrappers' gap is a known limit,
+  which this step closes.
+- **A class warning from `env-scan` is a stop when the name reads
+  stricter.** The classes run `local` < `lower` < `upper`, least to most
+  protective. `env-scan` warns when the context name reads as a different
+  class than the declaration, and its message says which side is stricter.
+  A name that matches no class rule is not a confirmation of the declared
+  class; it only means the check had nothing to compare. When the name suggests a *stricter* class
+  than the declared one (a `prod`-shaped context declared `lower` or
+  `local`), stop (🛑) and ask the user: the declaration may be wrong, and
+  no mutation proceeds under the declared class until the user confirms
+  the class. When the declaration is the stricter one, note the warning
+  and proceed under the declared class. The class is never lowered on the
+  strength of a context name.
+- **Read declarations from reviewed state.** `--infra` is a working tree,
+  so it can hold an unmerged edit, and `env-scan` does not check which
+  branch is checked out or whether the tree is dirty. Point it at a checkout of the infra
+  repo's default branch; a local branch that edits `clusters/*.yaml` or
+  `envs/` is not a trustworthy class source until merged.
 - **An agent never ends a user's own sessions to make a call fit.** A
   refusal that names a quit-and-retry step (a `telepresence` daemon
   connected elsewhere, for example) is the user's call to make: print the

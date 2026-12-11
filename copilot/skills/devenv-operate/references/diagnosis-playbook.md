@@ -6,7 +6,9 @@ not responding — find out why", and this lane owns it.
 ## The diagnosis flow
 
 1. **What is running where**: resolve the environment (class from the
-   infra declaration — see [env-classes.md](./env-classes.md)), then inventory:
+   infra declaration — see [env-classes.md](./env-classes.md)), run a
+   passing `env-scan <env> --infra <path>` for it (exit 0 and no `STRICTER`
+   class warning; no `kube-*` call before one this session), then inventory:
    pods (`kube-list-pods`), events (`kube-events`), recent history
    (`kube-rollout` history), resource pressure (`kube-top`). Read-only
    surface first; every fact lands in the session coordination file

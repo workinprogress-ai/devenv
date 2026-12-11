@@ -52,9 +52,9 @@ delegate hand live-environment work here, and in which mode).
 Trigger phrases:
 
 - "operate" / "ops toolbox"
-- "what is running where" / "what's on the cluster"
+- "what is running where"
 - "diagnose this environment failure" / "why is X not responding"
-- "restart the service" / "check the cluster" / "scan this environment"
+- "restart the service"
 - "explore the environments" / "build the ops knowledge base" / "update the ops knowledge"
 - "run this plan" / "execute this run plan" / "work through these ops steps" (the execution-plan lane)
 - "file an issue for this" / "work on this infra issue" (the issue lane)
@@ -143,7 +143,7 @@ never backticks when the location is known.
 
 1. **Navigate**: read the [caution vocabulary](./references/caution-vocabulary.md), [discovery intake](./references/discovery-intake.md), and [env-classes](./references/env-classes.md) contracts.
 2. **Observe**: run the intake — `ops-orient` if present, else the manual floor (`config-read ops memory_repo` / `config-read ops tool_repos` + manifest reads). **Read the memory INDEX.md** (the team home's, and the local home's when working local-class): it is the entry point to everything the skill already knows — environment facts, tool quirks, worklog history. A session that skips it re-learns from zero what a prior session already paid for; stale-flagged subjects re-verify before trusting. **Read Agent-Instructions.md right after the INDEX** — the org's operating contract; defer to it on every structure question (invariants win; structure defers — see [memory](./references/memory.md)). Land the toolbox map and the INDEX digest in the session coordination file (the workspace's session-record convention — durable across context compaction; see [memory](./references/memory.md) for what lands where).
-3. **Question**: resolve the session's target — which app (its infra repo, passed as `--infra`) and environment (class and `kubecontext` from the cluster declaration in the infra repo; run `env-scan <env> --infra <path>` to prove the context reaches the declared server), what question or symptom. An undeclared deployment is unknown and starts a discovery conversation, not a mutation. State whether the command guard is installed and ask the user to confirm the session started after the install (before the first lower/upper mutation); with it off, lower/upper mutation refuses (see [env-classes](./references/env-classes.md#preconditions)).
+3. **Question**: resolve the session's target — which app (its infra repo, passed as `--infra`) and environment (class and `kubecontext` from the cluster declaration in the infra repo; a passing `env-scan <env> --infra <path>` proving the context reaches the declared server is a hard precondition of the first `kube-*` call), what question or symptom. An undeclared deployment is unknown and starts a discovery conversation, not a mutation. State whether the command guard is installed and ask the user to confirm the session started after the install (before the first lower/upper mutation); with it off, lower/upper mutation refuses (see [env-classes](./references/env-classes.md#preconditions)).
 
 Only after intake does diagnosis or mutation work begin.
 
@@ -193,7 +193,7 @@ per completed action — the ack records executor identity (`human` or
 `licensed-frame`) in the record. Never ack an action you did not
 actually perform; never let an instruction's script bypass the matrix.
 
-Targeting: every `kube-*` call carries `--context <kubecontext>` from the cluster declaration (checked with `env-scan` first); images change through `srs` only (see [env-classes](./references/env-classes.md#the-target-app-environment-context)).
+Targeting: every `kube-*` call carries `--context <kubecontext>` from the cluster declaration (a passing `env-scan` for this target is required first: exit 0 and no `STRICTER` class warning — see [env-classes](./references/env-classes.md#the-target-app-environment-context)); images change through `srs` only (see [env-classes](./references/env-classes.md#the-target-app-environment-context)).
 
 Unknown command at any point: stop, resolve the declaration (census-gap
 lane), apply the matrix only to declared tiers.

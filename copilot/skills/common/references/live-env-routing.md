@@ -33,7 +33,7 @@ A handoff follows the [Skill Handoff Protocol](./skill-handoff-protocol.md): fac
 
 - **Plan:** path or issue reference, and the phase(s) or task ids handed over
 - **Objective:** the user's words for what the handed-over work must achieve
-- **Target environment:** the name as the plan states it — operate resolves the class from its registry and never trusts a class the plan asserts
+- **Target environment:** the name as the plan states it — operate resolves the class from the infra repo's cluster declaration and never trusts a class the plan asserts
 - **Mode:** consult or executing
 - **Return route:** consult → findings file back through `/devenv-refine-plan`; executing → operate ticks its phase tasks in the plan and hands back, and the originating skill resumes at the next phase
 - **Owed obligations:** what the originating skill's protocol still requires, or "none"
