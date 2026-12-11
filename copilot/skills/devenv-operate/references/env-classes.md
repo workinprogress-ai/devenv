@@ -1,8 +1,9 @@
 # Environment classes and the mutation matrix
 
-Env-class awareness is registry-driven: the memory repo's
-`envs/<app>/<env>/` registry is the authoritative class source. The class determines the
-mutation policy — never the reverse, never assumed.
+Env-class awareness is declaration-driven: the app's infra repo declares
+each environment's cluster, and the cluster's declared class is the
+authoritative class source. The class determines the mutation policy —
+never the reverse, never assumed.
 
 ## The classes
 
@@ -12,19 +13,23 @@ mutation policy — never the reverse, never assumed.
 | lower (staging) | shared pre-production state |
 | upper (production) | customer-impacting state |
 
-Class resolution: read the registry's entry for the app and environment
-in question — one entry per registered deployment
-(`envs/<app>/<env>/config.json`); the class is a field of that entry (via
-the memory repo, resolved from `[ops]`). **No registry entry → guided
-scan → classify → save** — the deployment is unknown, and the unknown
-lane is a discovery flow, not a mutation lane. Class never comes from
-cluster-name heuristics or vibes.
+Class resolution: read the environment's declaration in the app's infra
+repo — `envs/<env>/instance.yaml` names its cluster, and
+`clusters/<name>.yaml` declares that cluster's `class`, `kubecontext` and
+API server. The class lives on the cluster, so every environment on a
+cluster shares it. **No declaration → the deployment is unknown** — the
+unknown lane is a discovery flow, not a mutation lane: refuse the
+mutation and say that the environment must be declared in the infra repo
+(a reviewed change to that repo, never something the agent writes to
+make a call fit). Class never comes from cluster-name heuristics or
+vibes; `env-scan`'s deterministic reading of a context name is only a
+cross-check against the declaration.
 
 ## The target: app, environment, context
 
 A session's target is an **app** plus an **environment**, and the
-registry key is both: the same environment name under two apps is two
-entries with possibly different classes.
+declaration key is both: the same environment name under two apps is two
+declarations with possibly different classes.
 
 - **The app's handle is its infra repo**, passed explicitly as
   `--infra <path>` to every tool that targets an app (`srs`, `envctl`,
@@ -33,15 +38,26 @@ entries with possibly different classes.
   precedence is flag, then `app.yaml`, then a loud refusal — never an
   environment variable. The intake lists the declared apps (`ops-orient`)
   and the session records the one it works on.
-- **The environment resolves to a kube context through the registry.**
-  Every `kube-*` call carries `--context <kubecontext>` from the entry,
-  every time, placed first — before the resource word and before any
-  forwarded kubectl arguments (a later `--context` in `kube-pod-exec` or
-  `kube-pod-console` goes to the in-pod command and kubectl silently uses
-  the ambient context); the active kubeconfig context is never the target. An
-  entry whose `kubecontext` is null or absent refuses the call (🛑,
-  registry incomplete — complete the entry through the guided flow
+- **The environment resolves to a kube context through the cluster
+  declaration.** Every `kube-*` call carries `--context <kubecontext>`
+  from the cluster's declaration, every time, placed first — before the
+  resource word and before any forwarded kubectl arguments (a later
+  `--context` in `kube-pod-exec` or `kube-pod-console` goes to the in-pod
+  command and kubectl silently uses the ambient context); the active
+  kubeconfig context is never the target. An environment with no
+  declared cluster, or a cluster the infra repo does not declare, refuses
+  the call (🛑, undeclared — the declaration is added to the infra repo
   first).
+- **A context name is only a label until it is checked.** The same name
+  can point at different servers on different machines, and the `kube-*`
+  wrappers do not check it. Before the first `kube-*` call of a session
+  against an environment — and again after any change of target — run
+  `env-scan <env> --infra <path>`: it proves the declared context reaches
+  the cluster's declared server (and warns when the context name reads as
+  a different class than the declaration). A refusal stops the session
+  from acting on that cluster (🛑). `srs` and `envctl` run the same check
+  themselves; the wrappers' gap is a known limit, which this step
+  closes.
 - **An agent never ends a user's own sessions to make a call fit.** A
   refusal that names a quit-and-retry step (a `telepresence` daemon
   connected elsewhere, for example) is the user's call to make: print the
@@ -112,7 +128,7 @@ movement; this governs **what crosses into the transcript**.
 **A change of target re-opens class resolution.** Switching the app, the
 environment, or the `--context` re-targets every subsequent command: the
 class resolved at intake is stale the moment the target changes.
-Re-resolve the class from the registry before any mutation after a
+Re-resolve the class from the infra declaration before any mutation after a
 change — a local-class ruling never authorizes a mutation against a
 different deployment. `kube-set-context` is not a targeting mechanism
 here: it rewrites the user's kubeconfig (declared mutating) and leaves

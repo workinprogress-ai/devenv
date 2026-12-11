@@ -32,6 +32,7 @@ const TOOLS = join(ROOT, "tools");
 // both-directions coverage below enforces it; `setup` the file is declared
 // as prohibited, not excluded).
 const NON_COMMAND_DIRS = new Set([
+  "cache",
   "config",
   "custom",
   "fork",
@@ -45,8 +46,9 @@ const NON_COMMAND_DIRS = new Set([
   "ts",
 ]);
 
+// Dotfiles are editor or machine-local droppings (the stub directory is gitignored), never commands.
 function shippedCommands(): string[] {
-  return readdirSync(TOOLS).filter((f) => !NON_COMMAND_DIRS.has(f));
+  return readdirSync(TOOLS).filter((f) => !NON_COMMAND_DIRS.has(f) && !f.startsWith("."));
 }
 
 describe("command-descriptors reader", () => {

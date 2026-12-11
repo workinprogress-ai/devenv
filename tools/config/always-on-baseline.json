@@ -16,7 +16,7 @@
     },
     "skill-descriptions": {
       "path": "copilot/skills",
-      "ceiling": 27155
+      "ceiling": 27138
     }
   },
   "lastReset": {

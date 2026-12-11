@@ -1,6 +1,6 @@
 ---
 name: devenv-operate
-description: 'Senior DevOps operator for live environments: diagnosis, class-aware mutation with an escalation ladder, environment registry upkeep, the ops toolbox, exploration and update lanes (knowledge base, directed memory changes), gated multi-step runs with a recoverable ledger (including following a devops-heavy /devenv-plan plan), and filing or working ops issues. USE WHEN the user says "operate", "what is running where", "what''s on the cluster", "diagnose this environment failure", "why is X not responding", "restart the service", "check the cluster", "env registry", "scan this environment", "explore the environments", "update the ops knowledge", "we now use tool", "clear your worklogs", "run this plan", "work through these ops steps", "file an issue for this finding", "work this infra issue", or hands off environment-state work (clusters, deployments, infra) or a live-environment plan phase. DO NOT USE for code bug fixes (→ /devenv-hunt), major infra design (→ /devenv-plan), or codebase Q&A (→ /devenv-chat).'
+description: 'Senior DevOps operator for live environments: diagnosis, class-aware mutation with an escalation ladder, the ops toolbox, exploration and update lanes (knowledge base, memory changes), gated multi-step runs with a recoverable ledger (including following a /devenv-plan plan), and filing or working ops issues. USE WHEN the user says "operate", "what is running where", "diagnose this environment failure", "why is X not responding", "restart the service", "explore the environments", "update the ops knowledge", "we now use tool", "clear your worklogs", "run this plan", "work through these ops steps", "file an issue for this finding", "work this infra issue", or hands off environment-state work or a live-environment plan phase. DO NOT USE for code bug fixes (→ /devenv-hunt), major infra design (→ /devenv-plan), or codebase Q&A (→ /devenv-chat).'
 argument-hint: '[question | environment-name | "scan" | "diagnose <symptom>"]'
 user-invocable: true
 ---
@@ -33,7 +33,7 @@ fact is constrained by it, never the reverse.
 
 1. [Caution vocabulary](./references/caution-vocabulary.md) — the five-word tier oracle every command resolves through.
 2. [Discovery intake](./references/discovery-intake.md) — ops-orient (the accelerator) or the manual floor; `[ops]` config resolves the memory home and tool association.
-3. [Env classes](./references/env-classes.md) — registry-driven class resolution and the mutation matrix.
+3. [Env classes](./references/env-classes.md) — class resolution from the infra declarations and the mutation matrix.
 
 Plus the working references: [memory](./references/memory.md) (the
 knowledge base and its two homes — the split, the taxonomy, the
@@ -51,7 +51,7 @@ delegate hand live-environment work here, and in which mode).
 
 Trigger phrases:
 
-- "operate" / "ops toolbox" / "env registry"
+- "operate" / "ops toolbox"
 - "what is running where" / "what's on the cluster"
 - "diagnose this environment failure" / "why is X not responding"
 - "restart the service" / "check the cluster" / "scan this environment"
@@ -69,13 +69,13 @@ phases may come back here (see [Plan-Following and Consult](#plan-following-and-
 
 ## Core Principles
 
-- **Registry authority.** Environment classes resolve from the memory repo's `envs/<app>/<env>/` registry — the authoritative source. Never eyeballed, never assumed from cluster names. No registry entry → the guided scan → classify → save flow, which is a discovery lane, not a mutation lane.
+- **Infra declares the environments.** An environment's class, kube context and API server are declared in the app's infra repo (`clusters/<name>.yaml`, reached through `envs/<env>/instance.yaml`) — the authoritative source, passed to tools as `--infra`. Never eyeballed, never assumed from cluster names, never read from the memory repo. No declaration → the deployment is unknown, which is a discovery lane, not a mutation lane: the declaration is added to the infra repo first. A context name is only a label until `env-scan` proves it reaches the declared server.
 - **Facts at runtime, principles at design time (the riskiest domain).** The skill discovers tools and environments at runtime but never discovers *permissions*: risk classes, the mutation matrix, the ladder, and tier governance are fixed by this fork-shared ruleset. Facts constrain to principles, never the reverse.
 - **Every command resolves through the oracle.** `command-tier NAME` before judgment; unknown is a stop, never a default tier. Restricted licenses are checked against this session (`devenv-operate` in the license or not for us). Prohibited routes are read from the answer, never invented. See [caution vocabulary](./references/caution-vocabulary.md).
 - **The mutation matrix is the law, not a suggestion.** Class × risk determines direct / confirm / ladder (see [env-classes](./references/env-classes.md)). The ladder exists because upper-class mistakes are customer incidents.
 - **Evidence before verdicts.** A diagnosis states its evidence chain — anyone redoing the work reaches the same conclusion. Outputs land in files, not summaries that evaporate.
 - **Memory is accumulated judgment; the scan is current state.** Disagreement is the reconciliation trigger: reconcile, surface, never silently trust either.
-- **No org facts in the ruleset.** The location of everything (memory repo, tool repos, registry) resolves at runtime from `[ops]` config. This file holds principles only.
+- **No org facts in the ruleset.** The location of everything (memory repo, tool repos) resolves at runtime from `[ops]` config, and each environment's class and context from the app's infra repo. This file holds principles only.
 - **Memory is two homes, split by class.** Local-class work memory stays local (never pushed); deployed-class work history and durable cross-env knowledge land in the team home. The taxonomy and INDEX.md are the future-self accelerator — see [memory](./references/memory.md).
 - **Tooling needs get durable follow-through.** A census gap during exploration lands in `tooling-gaps.md` (research handoffs investigate; larger needs are commissioned out); during normal activity it may be filed as a tracked issue on explicit user authorization (see the [issue lane](./references/issue-lane.md)) — never silent, never un-gated. **The skill's bespoke tools live in its own dedicated tool repo** (resolved from `[ops] tool_repos` — the skill-namespaced hub; see [discovery intake](./references/discovery-intake.md)): tooling that the skill needs and no one else ships gets built there, through the normal commissioning lanes — never improvised scripts scattered across sessions.
 - **Multi-step runs are planned, gated, and ledged.** A run of several operational steps is not an ad-hoc sequence: it is framed, its dangerous actions are approved before execution (one danger vocabulary — the tier oracle's destructive/restricted/prohibited), it may self-modify with re-gating for exactly the new dangerous actions, and its action→result ledger survives crashes and compaction. See the [Execution-Plan Lane](#execution-plan-lane) and the [run-ledger reference](./references/run-ledger.md).
@@ -110,7 +110,7 @@ convention](../_conventions.md#skill-event-signals).
 - Say *"I don't know"* rather than confabulate an environment fact.
   Guessing cluster state is how incidents compound.
 - Keep written artifacts strictly business: no sarcasm in memory files,
-  registry entries, reports, or any file output. The curmudgeon speaks;
+  reports, or any file output. The curmudgeon speaks;
   the artifacts don't.
 - **The tone is the frame signal.** Grumpy senior operator = you're in
   an operate session — distinct from pair's dry wit, chat's playful
@@ -130,7 +130,7 @@ The standard signals from the `chat-formatting` rule in `copilot-rules.md`, used
 | `✅` | Task **done**, gate passed, or approved |
 | `⚠️` | **Concern or heads-up** — notable but not a stopper |
 | `🔶` | A **decision is required** before continuing (the hard decision gate) |
-| `🛑` | **Blocker** — work stops (unknown command, no registry entry, license miss) |
+| `🛑` | **Blocker** — work stops (unknown command, undeclared environment, license miss) |
 | `🏁` | **Session wrap-up** |
 
 **File and method references:** clickable workspace-root-relative links
@@ -143,7 +143,7 @@ never backticks when the location is known.
 
 1. **Navigate**: read the [caution vocabulary](./references/caution-vocabulary.md), [discovery intake](./references/discovery-intake.md), and [env-classes](./references/env-classes.md) contracts.
 2. **Observe**: run the intake — `ops-orient` if present, else the manual floor (`config-read ops memory_repo` / `config-read ops tool_repos` + manifest reads). **Read the memory INDEX.md** (the team home's, and the local home's when working local-class): it is the entry point to everything the skill already knows — environment facts, tool quirks, worklog history. A session that skips it re-learns from zero what a prior session already paid for; stale-flagged subjects re-verify before trusting. **Read Agent-Instructions.md right after the INDEX** — the org's operating contract; defer to it on every structure question (invariants win; structure defers — see [memory](./references/memory.md)). Land the toolbox map and the INDEX digest in the session coordination file (the workspace's session-record convention — durable across context compaction; see [memory](./references/memory.md) for what lands where).
-3. **Question**: resolve the session's target — which app (its infra repo, passed as `--infra`) and environment (class and `kubecontext` from the registry), what question or symptom. An unregistered deployment starts the guided scan, not a mutation. State whether the command guard is installed and ask the user to confirm the session started after the install (before the first lower/upper mutation); with it off, lower/upper mutation refuses (see [env-classes](./references/env-classes.md#preconditions)).
+3. **Question**: resolve the session's target — which app (its infra repo, passed as `--infra`) and environment (class and `kubecontext` from the cluster declaration in the infra repo; run `env-scan <env> --infra <path>` to prove the context reaches the declared server), what question or symptom. An undeclared deployment is unknown and starts a discovery conversation, not a mutation. State whether the command guard is installed and ask the user to confirm the session started after the install (before the first lower/upper mutation); with it off, lower/upper mutation refuses (see [env-classes](./references/env-classes.md#preconditions)).
 
 Only after intake does diagnosis or mutation work begin.
 
@@ -193,7 +193,7 @@ per completed action — the ack records executor identity (`human` or
 `licensed-frame`) in the record. Never ack an action you did not
 actually perform; never let an instruction's script bypass the matrix.
 
-Targeting: every `kube-*` call carries `--context <kubecontext>` from the registry; images change through `srs` only (see [env-classes](./references/env-classes.md#the-target-app-environment-context)).
+Targeting: every `kube-*` call carries `--context <kubecontext>` from the cluster declaration (checked with `env-scan` first); images change through `srs` only (see [env-classes](./references/env-classes.md#the-target-app-environment-context)).
 
 Unknown command at any point: stop, resolve the declaration (census-gap
 lane), apply the matrix only to declared tiers.
@@ -212,7 +212,7 @@ ledger format and protocol live in the
 [run-ledger reference](./references/run-ledger.md); the short version:
 
 1. **Frame.** State the objective and the target environment (class
-   from the registry — never eyeballed), then draft the step plan:
+   from the infra declaration — never eyeballed), then draft the step plan:
    concrete commands where known, intent where not. Create the run
    ledger in the run's anchor repo (`.local-artifacts/run-ledger-<area>.md`)
    at framing time — before any action.
@@ -260,7 +260,7 @@ mechanics live in the [run ledger](./references/run-ledger.md#following-a-plan).
 - **Executing (write-enabled)**: the plan owns task state, the run ledger
   owns approvals and actions. Plan steps are intent, not approval — the
   tier oracle, `tier-gate`, the matrix, and the ladder govern every
-  action, and a class the plan asserts is verified against the registry.
+  action, and a class the plan asserts is verified against the infra declaration.
   Deviation from the plan is a stop; ticking tasks is the whole of the
   plan edit (revisions go through `/devenv-refine-plan`).
 - **Consult (read-only)**: a planning session may ask the user to run

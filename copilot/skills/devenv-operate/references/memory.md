@@ -35,8 +35,10 @@ deployed-class work history — exactly what the team asks about ("what's
 been done to staging lately") — lands where the team sees it. **The
 team home is the agent's own dedicated repo** (an `agent.*`-class repo,
 materialized per org from `template.agent`, resolved from `[ops]`
-memory_repo — one pointer resolves the database, the registry, and the
-event stream; never named in this file). The user commits it through
+memory_repo — one pointer resolves the database and the event stream;
+never named in this file). It is memory only: it holds no environment
+configuration, and no tool reads it — an environment's class, context and
+server are declared in the app's infra repo. The user commits it through
 the PR lane; the local home is the skill's private scratchpad by
 design.
 
@@ -45,6 +47,20 @@ devenv's Bootstrap-Customization): `.local-memory/skills/<skill-name>/`
 — skill-namespaced so future skills slot in without collision.
 Operate's local memory lives at
 `.local-memory/skills/devenv-operate/envs/<app>/local/`.
+
+## Keying memory by app and environment (advice)
+
+Memory that describes a deployment is easiest to find again when it is
+keyed by the **app** and the **environment** it is about: the same
+environment name under two apps is two different deployments, and a
+cold session starts from "which app, which environment". Practical
+shape: tag worklog and event rows with the environment (as the formats
+already do), name per-environment subjects by app and environment, and
+keep anything that holds for every app in the cross-environment
+subjects. This is advice, not a requirement — the org's
+Agent-Instructions.md owns the structure, and the skill follows it when
+it says otherwise. The same advice applies to the local home's
+`envs/<app>/local/` directory.
 
 ## The org's operating contract (Agent-Instructions.md)
 
@@ -96,11 +112,6 @@ conflict is surfaced to the user — structure defers, safety never.
     issues.md                         the issue-status ledger — one row
                                       per issue operate filed or adopted
                                       (see the issue lane)
-  envs/<app>/<env>/                   the class registry (config.json
-                                      per deployment — the agent's classification
-                                      judgment; the deployed-state record
-                                      owner is separate — resolved from the
-                                      org's own tooling, never named here)
 
 <local home>/.local-memory/skills/devenv-operate/
   envs/<app>/local/                   the local env's worklog + learnings
@@ -114,7 +125,7 @@ conflict is surfaced to the user — structure defers, safety never.
   `environments/<env>.md`.
 - **Events carry an environment field with a `shared` category** for
   non-environment events (org-level deploys, shared-infra incidents).
-  Kind: deploy / incident / drift / registry-change / mutation /
+  Kind: deploy / incident / drift / mutation /
   discovery. The stream is the diagnosis accelerator ("what changed
   before it broke") and the update session's drift input.
 - **INDEX.md is the future-self accelerator**: the only file a cold

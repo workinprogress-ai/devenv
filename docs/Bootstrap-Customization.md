@@ -344,7 +344,7 @@ provider keys. `[ops]` is read at runtime via `config-read ops <key>`:
 ```ini
 [ops]
 # The agent repo (agent.* class): the database (agent/ root — INDEX,
-# worklogs, events, tools) + the envs/<app>/<env>/ registry (owner/repo).
+# worklogs, events, tools) (owner/repo). Memory only: tools never read it.
 memory_repo=agent.<name>
 # Tool repositories in the operate toolbox (owner/repo, comma-separated);
 # tool.ops is the hub that knows the rest (hub-and-spoke).

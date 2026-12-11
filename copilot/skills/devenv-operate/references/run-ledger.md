@@ -41,7 +41,7 @@ approved: <key1> | <key2> | ...
 
 ## Framing
 
-<objective, target environment (class from the registry), issue ref if any>
+<objective, target environment (class from the infra declaration), issue ref if any>
 
 ## Plan
 
@@ -107,7 +107,7 @@ concrete commands where known>
 A run may execute a `/devenv-plan` plan — the whole plan or the phases handed to operate (see the [live-environment routing protocol](../../common/references/live-env-routing.md)). The plan is the spec and the task record; operate runs it under its own rulebook.
 
 - **Two records, two jobs.** The plan owns task state: checkboxes, acceptance criteria, phase progress — the same ledger pair and delegate keep. The run ledger owns what operate adds: the approved gated set and the action→result log. Neither duplicates the other; the ledger's Framing section carries the plan path (or issue reference) and the phases in scope.
-- **Intake before framing.** Read the plan and the phases handed over; read the memory INDEX and the environment subjects they touch; resolve each target environment's class from the registry — a class the plan asserts is a claim, not a fact. A phase that is not devops-shaped, or whose objective no longer matches reality, is surfaced to the user rather than run.
+- **Intake before framing.** Read the plan and the phases handed over; read the memory INDEX and the environment subjects they touch; resolve each target environment's class from the infra declaration — a class the plan asserts is a claim, not a fact. A phase that is not devops-shaped, or whose objective no longer matches reality, is surfaced to the user rather than run.
 - **Plan steps are intent, not approval.** Concrete commands in the plan are drafted actions: they go through `command-tier` and `tier-gate check` like any other, and the gated set is presented for approval before execution. The user having approved the plan does not approve its dangerous actions.
 - **The matrix still governs execution form.** A plan that says "apply to production" does not override the ladder; class × risk decides direct, approve, or ladder.
 - **Per phase:** frame the phase in the ledger (a new run header per phase, or one run across contiguous phases — say which), gate, execute, log each action as it lands, then tick the phase's tasks in the plan as they are verified. Ticking tasks and adding progress notes is the whole of operate's plan edit; scope changes and re-sequencing go through `/devenv-refine-plan` with the user's agreement.

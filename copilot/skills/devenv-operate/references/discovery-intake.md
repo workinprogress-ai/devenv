@@ -1,7 +1,7 @@
 # Discovery intake — ops-orient and the manual floor
 
 The operate skill never holds tool facts. Every tool, manifest, and
-registry location resolves at runtime. The intake has one accelerator
+memory location resolves at runtime. The intake has one accelerator
 and one floor.
 
 ## The [ops] config anchor
@@ -11,7 +11,7 @@ fork-customization surface):
 
 ```ini
 [ops]
-memory_repo=<owner/repo>    # the agent repo: the database (agent/ root) + the env registry
+memory_repo=<owner/repo>    # the agent repo: the database (agent/ root)
 tool_repos=<owner/repo>[,<owner/repo>...]
 ```
 
@@ -75,18 +75,20 @@ never stale.
 The memory repo (the `[ops] memory_repo` target) is the agent's own
 **dedicated repo** — an `agent.*`-class repository, per org, carrying
 the database (`agent/` — INDEX, environments, worklogs, events,
-tools, topology, pipelines, tooling-gaps) and the class registry
-(`envs/<app>/<env>/`). One pointer resolves everything: the intake resolves the
-memory repo once and reads its INDEX; the registry is read from the
-same repo. See [memory.md](./memory.md) for the taxonomy and the
-write rules.
+tools, topology, pipelines, tooling-gaps). The intake resolves the
+memory repo once and reads its INDEX. The memory repo holds no
+environment configuration and no tool reads it: class and context come
+from the app's infra repo (below). See [memory.md](./memory.md) for the
+taxonomy and the write rules.
 
-## Registry authority (env classes)
+## Infra declarations (env classes)
 
-Environment classes resolve from the memory repo's `envs/<app>/<env>/`
-registry — the authoritative class source, never eyeballed, never assumed
-from cluster-name heuristics. A deployment with no registry entry triggers
-the guided scan → classify → save flow (see
+Environment classes resolve from the app's infra repo — `envs/<env>/instance.yaml`
+names the cluster and `clusters/<name>.yaml` declares its class, kube
+context and API server — the authoritative class source, never eyeballed,
+never assumed from cluster-name heuristics, never read from the memory
+repo. A deployment with no declaration is unknown: nothing mutates until
+the declaration is added to the infra repo (see
 [env-classes.md](./env-classes.md)).
 
 ## The target and the guard (intake outputs)

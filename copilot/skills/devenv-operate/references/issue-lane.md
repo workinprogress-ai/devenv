@@ -10,7 +10,7 @@ Operate files issues **only when the user asks** — never on its own initiative
 2. **Dedupe first:** `issue-search` with the finding's keywords, and check `issues.md`. An open issue that already covers the finding gets a comment, not a duplicate.
 3. **Draft the issue so a stranger can act on it** — the agent or human who resolves it was not in this session. The body is self-contained and generous:
    - **Symptom and impact:** what is wrong, since when, who or what is affected.
-   - **Environment and class:** name and registry class.
+   - **Environment and class:** name and the class declared in the infra repo.
    - **Evidence chain:** the reproducible steps from the diagnosis, with the commands run, the outputs that mattered, and what was ruled out.
    - **Timeline:** relevant worklog and event entries, quoted.
    - **Suspected cause and suggested direction,** labelled as hypothesis or verified.

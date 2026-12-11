@@ -90,10 +90,11 @@ standard reset.
   forwarding trailing kubectl flags verbatim. `kube-rollout` is read-only by
   design: restart/undo are mutations and are refused (use the mutation
   wrappers, which carry confirm-guards).
-- AI sessions doing this work end-to-end (diagnosis, class-aware mutation,
-  the env registry) should run via `/devenv-operate` — its toolbox
-  (`ops-orient` for discovery, `command-tier` for the caution oracle,
-  `env-scan` for unregistered environments) is documented in
+- AI sessions doing this work end-to-end (diagnosis, class-aware mutation)
+  should run via `/devenv-operate` — its toolbox (`ops-orient` for
+  discovery, `command-tier` for the caution oracle, `env-scan` to check
+  that a kube context reaches the cluster its infra repo declares) is
+  documented in
   [Skills.md § /devenv-operate](Skills.md#devenv-operate).
 
 ## Troubleshooting
