@@ -8,7 +8,7 @@ import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { EXIT_GENERAL_ERROR, EXIT_MISUSE, EXIT_SUCCESS } from "../lib/core/exit-codes.ts";
 import { LANES, diagnose, report } from "../lib/domain/guard-doctor.ts";
 import type { Lane } from "../lib/domain/guard-canary.ts";
-import { toolbox, home } from "./setup-steps/lib.ts";
+import { guardRoot, home } from "./setup-steps/lib.ts";
 
 assertNodeFloor();
 
@@ -22,7 +22,7 @@ lane and the Copilot CLI lane are checked alike.
               refuses what it must (in the form that host reads), allows the rest, and fails
               closed on bad input and on a missing snapshot
   2. wiring   per lane, the hook (Claude: ~/.claude/settings.json; Copilot CLI: its own file in
-              \${COPILOT_HOME:-~/.copilot}/hooks) against the enable flag; then the tier snapshot
+              \${COPILOT_HOME:-~/.copilot}/hooks) against the opt-out file; then the tier snapshot
               (and whether it is stale against the descriptors, with the command that
               regenerates it), and the grants in force with their expiry
   3. live     with --live: one real host call per lane that tries a prohibited command and must
@@ -62,7 +62,7 @@ try {
 }
 
 try {
-  const checks = diagnose({ home: home(), root: toolbox(), env: process.env, now: Date.now() }, live);
+  const checks = diagnose({ home: home(), root: guardRoot(), env: process.env, now: Date.now() }, live);
   console.log(report(checks));
   process.exit(checks.every((c) => c.ok) ? EXIT_SUCCESS : EXIT_GENERAL_ERROR);
 } catch (err) {

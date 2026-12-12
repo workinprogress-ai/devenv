@@ -1,5 +1,5 @@
 // claude-guard.ts — the command guard's footprint in Claude Code's user settings
-// (~/.claude/settings.json), and the machine-local flag that switches it on.
+// (~/.claude/settings.json), and the machine-local file that switches it off.
 //
 // The guard is a PreToolUse hook on the Bash tool whose command runs the engine by absolute
 // path. The step that installs it owns exactly one thing in that file: the hook entries whose
@@ -8,14 +8,21 @@
 // attribution suppression it set (see ATTRIBUTION). Both are pure functions over the parsed
 // settings here; the step does the file I/O.
 //
-// Inert by default: nothing is installed unless the enable flag exists.
+// On by default: the guard is installed unless the opt-out file exists.
 import { join } from "node:path";
 import { bashQuote } from "../core/shell-quote.ts";
 
-/** The enable flag: a plain file outside every repository. Present installs, absent removes. */
-export function enableFlagPath(env: NodeJS.ProcessEnv, home: string): string {
+/** The devenv config directory for machine-local guard files, outside every repository. */
+function guardConfigDir(env: NodeJS.ProcessEnv, home: string): string {
   const config = typeof env["XDG_CONFIG_HOME"] === "string" && env["XDG_CONFIG_HOME"].startsWith("/") ? env["XDG_CONFIG_HOME"] : join(home, ".config");
-  return join(config, "devenv", "guard-enabled");
+  return join(config, "devenv");
+}
+
+/** The opt-out file: a plain, empty file outside every repository. Absent (the default) installs the guard,
+ *  present removes only the guard's own entries. The legacy `guard-enabled` file the guard used to need is
+ *  never read: it neither enables nor disables anything. */
+export function optOutPath(env: NodeJS.ProcessEnv, home: string): string {
+  return join(guardConfigDir(env, home), "guard-disabled");
 }
 
 export const settingsPath = (home: string): string => join(home, ".claude", "settings.json");

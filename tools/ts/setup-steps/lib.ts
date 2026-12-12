@@ -9,12 +9,21 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { configGetRaw } from "../../lib/core/config.ts";
+import { selfRoot } from "../../lib/core/self-root.ts";
 
 /** The toolbox root every step operates on (the orchestrator passes it
  * through DEVENV_TOOLBOX_ROOT; default matches the orchestrator's own). */
 export function toolbox(): string {
   return process.env.DEVENV_TOOLBOX_ROOT || "/workspaces/devenv";
+}
+
+/** The checkout this code runs from: the directory that holds the guard engine and its tier snapshot.
+ * Derived from the module's own location, never from DEVENV_TOOLBOX_ROOT or a hardcoded default, so
+ * a hand-run step or the doctor from any checkout names that checkout's engine, never a missing one. */
+export function guardRoot(): string {
+  return selfRoot(fileURLToPath(import.meta.url));
 }
 
 /** The step's view of HOME (tests drive it via the env; production uses the

@@ -73,13 +73,12 @@ describe("tier-snapshot: an invalid descriptor entry", () => {
 describe("tier-snapshot: the setup steps over an invalid descriptor entry", () => {
   const steps = join(REPO, "tools", "ts", "setup-steps");
 
-  /** A temp home with the enable flag set, a bad org entry, and no real home touched. */
+  /** A temp home (the guard is on by default), a bad org entry, and no real home touched. */
   function world(): NodeJS.ProcessEnv {
     const dir = mkdtempSync(join(scratch, "step-"));
     const home = join(dir, "home");
     mkdirSync(join(dir, "root", "repos"), { recursive: true });
     mkdirSync(join(home, ".config", "devenv"), { recursive: true });
-    writeFileSync(join(home, ".config", "devenv", "guard-enabled"), "");
     const bad = org("commands:\n  - { name: zz-unrelated, tier: bogus }\n");
     return {
       ...process.env,

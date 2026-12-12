@@ -42,7 +42,7 @@ Run it yourself, from a terminal: an agent cannot, and it refuses to run without
   status    show the setting in force
 
 allow and deny show the change and ask you to confirm by typing the word. The setting is
-one word in a file outside every repository, beside the guard's enable flag.
+one word in a file outside every repository, beside the guard's opt-out file.
 
 Exit codes: 0 done; 1 refused, nothing written; 2 usage.`;
 

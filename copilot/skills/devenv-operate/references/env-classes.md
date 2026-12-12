@@ -183,12 +183,13 @@ here: it rewrites the user's kubeconfig (declared mutating) and leaves
   mutation of a session, asks the user to confirm the session started
   after the install (or to run `guard-doctor`).
 
-  The flag file `${XDG_CONFIG_HOME:-~/.config}/devenv/guard-enabled` is how
-  setup enables a lane, not a runtime switch: a wired lane enforces whether
-  or not the flag still exists, and a flag with no wired lane means setup
-  has not run (name `setup claude-guard` / `setup copilot-guard` — see
-  `docs/Command-Guard.md`). With the guard off, every lower- and
-  upper-class mutation refuses (🛑) — including gated runs and
+  The guard is on by default: setup installs a lane unless the opt-out file
+  `${XDG_CONFIG_HOME:-~/.config}/devenv/guard-disabled` exists, and that file
+  is not a runtime switch: a wired lane enforces whether or not the file
+  still exists, and no wired lane without the opt-out file means setup has
+  not run, or its gate failed (name `setup claude-guard` / `setup copilot-guard` — see
+  `docs/Command-Guard.md`). With no guard lane wired, this skill itself refuses every lower- and
+  upper-class mutation (🛑) — including gated runs and
   plan-following runs that reach those classes; local-class work,
   gated runs included, proceeds with a stated ⚠️; diagnosis stays
   available in every class. The check does not read snapshot freshness

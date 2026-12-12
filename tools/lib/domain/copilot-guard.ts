@@ -11,8 +11,8 @@
 // is set: the engine allows every tool that is not a terminal, and a matcher that missed a terminal
 // tool's name would leave it unguarded.
 //
-// Inert by default, like the Claude lane: nothing is installed unless the shared enable flag exists
-// (enableFlagPath in claude-guard.ts). Pure functions here; the step does the file I/O.
+// On by default, like the Claude lane: installed unless the shared opt-out file exists
+// (optOutPath in claude-guard.ts). Pure functions here; the step does the file I/O.
 import { join } from "node:path";
 import { isGuardCommand } from "./claude-guard.ts";
 

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   SettingsError,
-  enableFlagPath,
+  optOutPath,
   guardCommands,
   guardMatchers,
   hookCommand,
@@ -30,10 +30,10 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const CMD = "node /workspaces/ws/tools/guard/engine.ts || exit 2";
 
 describe("claude-guard: paths", () => {
-  it("the enable flag is under the config home, and the settings file under ~/.claude", () => {
-    expect(enableFlagPath({ XDG_CONFIG_HOME: "/c" }, "/h")).toBe("/c/devenv/guard-enabled");
-    expect(enableFlagPath({}, "/h")).toBe("/h/.config/devenv/guard-enabled");
-    expect(enableFlagPath({ XDG_CONFIG_HOME: "rel" }, "/h")).toBe("/h/.config/devenv/guard-enabled");
+  it("the opt-out file is under the config home, and the settings file under ~/.claude", () => {
+    expect(optOutPath({ XDG_CONFIG_HOME: "/c" }, "/h")).toBe("/c/devenv/guard-disabled");
+    expect(optOutPath({}, "/h")).toBe("/h/.config/devenv/guard-disabled");
+    expect(optOutPath({ XDG_CONFIG_HOME: "rel" }, "/h")).toBe("/h/.config/devenv/guard-disabled");
     expect(settingsPath("/h")).toBe("/h/.claude/settings.json");
     expect(hookCommand("/r")).toBe("node /r/tools/guard/engine.ts || exit 2");
   });
@@ -206,7 +206,7 @@ describe("claude-guard: the hook command line as a host runs it", () => {
 
 describe("claude-guard: the setup step as a process", () => {
   /** A temp home, config home and descriptors root, with a snapshot the step will find fresh. */
-  function world(): { env: NodeJS.ProcessEnv; home: string; flag: string; settings: string; snapshot: string } {
+  function world(): { env: NodeJS.ProcessEnv; home: string; optOut: string; settings: string; snapshot: string } {
     const dir = mkdtempSync(join(scratch, "w-"));
     const home = join(dir, "home");
     const repos = join(dir, "devenv-root");
@@ -222,7 +222,7 @@ describe("claude-guard: the setup step as a process", () => {
       DEVENV_ROOT: repos,
       DEVENV_TIER_SNAPSHOT: snapshot,
     };
-    return { env, home, flag: join(home, ".config", "devenv", "guard-enabled"), settings: join(home, ".claude", "settings.json"), snapshot };
+    return { env, home, optOut: join(home, ".config", "devenv", "guard-disabled"), settings: join(home, ".claude", "settings.json"), snapshot };
   }
   const run = (env: NodeJS.ProcessEnv): { status: number | null; out: string } => {
     const r = spawnSync(process.execPath, [STEP], { encoding: "utf8", env });
@@ -231,23 +231,45 @@ describe("claude-guard: the setup step as a process", () => {
   const freshSnapshot = (env: NodeJS.ProcessEnv): void => {
     expect(spawnSync(process.execPath, [GENERATOR, "--write", "--only", "tier-snapshot"], { encoding: "utf8", env }).status).toBe(0);
   };
-  const enable = (w: { flag: string }): void => {
-    mkdirSync(join(w.flag, ".."), { recursive: true });
-    writeFileSync(w.flag, "");
+  const optOut = (w: { optOut: string }): void => {
+    mkdirSync(join(w.optOut, ".."), { recursive: true });
+    writeFileSync(w.optOut, "");
   };
 
-  it("is inert by default: no flag, no settings file created", () => {
+  it("is on by default: with no flag or opt-out file at all, it installs the hook", () => {
     const w = world();
+    freshSnapshot(w.env);
     const r = run(w.env);
     expect(r.status).toBe(0);
-    expect(r.out).toContain("inert (no enable flag)");
+    expect(r.out).toContain("installed the guard hook");
+    expect(guardCommands(JSON.parse(readFileSync(w.settings, "utf8")))).toEqual([hookCommand(REPO)]);
+  });
+
+  it("with the opt-out file present it is off: no settings file is created", () => {
+    const w = world();
+    optOut(w);
+    const r = run(w.env);
+    expect(r.status).toBe(0);
+    expect(r.out).toContain("off (opt-out file");
     expect(existsSync(w.settings)).toBe(false);
   });
 
-  it("installs when the flag exists, is idempotent, and uninstalls when the flag is gone", () => {
+  it("ignores the retired guard-enabled file in both directions", () => {
     const w = world();
     freshSnapshot(w.env);
-    enable(w);
+    const legacy = join(w.optOut, "..", "guard-enabled");
+    mkdirSync(join(legacy, ".."), { recursive: true });
+    writeFileSync(legacy, "");
+    expect(run(w.env).status).toBe(0);
+    expect(guardCommands(JSON.parse(readFileSync(w.settings, "utf8")))).toHaveLength(1);
+    optOut(w);
+    expect(run(w.env).out).toContain("removed the guard's entries");
+    expect(JSON.parse(readFileSync(w.settings, "utf8"))).toEqual({});
+  });
+
+  it("installs by default, is idempotent, and uninstalls when the opt-out file appears", () => {
+    const w = world();
+    freshSnapshot(w.env);
     expect(run(w.env).status).toBe(0);
     const installed = JSON.parse(readFileSync(w.settings, "utf8"));
     expect(guardCommands(installed)).toEqual([hookCommand(REPO)]);
@@ -257,7 +279,7 @@ describe("claude-guard: the setup step as a process", () => {
     expect(run(w.env).out).toContain("unchanged");
     expect(readFileSync(w.settings, "utf8")).toBe(before);
 
-    rmSync(w.flag);
+    optOut(w);
     const gone = run(w.env);
     expect(gone.status).toBe(0);
     expect(gone.out).toContain("removed the guard's entries");
@@ -270,10 +292,9 @@ describe("claude-guard: the setup step as a process", () => {
     mkdirSync(join(w.settings, ".."), { recursive: true });
     writeFileSync(w.settings, "{}\n");
     chmodSync(w.settings, 0o600);
-    enable(w);
     expect(run(w.env).status).toBe(0);
     expect(statSync(w.settings).mode & 0o777).toBe(0o600);
-    rmSync(w.flag);
+    optOut(w);
     expect(run(w.env).status).toBe(0);
     expect(statSync(w.settings).mode & 0o777).toBe(0o600);
 
@@ -283,7 +304,6 @@ describe("claude-guard: the setup step as a process", () => {
     chmodSync(target, 0o640);
     rmSync(w.settings);
     symlinkSync(target, w.settings);
-    enable(w);
     expect(run(w.env).status).toBe(0);
     expect(statSync(target).mode & 0o777).toBe(0o640);
     expect(lstatSync(w.settings).isSymbolicLink()).toBe(true);
@@ -295,16 +315,14 @@ describe("claude-guard: the setup step as a process", () => {
     mkdirSync(join(w.settings, ".."), { recursive: true });
     const user = { model: "opus", hooks: { PreToolUse: [{ matcher: "Edit", hooks: [{ type: "command", command: "lint.sh" }] }] } };
     writeFileSync(w.settings, JSON.stringify(user));
-    enable(w);
     run(w.env);
-    rmSync(w.flag);
+    optOut(w);
     run(w.env);
     expect(JSON.parse(readFileSync(w.settings, "utf8"))).toEqual(user);
   });
 
   it("refuses to install over a missing or stale snapshot, and writes nothing", () => {
     const w = world();
-    enable(w);
     const missing = run(w.env);
     expect(missing.status).toBe(1);
     expect(missing.out).toContain("missing or stale tier snapshot");
@@ -317,7 +335,6 @@ describe("claude-guard: the setup step as a process", () => {
   it("leaves a working hook in place when a later run finds the snapshot stale", () => {
     const w = world();
     freshSnapshot(w.env);
-    enable(w);
     expect(run(w.env).status).toBe(0);
     const installed = readFileSync(w.settings, "utf8");
     writeFileSync(w.snapshot, "{}\n");
@@ -327,16 +344,45 @@ describe("claude-guard: the setup step as a process", () => {
     expect(readFileSync(w.settings, "utf8")).toBe(installed);
   });
 
+  it("a failed gate warns loudly, names the repair and the state it leaves, and fails guard-doctor", () => {
+    const w = world();
+    const r = run(w.env);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("WARNING: the command guard is NOT being installed");
+    expect(r.out).toContain("Agents run with NO command guard");
+    expect(r.out).toContain("setup claude-guard");
+    expect(existsSync(w.settings)).toBe(false);
+    const doctor = spawnSync(process.execPath, [join(REPO, "tools", "ts", "guard-doctor.ts")], { encoding: "utf8", env: w.env });
+    expect(doctor.status).toBe(1);
+    expect(`${doctor.stdout}${doctor.stderr}`).toContain("setup claude-guard");
+  });
+
+  it("a canary failure installs nothing and warns loudly, and leaves an installed hook in place", () => {
+    const w = world();
+    freshSnapshot(w.env);
+    const noNode = mkdtempSync(join(scratch, "nonode-"));
+    const broken = run({ ...w.env, PATH: noNode });
+    expect(broken.status).toBe(1);
+    expect(broken.out).toContain("failed its canary");
+    expect(broken.out).toContain("WARNING: the command guard is NOT being installed");
+    expect(existsSync(w.settings)).toBe(false);
+    expect(run(w.env).status).toBe(0);
+    const installed = readFileSync(w.settings, "utf8");
+    const again = run({ ...w.env, PATH: noNode });
+    expect(again.status).toBe(1);
+    expect(again.out).toContain("was left in place");
+    expect(readFileSync(w.settings, "utf8")).toBe(installed);
+  });
+
   it("refuses a settings file it cannot edit, and leaves it byte for byte", () => {
     const w = world();
     freshSnapshot(w.env);
-    enable(w);
     mkdirSync(join(w.settings, ".."), { recursive: true });
     writeFileSync(w.settings, "{ not json");
     const r = run(w.env);
     expect(r.status).toBe(1);
     expect(readFileSync(w.settings, "utf8")).toBe("{ not json");
-    rmSync(w.flag);
+    optOut(w);
     expect(run(w.env).status).toBe(1);
     expect(readFileSync(w.settings, "utf8")).toBe("{ not json");
   });
@@ -344,7 +390,6 @@ describe("claude-guard: the setup step as a process", () => {
   it("writes through a settings file that is a link, never replacing it", () => {
     const w = world();
     freshSnapshot(w.env);
-    enable(w);
     const real = join(w.home, "dotfiles", "settings.json");
     mkdirSync(join(real, ".."), { recursive: true });
     writeFileSync(real, "{}");
@@ -357,9 +402,8 @@ describe("claude-guard: the setup step as a process", () => {
   it("never touches the real home: every path it used is under the temp home", () => {
     const w = world();
     freshSnapshot(w.env);
-    enable(w);
     run(w.env);
     expect(w.settings.startsWith(scratch)).toBe(true);
-    expect(w.flag.startsWith(scratch)).toBe(true);
+    expect(w.optOut.startsWith(scratch)).toBe(true);
   });
 });

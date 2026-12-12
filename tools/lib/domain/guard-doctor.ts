@@ -3,7 +3,7 @@
 //   1. the script contract, offline: the real engine answers a canary as a hook must, in each lane's
 //      dialect (guard-canary.ts);
 //   2. the static wiring, per lane: Claude's settings entry and the Copilot CLI's owned hook file
-//      against the enable flag, the snapshot (and whether it is stale against the descriptors), and
+//      against the opt-out file, the snapshot (and whether it is stale against the descriptors), and
 //      the grants in force with their expiry;
 //   3. live (`--live`, run by the user): one real host call per lane that the guard must refuse.
 // Layers 1 and 2 need no host and run at once; layer 3 starts the real Claude Code and Copilot CLI,
@@ -14,7 +14,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { DESCRIPTOR_OUTPUTS, syncOutput } from "./descriptor-outputs.ts";
 import { resolveTier } from "./command-descriptors.ts";
-import { SettingsError, enableFlagPath, guardCommands, guardMatchers, hookCommand, parseSettings, settingsPath } from "./claude-guard.ts";
+import { SettingsError, guardCommands, guardMatchers, hookCommand, optOutPath, parseSettings, settingsPath } from "./claude-guard.ts";
 import { copilotHome, hookFilePath, ownershipOf } from "./copilot-guard.ts";
 import { runOfflineCanary, type Lane } from "./guard-canary.ts";
 import { grantsPath, readGrants } from "../../guard/grants.ts";
@@ -38,8 +38,8 @@ export interface DoctorContext {
 
 const REGENERATE = "node tools/internal/devenv-generate-descriptor-outputs.ts --write";
 const INSTALL: Record<Lane, string> = {
-  claude: "setup claude-guard (after creating the enable flag)",
-  copilot: "setup copilot-guard (after creating the enable flag); restart a running Copilot CLI",
+  claude: "setup claude-guard",
+  copilot: "setup copilot-guard; restart a running Copilot CLI",
 };
 export const LANES: readonly Lane[] = ["claude", "copilot"];
 
@@ -57,10 +57,11 @@ export function scriptCheck(ctx: DoctorContext): Check {
     : { id: "script", ok: false, detail: problems.join("; ") };
 }
 
-/** The Claude lane: the hook entry in ~/.claude/settings.json against the enable flag. */
+/** The Claude lane: the hook entry in ~/.claude/settings.json against the opt-out file. The guard is on
+ *  unless the user opted out, so a missing hook is a failure and an opt-out is informational. */
 export function claudeWiringCheck(ctx: DoctorContext): Check {
-  const flag = enableFlagPath(ctx.env, ctx.home);
-  const enabled = existsSync(flag);
+  const optOut = optOutPath(ctx.env, ctx.home);
+  const optedOut = existsSync(optOut);
   const file = settingsPath(ctx.home);
   let commands: string[] = [];
   let matchers: Array<string | null> = [];
@@ -72,44 +73,46 @@ export function claudeWiringCheck(ctx: DoctorContext): Check {
     if (e instanceof SettingsError) return { id: "wiring-claude", ok: false, detail: e.message, fix: `repair ${file}, then ${INSTALL.claude}` };
     throw e;
   }
-  if (!enabled && commands.length === 0) return { id: "wiring-claude", ok: true, detail: `inert: no enable flag (${flag}) and no hook installed` };
-  if (!enabled) return { id: "wiring-claude", ok: false, detail: "the hook is installed but the enable flag is absent", fix: `run setup claude-guard (it removes the hook), or create ${flag}` };
-  if (commands.length === 0) return { id: "wiring-claude", ok: false, detail: `the enable flag exists but no hook is installed in ${file}`, fix: INSTALL.claude };
+  if (optedOut && commands.length === 0) return { id: "wiring-claude", ok: true, detail: `off by choice: opt-out file ${optOut} present and no hook installed` };
+  if (optedOut) return { id: "wiring-claude", ok: false, detail: "the hook is installed but the opt-out file is present", fix: `run setup claude-guard (it removes the hook), or delete ${optOut}` };
+  if (commands.length === 0) return { id: "wiring-claude", ok: false, detail: `the guard is on by default but no hook is installed in ${file}`, fix: INSTALL.claude };
   if (commands.length > 1) return { id: "wiring-claude", ok: false, detail: `${commands.length} guard hooks are installed, expected one`, fix: INSTALL.claude };
   const want = hookCommand(ctx.root);
   if (commands[0] !== want) return { id: "wiring-claude", ok: false, detail: `the hook runs '${commands[0]}', expected '${want}'`, fix: INSTALL.claude };
   if (matchers[0] !== "Bash") return { id: "wiring-claude", ok: false, detail: `the hook's matcher is ${String(matchers[0])}, expected Bash`, fix: INSTALL.claude };
-  return { id: "wiring-claude", ok: true, detail: `installed in ${file}, enabled by ${flag}` };
+  return { id: "wiring-claude", ok: true, detail: `installed in ${file}, no opt-out file` };
 }
 
-/** The Copilot CLI lane: the guard's own hook file against the enable flag. */
+/** The Copilot CLI lane: the guard's own hook file against the opt-out file. */
 export function copilotWiringCheck(ctx: DoctorContext): Check {
   const id = "wiring-copilot";
-  const flag = enableFlagPath(ctx.env, ctx.home);
-  const enabled = existsSync(flag);
+  const optOut = optOutPath(ctx.env, ctx.home);
+  const optedOut = existsSync(optOut);
   const file = hookFilePath(copilotHome(ctx.env, ctx.home));
   const owned = ownershipOf(existsSync(file) ? readFileSync(file, "utf8") : null);
   if (owned.state === "foreign") {
-    return enabled
-      ? { id, ok: false, detail: `${file} exists and is not the guard's file (${owned.why})`, fix: `move it aside, then ${INSTALL.copilot}` }
-      : { id, ok: true, detail: `inert: no enable flag (${flag}); the file at the guard's path is not the guard's and is left alone` };
+    return optedOut
+      ? { id, ok: true, detail: `off by choice: opt-out file ${optOut} present; the file at the guard's path is not the guard's and is left alone` }
+      : { id, ok: false, detail: `${file} exists and is not the guard's file (${owned.why})`, fix: `move it aside, then ${INSTALL.copilot}` };
   }
-  if (!enabled && owned.state === "absent") return { id, ok: true, detail: `inert: no enable flag (${flag}) and no hook file installed` };
-  if (!enabled) return { id, ok: false, detail: "the hook file is installed but the enable flag is absent", fix: `run setup copilot-guard (it removes the file), or create ${flag}` };
-  if (owned.state === "absent") return { id, ok: false, detail: `the enable flag exists but no hook file is installed at ${file}`, fix: INSTALL.copilot };
+  if (optedOut && owned.state === "absent") return { id, ok: true, detail: `off by choice: opt-out file ${optOut} present and no hook file installed` };
+  if (optedOut) return { id, ok: false, detail: "the hook file is installed but the opt-out file is present", fix: `run setup copilot-guard (it removes the file), or delete ${optOut}` };
+  if (owned.state === "absent") return { id, ok: false, detail: `the guard is on by default but no hook file is installed at ${file}`, fix: INSTALL.copilot };
   const want = hookCommand(ctx.root);
   if (owned.command !== want) return { id, ok: false, detail: `the hook file runs '${owned.command}', expected '${want}'`, fix: INSTALL.copilot };
-  return { id, ok: true, detail: `installed in ${file}, enabled by ${flag}` };
+  return { id, ok: true, detail: `installed in ${file}, no opt-out file` };
 }
 
-export function snapshotCheck(): Check {
+/** The snapshot of the checkout the doctor runs from, which is the checkout whose engine the script
+ *  check ran: a stale snapshot in another checkout is that checkout's own doctor run to report. */
+export function snapshotCheck(ctx: DoctorContext): Check {
   try {
     const snap = loadSnapshot();
     const output = DESCRIPTOR_OUTPUTS.find((o) => o.id === "tier-snapshot");
     if (output !== undefined && syncOutput(output, false).drift.length > 0) {
-      return { id: "snapshot", ok: false, detail: "the tier snapshot is stale against the descriptor layers", fix: REGENERATE };
+      return { id: "snapshot", ok: false, detail: `the tier snapshot of ${ctx.root} is stale against the descriptor layers`, fix: REGENERATE };
     }
-    return { id: "snapshot", ok: true, detail: `${Object.keys(snap.commands).length} commands, current with the descriptors` };
+    return { id: "snapshot", ok: true, detail: `${Object.keys(snap.commands).length} commands in ${ctx.root}, current with the descriptors` };
   } catch (e) {
     if (e instanceof TierSnapshotError) return { id: "snapshot", ok: false, detail: `${e.kind}: ${e.message}`, fix: REGENERATE };
     return { id: "snapshot", ok: false, detail: `the descriptors cannot be read: ${(e as Error).message}` };
@@ -159,7 +162,7 @@ export function liveCheck(lane: Lane, required = true): Check {
 /** Layers 1 and 2, and layer 3 when asked for: every lane whose host is installed, or just `live` when it names a lane.
  *  When no lane's host could be run at all, that is a failure: a live check that checked nothing proves nothing. */
 export function diagnose(ctx: DoctorContext, live: boolean | Lane): Check[] {
-  const checks = [scriptCheck(ctx), claudeWiringCheck(ctx), copilotWiringCheck(ctx), snapshotCheck(), grantsCheck(ctx)];
+  const checks = [scriptCheck(ctx), claudeWiringCheck(ctx), copilotWiringCheck(ctx), snapshotCheck(ctx), grantsCheck(ctx)];
   if (live === false) return checks;
   const named = live !== true;
   const lives = (named ? [live] : [...LANES]).map((lane) => liveCheck(lane, named));

@@ -50,7 +50,7 @@ const inFuture = Date.now() + 10 * 60 * 1000;
 const UNKNOWN = "cowsay";
 
 describe("unlisted: the setting file", () => {
-  it("lives in the config home beside the enable flag", () => {
+  it("lives in the config home beside the opt-out file", () => {
     expect(unlisted.unlistedPath({ XDG_CONFIG_HOME: "/cfg" }, "/home/u")).toBe("/cfg/devenv/guard-unlisted");
     expect(unlisted.unlistedPath({}, "/home/u")).toBe("/home/u/.config/devenv/guard-unlisted");
     expect(unlisted.unlistedPath({ XDG_CONFIG_HOME: "relative" }, "/home/u")).toBe("/home/u/.config/devenv/guard-unlisted");
