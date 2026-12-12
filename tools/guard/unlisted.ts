@@ -8,7 +8,7 @@
 //           so the user can open it for a while with guard-grant.
 //
 // The setting is one word in a file outside every repository (<config home>/devenv/guard-unlisted),
-// beside the enable flag, because the policy file is committed and an agent session can edit a
+// beside the opt-out file, because the policy file is committed and an agent session can edit a
 // repository. A missing file means allow. A file that is present but cannot be read, or holds
 // anything other than the two words, means deny with a message naming the repair: a setting the
 // guard cannot trust never loosens it. Only the user changes the file (guard-unlisted, from a
@@ -36,7 +36,7 @@ export interface UnlistedSetting {
   problem: string | null;
 }
 
-/** Where the setting lives: <config home>/devenv/guard-unlisted, the enable flag's directory. */
+/** Where the setting lives: <config home>/devenv/guard-unlisted, the guard's config directory. */
 export function unlistedPath(env: NodeJS.ProcessEnv, home: string = homedir()): string {
   const config = typeof env.XDG_CONFIG_HOME === "string" && isAbsolute(env.XDG_CONFIG_HOME) ? env.XDG_CONFIG_HOME : join(home, ".config");
   return join(config, "devenv", "guard-unlisted");
@@ -117,7 +117,7 @@ export function mentionsUnlistedTool(text: string): boolean {
   return /(^|[^A-Za-z0-9_.-])guard-unlisted(\.(ts|js|mjs|cjs|sh|part))?(?![A-Za-z0-9_.-])/.test(text);
 }
 
-const GUARD_STATE_FILES = ["guard-unlisted", "guard-unlisted.part", "guard-grants.json", "guard-grants.json.part"];
+const GUARD_STATE_FILES = ["guard-unlisted", "guard-unlisted.part", "guard-grants.json", "guard-grants.json.part", "guard-disabled", "guard-disabled.part"];
 
 /** True when a path word has a glob in a segment after a `devenv` directory that sits in the config or state home
  *  (`~/.config/devenv/guard-*`) and could expand to one of the guard's own state files. The parent directory makes even

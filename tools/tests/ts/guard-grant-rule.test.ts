@@ -308,8 +308,8 @@ describe("guard/rules-tiers: the deny text names the grant path", () => {
   });
 
   it("a grantable command carries the exact guard-grant command for the user, form or whole", () => {
-    expect(reasonOf("kubectl delete pod x")).toContain("they run: guard-grant kubectl delete pod (you never run guard-grant yourself)");
-    expect(reasonOf("kubectl apply -f x.yaml")).toContain("they run: guard-grant kubectl (you never run guard-grant yourself)");
+    expect(reasonOf("kubectl delete pod x")).toContain("they run: guard-grant kubectl delete pod (guard-grant is STRICTLY FORBIDDEN to you: never run it yourself)");
+    expect(reasonOf("kubectl apply -f x.yaml")).toContain("they run: guard-grant kubectl (guard-grant is STRICTLY FORBIDDEN to you: never run it yourself)");
     expect(reasonOf("az pipelines run --name x")).toContain("they run: guard-grant az pipelines (");
     expect(reasonOf("gh pr merge 5")).toContain("they run: guard-grant gh");
   });

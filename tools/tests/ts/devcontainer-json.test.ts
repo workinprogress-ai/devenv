@@ -116,18 +116,26 @@ describe("devcontainer.json", () => {
     expect(actual).toBe(expected);
   });
 
-  it("the --help entry approves exactly '<tool> --help' for every builtin tool except guard-grant and guard-unlisted", () => {
-    const entry = devcontainer((d: DC) => {
+  it("each --help entry approves exactly '<tool> --help' for one builtin tool, none for the guard's user-only tools", () => {
+    const entries = devcontainer((d: DC) => {
       const approve = d["customizations"]["vscode"]["settings"]["chat.tools.terminal.autoApprove"];
-      return Object.keys(approve).filter((k) => approve[k] && k.startsWith("/^(")).join("\n");
-    });
-    expect(entry.split("\n")).toHaveLength(1);
-    const re = new RegExp(entry.slice(1, entry.lastIndexOf("/")));
-    const names = allCommandDescriptors().map((c) => c.name);
-    for (const n of names) expect(re.test(`${n} --help`), n).toBe(n !== "guard-grant" && n !== "guard-unlisted");
-    for (const bad of ["issue-get --help --pretty", "issue-get --help; rm -rf x", "issue-get --help && git push", "issue-get", "issue-get -h", "issue-get  --help", "x issue-get --help", "issue-get --help\nrm x", "git-wip --help | sh"]) {
-      expect(re.test(bad), bad).toBe(false);
+      return Object.keys(approve).filter((k) => approve[k] && / --help\$\/$/.test(k)).join("\n");
+    }).split("\n");
+    const re = (n: string): RegExp | undefined => {
+      const e = entries.find((k) => k === `/^${n} --help$/`);
+      return e === undefined ? undefined : new RegExp(e.slice(1, e.lastIndexOf("/")));
+    };
+    for (const c of allCommandDescriptors()) {
+      const user = ["guard-grant", "guard-unlisted", "devenv-guard-ctl"].includes(c.name);
+      const r = re(c.name);
+      if (user) expect(r, c.name).toBeUndefined();
+      else expect(r?.test(`${c.name} --help`), c.name).toBe(true);
     }
+    const r = re("issue-get") as RegExp;
+    for (const bad of ["issue-get --help --pretty", "issue-get --help; rm -rf x", "issue-get --help && git push", "issue-get", "issue-get -h", "issue-get  --help", "x issue-get --help", "issue-get --help\nrm x", "git-wip --help | sh"]) {
+      expect(r.test(bad), bad).toBe(false);
+    }
+    expect(entries.every((k) => !k.includes("|"))).toBe(true);
   });
 
   it("a read-only tool that refuses a flag is approved with any arguments except that flag, a newline in an argument included", () => {

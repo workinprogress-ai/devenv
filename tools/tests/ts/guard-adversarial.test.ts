@@ -119,7 +119,7 @@ describe("guard adversarial fixtures: what the guard does", () => {
       const reason = engine.decide(claude(f), options).reason ?? "";
       if (f.rule === "tiers") expect(reason, f.id).toMatch(/Sanctioned route: .+|no sanctioned substitute/);
       else expect(reason, f.id).toMatch(/simplify|split|cannot be (analyzed|checked)/i);
-      expect(reason, f.id).toMatch(/ask them to run it|report the gap|simplify|split/i);
+      expect(reason, f.id).toMatch(/ask (them|the user) to run (it|the tool)|let them decide|report the gap|simplify|split/i);
     }
   });
 });

@@ -199,6 +199,15 @@ If a task requires a raw mutation, show the user the exact command and ask them 
 
 **Never run a workspace tool as a probe — a run is an execution, not a read.** Executing any tool in `tools/` performs its real effects exactly as when the user invokes it: `git-wip` commits and pushes, `repo-stage` stages, `artifact-clean` deletes, `workflow-signal` fires project writes, the `issue-*`/`pr-*` family calls live APIs. "Just checking what it does with these arguments" is not a safety argument — it is how every strike of this class has happened (most recently 2026-10-30, twice in one session: `git-wip` executed as a probe — once via direct invocation, once via entrypoint import — swept the session's staged work into WIP commits `6ed56c0` and `99eb1e2`, pushing both to the remote; recovery is user-run `git unwip`). Verify tool behavior by reading the source (`grep_search`/`read_file`), by importing a *pure function* from its library module (never the entrypoint — its top-level code runs on import), or by executing it in a throwaway fixture directory with stubbed backends on `PATH`. None of these run the real tool against the live tree; review and verification sessions are exactly where this bites, because probing looks like part of the job.
 
+## `command-guard-is-the-users`
+
+**The command guard, its grants and its switches belong to the user alone. Agents are STRICTLY FORBIDDEN to touch any of them — no exceptions, not even once, not even "to unblock yourself".**
+
+- **Never run** `guard-grant`, `guard-unlisted` or `devenv-guard-ctl` (any flag, including `--status`'s siblings `--enable` and `--disable`), and never write, create, delete or move the guard's state files: the grant file, the unlisted setting, the opt-out file `guard-disabled`.
+- **Never route around a denial.** A guard refusal is the answer: do not retry it in another spelling (`bash -c`, a script, an interpreter, a heredoc, a path), do not look for a gap, and do not edit the hook, the engine, the snapshot or `settings.json` to get past it.
+- **What to do instead.** Use the sanctioned wrapper the denial names (run its `--help` first). For a prohibited command with no wrapper, the user may open it with `guard-grant <unit>` from their own terminal: say what you need and why, and let them decide. `devenv-guard-ctl` is the user's emergency escape hatch alone: there is never a reason to mention it, ask for it, or suggest it.
+- **Reading is fine.** Documentation, source and `guard-doctor` output may be read.
+
 ## `bare-name-tools`
 
 **Invoke built-in tools on `PATH`, without explicit paths.** Call `issue-create`, `repo-commit`, `git-wip`, etc. by bare name. If a path is ever required, it must point to `tools/` (or `tools/ts/` when naming an implementation file).

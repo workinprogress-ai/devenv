@@ -14,10 +14,12 @@
 // descriptors mark grantable can be opened, whatever the grant file says. Each granted use
 // is written to the observe log.
 //
-// The grant tool itself is the one command named here: guard-grant is refused from every
-// agent call in every spelling the parser resolves, independent of the descriptors and of any
-// grant, because it is what writes the grants. The grants file is guarded the same way: a
-// redirection onto it, or a program other than a reader given its path, is refused.
+// The user's own control tools are the commands named here: guard-grant, guard-unlisted and
+// devenv-guard-ctl are refused from every agent call in every spelling the parser resolves,
+// independent of the descriptors and of any grant, because they are what opens, loosens or
+// switches off the guard. The files they manage (the grants file, the unlisted-command setting
+// and the opt-out file) are guarded the same way: a redirection onto one, or a program other
+// than a reader given its path, is refused.
 //
 // Every other tier is allowed here, and so is a command no descriptor declares unless the
 // user's unlisted-command setting says otherwise (unlisted.ts): a hook
@@ -27,6 +29,7 @@
 // built at run time. The deny text never repeats the arguments.
 
 import * as grants from "./grants.ts";
+import * as ctl from "./guard-ctl.ts";
 import type { Invocation } from "./parse.ts";
 import type { Policy } from "./policy-schema.ts";
 import type { RuleContext, RuleVerdict } from "./rule.ts";
@@ -77,10 +80,10 @@ function isReading(inv: Invocation): boolean {
 }
 
 const GRANT_TOOL_DENY =
-  "guard-grant opens a command the guard refuses, so only the user runs it, from their own terminal: no sanctioned substitute for an agent. Ask them to run it; never run it, copy it or reproduce what it does.";
+  "guard-grant opens a command the guard refuses, so it is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never run it, copy it, reproduce what it does or have another program run it. There is no sanctioned substitute: ask the user to run it.";
 
 const GRANT_FILE_DENY =
-  "The guard's grant file is written only by guard-grant, which only the user runs from their own terminal: no sanctioned substitute for an agent. Ask them to run it; never write, copy or replace that file.";
+  "The guard's grant file is written only by guard-grant, which is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never write, create, copy, move or remove that file. There is no sanctioned substitute: ask the user to run the tool.";
 
 /** True when the invocation writes the grants file: a redirection onto it, or a word of a program that is not a reader. */
 function writesGrantFile(inv: Invocation): boolean {
@@ -107,7 +110,13 @@ function carriesText(inv: Invocation): boolean {
 }
 
 const UNLISTED_TOOL_DENY =
-  "guard-unlisted changes what the guard does with programs no descriptor describes, so only the user runs it, from their own terminal: no sanctioned substitute for an agent. Ask them to run it; never run it, copy it, or write its setting file.";
+  "guard-unlisted changes what the guard does with programs no descriptor describes, so it is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never run it, copy it, reproduce what it does or write its setting file. There is no sanctioned substitute: ask the user to run it.";
+
+const CTL_TOOL_DENY =
+  "devenv-guard-ctl turns the command guard on or off, and switching the guard off removes every other protection, so it is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal, and that includes its status report. Never run it, copy it, reproduce what it does or have another program run it. It is the user's emergency switch alone; there is no sanctioned substitute.";
+
+const OPT_OUT_FILE_DENY =
+  "The guard's opt-out file switches the command guard off, and only devenv-guard-ctl, which is STRICTLY FORBIDDEN to agents and which only the user runs from their own terminal, may change it. Never create, write, copy, move or remove that file. It is the user's emergency switch alone; there is no sanctioned substitute.";
 
 /** True when the invocation runs the setting tool or writes its file: it is the program, a redirection onto it, or a
  *  word of a program that is not a reader. The tool and the file share one name, so one check covers both. */
@@ -118,8 +127,22 @@ function changesUnlistedSetting(inv: Invocation): boolean {
   return !isReading(inv) && inv.args.some((a) => unlisted.namesUnlistedTool(a) || (!carriesText(inv) && unlisted.mentionsUnlistedTool(a)));
 }
 
+/** True when the invocation runs the control tool: it is the program, or it is a word of a program that is not a reader. */
+function runsCtlTool(inv: Invocation): boolean {
+  if (inv.program !== null && ctl.namesCtlTool(inv.program)) return true;
+  if (inv.program !== null && STRING_RUNNERS.has(inv.program) && inv.args.some((a) => a.split(/\s+/).some(ctl.namesCtlTool))) return true;
+  if (inv.redirects.some((r) => ctl.mentionsCtlTool(r) || ctl.namesCtlTool(r))) return true;
+  return !isReading(inv) && inv.args.some((a) => ctl.namesCtlTool(a) || (!carriesText(inv) && ctl.mentionsCtlTool(a)));
+}
+
+/** True when the invocation writes the opt-out file: a redirection onto it, or a word of a program that is not a reader. */
+function writesOptOutFile(inv: Invocation): boolean {
+  if (inv.redirects.some((r) => ctl.mentionsOptOutFile(r) || ctl.namesOptOutFile(r))) return true;
+  return !isReading(inv) && inv.args.some((a) => ctl.namesOptOutFile(a) || (!carriesText(inv) && ctl.mentionsOptOutFile(a)));
+}
+
 const GUARD_STATE_DENY =
-  "The guard's own state (the grant file and the unlisted-command setting) is changed only by the tools made for it, which only the user runs from their own terminal: no sanctioned substitute for an agent. Ask them to run it; do not remove, move, replace or glob that state.";
+  "The guard's own state (the grant file, the unlisted-command setting and the opt-out file) is changed only by the tools made for it, which are STRICTLY FORBIDDEN to agents: only the user runs them, from their own terminal. Never remove, move, replace, create or glob that state. There is no sanctioned substitute; if you need a refused command opened, ask the user to run the tool guard-grant for it.";
 
 /** True when the invocation reaches the guard's state by a glob, or removes or moves the directory that holds it. */
 function disturbsGuardState(inv: Invocation): boolean {
@@ -136,6 +159,7 @@ interface GuardedTool {
 const GUARDED_TOOLS: readonly GuardedTool[] = [
   { names: grants.namesGrantTool, mentions: grants.mentionsGrantTool, reason: GRANT_TOOL_DENY },
   { names: unlisted.namesUnlistedTool, mentions: unlisted.mentionsUnlistedTool, reason: UNLISTED_TOOL_DENY },
+  { names: ctl.namesCtlTool, mentions: ctl.mentionsCtlTool, reason: CTL_TOOL_DENY },
 ];
 
 const INPUT_REDIRECT = /^\d*<(?!<)/;
@@ -153,7 +177,7 @@ function feedsInterpreter(invocations: readonly Invocation[], tool: GuardedTool)
 // that can open a grantable unit, so the session never has to guess it.
 const NO_CIRCUMVENTION = "Do not reproduce a denied command through a script, an alias or an interpreter.";
 const grantLine = (unit: string): string =>
-  `If the user agrees to open it for a while, they run: guard-grant ${unit} (you never run guard-grant yourself).`;
+  `If the user agrees to open it for a while, they run: guard-grant ${unit} (guard-grant is STRICTLY FORBIDDEN to you: never run it yourself).`;
 
 /** Fill the policy's deny template: the program first, the route last, so a route is
  *  never read as a template itself. */
@@ -192,6 +216,8 @@ export function evaluate(invocations: readonly Invocation[], ctx: RuleContext): 
   if (invocations.some(runsGrantTool)) return { reason: GRANT_TOOL_DENY };
   if (invocations.some(writesGrantFile)) return { reason: GRANT_FILE_DENY };
   if (invocations.some(changesUnlistedSetting)) return { reason: UNLISTED_TOOL_DENY };
+  if (invocations.some(runsCtlTool)) return { reason: CTL_TOOL_DENY };
+  if (invocations.some(writesOptOutFile)) return { reason: OPT_OUT_FILE_DENY };
   for (const tool of GUARDED_TOOLS) if (feedsInterpreter(invocations, tool)) return { reason: tool.reason };
   if (invocations.some(disturbsGuardState)) return { reason: GUARD_STATE_DENY };
   for (const inv of invocations) {

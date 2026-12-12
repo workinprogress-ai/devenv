@@ -32,6 +32,7 @@ const EXPECTED_RULE_IDS = [
   "language-policy",
   "no-mutating-git",
   "no-tool-probes",
+  "command-guard-is-the-users",
   "bare-name-tools",
   "tracked-long-running-commands",
   "chat-formatting",

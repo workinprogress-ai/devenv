@@ -432,7 +432,7 @@ does with it, with `guard-unlisted` from their own terminal:
 
 `guard-unlisted allow|deny` needs a real terminal and the new word typed back; without one it
 writes nothing. The setting is one word in `<config home>/devenv/guard-unlisted`, beside the
-guard's enable flag and outside every repository, because the policy file is committed and an
+guard's opt-out file and outside every repository, because the policy file is committed and an
 agent session can edit a repository. A file that is present but unreadable, or that holds
 anything other than `allow` or `deny`, counts as **deny**, and the refusal names the repair
 (`guard-unlisted allow` or `guard-unlisted deny`): a setting the guard cannot trust never
@@ -474,22 +474,34 @@ by path are not judged, as in the other unsupported cells.
 ## Installing the guard on the Claude lane
 
 The guard is a PreToolUse hook on the `Bash` tool in `~/.claude/settings.json`. It is
-**inert by default**: nothing is installed unless a machine-local flag exists.
+**on by default**: the `claude-guard` setup step installs it unless a machine-local opt-out
+file exists, so a fresh, rebuilt or lost-home container is guarded without anyone remembering
+to switch it on.
 
-- **The enable flag** is an empty file, `${XDG_CONFIG_HOME:-~/.config}/devenv/guard-enabled`,
-  outside every repository. To turn the guard on, create it and run `setup claude-guard`
-  (it also runs with the other setup steps at bootstrap):
+- **The opt-out file** is an empty file, `${XDG_CONFIG_HOME:-~/.config}/devenv/guard-disabled`,
+  outside every repository. Turn the guard off or on with `devenv-guard-ctl`, from your own terminal:
 
   ```bash
-  mkdir -p ~/.config/devenv && touch ~/.config/devenv/guard-enabled
-  setup claude-guard
-  guard-doctor
+  devenv-guard-ctl --disable   # asks you to type 'disable'; creates the file, removes both hooks
+  devenv-guard-ctl --enable    # removes the file, installs both hooks; asks nothing
+  devenv-guard-ctl --status    # reports the file and each lane's hook; exit 1 when they disagree
   ```
 
-- **What the step does.** It converges to the flag. With the flag present it checks that the
+  It runs `setup claude-guard` and `setup copilot-guard` for you; `guard-doctor` then confirms
+  each lane. **`devenv-guard-ctl` is strictly forbidden to agents**: the guard refuses every agent
+  call to it with any flag, and every agent write to the opt-out file. `--disable` also refuses
+  to run without a real terminal.
+
+  The older `guard-enabled` file the guard used to need is ignored: it neither enables nor
+  disables anything, so it can be deleted.
+
+- **What the step does.** It converges to the opt-out file. With no opt-out file it checks that the
   engine exists, that the tier snapshot is current (it refuses to install over a missing or
   stale one and prints the command that regenerates it), and that the engine passes its
-  offline canary; only then does it write the settings. It adds one hook group
+  offline canary; only then does it write the settings. A failed check writes nothing, leaves any
+  hook already installed in place, exits 1 and prints a WARNING that the guard is not being
+  installed, what state that leaves and the command that repairs it; `guard-doctor` fails until it
+  is repaired. It adds one hook group
   (`matcher: Bash`, command `node '<workspace>/tools/guard/engine.ts' || exit 2`, an absolute path, quoted when it needs it, because a
   hook runs in the project's directory) and sets `attribution` to empty `commit` and `pr`
   strings so Claude Code does not add its own attribution lines, unless the user has set
@@ -497,18 +509,22 @@ The guard is a PreToolUse hook on the `Bash` tool in `~/.claude/settings.json`. 
   other keys are carried unchanged, and a re-run replaces the guard's own entry instead of
   adding a second. A settings file that is not a JSON object is never rewritten. A settings
   file that is a link is written through.
-- **Uninstalling needs no AI tool call.** Delete the flag and run `setup claude-guard`: it
+- **Uninstalling needs no AI tool call.** Run `devenv-guard-ctl --disable` (or create the opt-out file and run `setup claude-guard`): it
   removes only the guard's own hook entry (and the attribution setting when it is exactly the
   empty one it wrote: a user's own empty `attribution` is indistinguishable from it and is
   removed too). Or edit `~/.claude/settings.json` by hand and delete the group whose
-  command ends in `tools/guard/engine.ts`. A lost home lands in the same state: no flag, no
-  hook.
+  command ends in `tools/guard/engine.ts`. A rebuilt container or lost home has no opt-out
+  file, so the next setup run installs the guard again.
 - **`guard-doctor`** checks that the guard is standing, in three layers, and checks the
-  Claude lane and the Copilot CLI lane alike. The script contract runs the real engine offline
+  Claude lane and the Copilot CLI lane alike. It and the install steps take the engine and
+  the snapshot from the checkout they run from (derived from their own location, not from
+  `DEVENV_TOOLBOX_ROOT`), so a hand-run step never writes a hook naming an engine that does
+  not exist, and the snapshot check names the checkout it examined. The script contract runs the real engine offline
   against a canary snapshot, once in each lane's dialect (it refuses a prohibited command in
   the form that host reads, allows an ordinary one, refuses input that is not JSON, and refuses
   everything when the snapshot is missing). The wiring check compares each lane's hook
-  (`wiring-claude`, `wiring-copilot`) with the flag, checks the snapshot and whether it is
+  (`wiring-claude`, `wiring-copilot`) with the opt-out file (a missing hook is a failure unless
+  the file exists, which is reported as off by choice), checks the snapshot and whether it is
   stale against the descriptors (with the command that regenerates it), and lists the grants in
   force with their time left. `guard-doctor --live` adds one real host call per lane that tries
   a prohibited command and must be refused; it starts the host and needs your login, so run it
@@ -525,21 +541,23 @@ The guard is a PreToolUse hook on the `Bash` tool in `~/.claude/settings.json`. 
 
 ## Installing the guard on the Copilot CLI lane
 
-The Copilot CLI lane follows **the same enable flag** as the Claude lane, so one switch
-governs both: create the flag and run both steps (`setup` runs them with the others).
+The Copilot CLI lane follows **the same opt-out file** as the Claude lane, so one switch
+governs both: with no opt-out file, `setup` installs both lanes with the other steps, and
+the steps can be run alone.
 
 ```bash
-mkdir -p ~/.config/devenv && touch ~/.config/devenv/guard-enabled
 setup copilot-guard
 guard-doctor
 ```
 
 - **What the step does.** The guard owns one file outright,
   `${COPILOT_HOME:-~/.copilot}/hooks/devenv-guard.json` (`~/.copilot` is a link into
-  persistent state on this machine; the step writes through it). With the flag present it
+  persistent state on this machine; the step writes through it). With no opt-out file it
   checks that the engine exists, that the tier snapshot is current, and that the engine
   passes its offline canary **in the Copilot dialect** (a guard that refused a Copilot call in
-  Claude's form would block it and not be understood); only then does it write the file. The
+  Claude's form would block it and not be understood); only then does it write the file. A failed
+  check behaves as on the Claude lane: nothing is written, a hook file already installed stays, and
+  a WARNING names the state and the repair. The
   file holds one `preToolUse` command hook, `node '<workspace>/tools/guard/engine.ts' || exit 2`, with a
   10-second timeout and no matcher: the engine allows every tool that is not a terminal, and a
   matcher that missed a terminal tool's name would leave it unguarded.
@@ -548,8 +566,9 @@ guard-doctor
   other hook files in the directory are never touched.
 - **Restart the CLI.** The Copilot CLI reads its hooks at start, so a running session needs a
   restart to see an install or an uninstall.
-- **Uninstalling needs no AI tool call.** Delete the flag and run `setup copilot-guard`, or
-  delete `devenv-guard.json` by hand. A lost home lands in the same state: no flag, no file.
+- **Uninstalling needs no AI tool call.** Create the opt-out file and run `setup copilot-guard`, or
+  delete `devenv-guard.json` by hand. A rebuilt container or lost home has no opt-out file, so
+  the next setup run installs the file again.
 - **A missing script.** The CLI already fails closed on exit 1, and the command line's
   `|| exit 2` makes a missing `node` or engine a deny on every host. The CLI's own handling of a
   hook script that does not exist was measured: the call is denied.

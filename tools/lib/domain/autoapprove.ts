@@ -110,21 +110,22 @@ export function flagGuardedEntries(): string[] {
 }
 
 /** Tools whose `--help` is not auto-approved: `guard-grant` is the user's own tool and stays closed to agent
- *  calls (its call shape reaches an agent through the guard's refusal text). */
-const HELP_NOT_APPROVED = new Set(["guard-grant", "guard-unlisted"]);
+ *  calls (its call shape reaches an agent through the guard's refusal text); `guard-unlisted` and
+ *  `devenv-guard-ctl` are the user's own tools too. */
+const HELP_NOT_APPROVED = new Set(["guard-grant", "guard-unlisted", "devenv-guard-ctl"]);
 
-/** One anchored entry approving exactly `<tool> --help` for every builtin tool but the excluded ones. Any further
- *  argument, chain or quoting falls outside the pattern and back to the tool's own tier. `--help` is the one
- *  sanctioned call-shape lookup because the `--help` test proves it side-effect free for every tool. */
-export function helpApprovalEntry(): string {
+/** One anchored entry per builtin tool, each approving exactly `<tool> --help`, for every tool but the excluded ones.
+ *  Any further argument, chain or quoting falls outside the pattern and back to the tool's own tier. `--help` is the
+ *  one sanctioned call-shape lookup because the `--help` test proves it side-effect free for every tool. */
+export function helpApprovalEntries(): string[] {
   const names = allCommandDescriptors().map((c) => c.name).filter((n) => !HELP_NOT_APPROVED.has(n)).sort();
   for (const n of names) if (!/^[a-z0-9][a-z0-9-]*$/.test(n)) throw new Error(`autoapprove: '${n}' cannot be placed in the --help pattern`);
-  return `/^(${names.join("|")}) --help$/`;
+  return names.map((n) => `/^${n} --help$/`);
 }
 
-/** The full expected carrier set: generated + curated-at-carrier + the `--help` entry. */
+/** The full expected carrier set: generated + curated-at-carrier + the per-tool `--help` entries. */
 export function expectedCarrierKeys(): string[] {
-  return [...new Set([...generatedAutoApprove(), ...CURATED_AT_CARRIER, ...flagGuardedEntries(), helpApprovalEntry()])].sort();
+  return [...new Set([...generatedAutoApprove(), ...CURATED_AT_CARRIER, ...flagGuardedEntries(), ...helpApprovalEntries()])].sort();
 }
 
 /** The tooling keys the devcontainer.json (JSONC) currently auto-approves. */

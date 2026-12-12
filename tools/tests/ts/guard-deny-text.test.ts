@@ -41,7 +41,7 @@ const USAGE = "Run `<tool> --help` for each tool named in the route before using
 const OPEN_ELSEWHERE =
   "If that does not cover what you need, show the user the exact command and ask them to run it, or report the gap to the user instead of working around it.";
 const NO_CIRCUMVENTION = "Do not reproduce a denied command through a script, an alias or an interpreter.";
-const grantLine = (unit: string): string => `If the user agrees to open it for a while, they run: guard-grant ${unit} (you never run guard-grant yourself).`;
+const grantLine = (unit: string): string => `If the user agrees to open it for a while, they run: guard-grant ${unit} (guard-grant is STRICTLY FORBIDDEN to you: never run it yourself).`;
 
 describe("guard deny text: prohibited command with a sanctioned route", () => {
   it("names the route, the fallback, and the grant line for a grantable unit (gh)", () => {
@@ -77,7 +77,9 @@ describe("guard deny text: prohibited command with no sanctioned substitute", ()
 
 describe("guard deny text: the guard's own tools and state", () => {
   const GRANT_TOOL =
-    "guard-grant opens a command the guard refuses, so only the user runs it, from their own terminal: no sanctioned substitute for an agent. Ask them to run it; never run it, copy it or reproduce what it does.";
+    "guard-grant opens a command the guard refuses, so it is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never run it, copy it, reproduce what it does or have another program run it. There is no sanctioned substitute: ask the user to run it.";
+  const CTL_TOOL =
+    "devenv-guard-ctl turns the command guard on or off, and switching the guard off removes every other protection, so it is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal, and that includes its status report. Never run it, copy it, reproduce what it does or have another program run it. It is the user's emergency switch alone; there is no sanctioned substitute.";
 
   it("refuses running the grant tool", () => {
     expect(denialOf("guard-grant kubectl")).toBe(GRANT_TOOL);
@@ -89,19 +91,31 @@ describe("guard deny text: the guard's own tools and state", () => {
 
   it("refuses writing the grant file", () => {
     expect(denialOf("echo x > ~/.local/state/devenv/guard-grants.json")).toBe(
-      "The guard's grant file is written only by guard-grant, which only the user runs from their own terminal: no sanctioned substitute for an agent. Ask them to run it; never write, copy or replace that file.",
+      "The guard's grant file is written only by guard-grant, which is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never write, create, copy, move or remove that file. There is no sanctioned substitute: ask the user to run the tool.",
     );
   });
 
   it("refuses running the unlisted-setting tool", () => {
     expect(denialOf("guard-unlisted deny")).toBe(
-      "guard-unlisted changes what the guard does with programs no descriptor describes, so only the user runs it, from their own terminal: no sanctioned substitute for an agent. Ask them to run it; never run it, copy it, or write its setting file.",
+      "guard-unlisted changes what the guard does with programs no descriptor describes, so it is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never run it, copy it, reproduce what it does or write its setting file. There is no sanctioned substitute: ask the user to run it.",
+    );
+  });
+
+  it("refuses running the guard control tool, status included, and feeding it to an interpreter with the same text", () => {
+    expect(denialOf("devenv-guard-ctl --status")).toBe(CTL_TOOL);
+    expect(denialOf("devenv-guard-ctl --disable")).toBe(CTL_TOOL);
+    expect(denialOf("node < tools/ts/devenv-guard-ctl.ts")).toBe(CTL_TOOL);
+  });
+
+  it("refuses writing the opt-out file", () => {
+    expect(denialOf("touch ~/.config/devenv/guard-disabled")).toBe(
+      "The guard's opt-out file switches the command guard off, and only devenv-guard-ctl, which is STRICTLY FORBIDDEN to agents and which only the user runs from their own terminal, may change it. Never create, write, copy, move or remove that file. It is the user's emergency switch alone; there is no sanctioned substitute.",
     );
   });
 
   it("refuses globbing or removing the guard's state", () => {
     expect(denialOf("rm ~/.local/state/devenv/guard-*")).toBe(
-      "The guard's own state (the grant file and the unlisted-command setting) is changed only by the tools made for it, which only the user runs from their own terminal: no sanctioned substitute for an agent. Ask them to run it; do not remove, move, replace or glob that state.",
+      "The guard's own state (the grant file, the unlisted-command setting and the opt-out file) is changed only by the tools made for it, which are STRICTLY FORBIDDEN to agents: only the user runs them, from their own terminal. Never remove, move, replace, create or glob that state. There is no sanctioned substitute; if you need a refused command opened, ask the user to run the tool guard-grant for it.",
     );
   });
 });
