@@ -161,7 +161,7 @@ describe("guard/tiers: resolving", () => {
 
   it("restricted answers carry the license; egress is carried", () => {
     expect(r("repo-commit")).toMatchObject({ tier: "restricted", license: ["devenv-commit"] });
-    expect(r("curl")).toMatchObject({ tier: "read-only", egress: true });
+    expect(r("curl")).toMatchObject({ tier: "mutating", egress: true });
   });
 
   it("only the org and curated layers carry the egress mark (resolveTier's rule, pinned here)", () => {

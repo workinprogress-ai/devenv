@@ -115,16 +115,58 @@ commands:
     read-only-forms: ["issue view", "issue list", "pr view", "pr list", "pr diff", "pr checks", "repo view", "release list", "release view"]
     # -R/--repo takes a separate value that must not be read as a verb word
     valueFlags: ["-R", "--repo"]
-  # --- raw kubectl: read verbs stay open; mutating verbs route to the guarded family ---
+  # --- raw kubectl: read verbs stay open; mutating verbs route per form to the guarded family ---
+  #     The entry itself carries no route: a verb with no wrapper (apply, patch, drain ...) is refused
+  #     with "no sanctioned substitute", never with a route that does not cover it. Forms match literal
+  #     words, so an alias a form does not spell out (`pod/x`) falls back to that no-route refusal.
   - name: kubectl
     tier: prohibited
-    route: "kube-pod-restart / kube-pod-scale / kube-pod-delete (confirm-guarded family)"
     note: the kube-* family exists so mutating verbs carry confirm-guards
     grantable: true
-    # 'config' is deliberately absent: kubectl config delete-context/rename/
-    # set mutate the kubeconfig — kube-set-context is the wrapper. The read
-    # grammar is single verbs only, matched at subcommand grain.
-    read-only-forms: ["get", "describe", "logs", "top", "events"]
+    forms:
+      - form: scale
+        tier: prohibited
+        route: "kube-pod-scale (confirm-guarded)"
+        grantable: true
+      - form: rollout restart
+        tier: prohibited
+        route: "kube-pod-restart (confirm-guarded)"
+        grantable: true
+      - form: set image
+        tier: prohibited
+        route: "kube-set-image (confirm-guarded)"
+        grantable: true
+      - form: rollout undo
+        tier: prohibited
+        route: "kube-rollout-undo (confirm-guarded)"
+        grantable: true
+      - form: delete pod
+        tier: prohibited
+        route: "kube-pod-delete (confirm-guarded)"
+        grantable: true
+      - form: delete pods
+        tier: prohibited
+        route: "kube-pod-delete (confirm-guarded)"
+        grantable: true
+      - form: delete po
+        tier: prohibited
+        route: "kube-pod-delete (confirm-guarded)"
+        grantable: true
+      - form: exec
+        tier: prohibited
+        route: "kube-pod-exec / kube-pod-console"
+        grantable: true
+      - form: port-forward
+        tier: prohibited
+        route: "kube-forward-ports"
+        grantable: true
+      - form: config
+        tier: prohibited
+        route: "kube-set-context"
+        grantable: true
+    # 'config' stays a prohibited form: kubectl config delete-context/rename/set mutate the kubeconfig,
+    # and kube-set-context is the wrapper. The read grammar is open verbs matched at subcommand grain.
+    read-only-forms: ["get", "describe", "logs", "top", "events", "rollout status", "rollout history", "version", "api-resources", "api-versions", "explain", "cluster-info", "auth can-i"]
     valueFlags: ["-n", "--namespace", "--context", "-c", "--container", "-l", "--selector", "--field-selector"]
   # --- Azure CLI: the provider groups route to the wrappers, the cloud groups stay open ---
   #     Forks use it, so it is declared. Its devops, repos, boards and pipelines groups are the
@@ -155,26 +197,37 @@ commands:
     # global options that take a separate value: left out, the value would be read as the group
     # (`az --subscription s pipelines list` would resolve as the group `s`)
     valueFlags: ["--subscription", "-o", "--output", "--query", "--organization", "--org", "--project"]
-  # --- network fetch pair: read-only state-wise, egress-marked, judgment lane ---
+  # --- network fetch pair: dual-use, mutating tier, egress-marked, judgment lane ---
   - name: curl
-    tier: read-only
+    tier: mutating
     egress: true
-    note: network data flow orthogonal to state mutation — never auto-allowed
+    note: dual-use network client — can read and can write (uploads, POST, saving files); the guard allows it, so the host's approval step is the gate
   - name: wget
-    tier: read-only
+    tier: mutating
     egress: true
-    note: network data flow orthogonal to state mutation — never auto-allowed
+    note: dual-use network client — can read and can write (uploads, POST, saving files); the guard allows it, so the host's approval step is the gate
   # --- Loki log query client: read-only state-wise, egress-marked, judgment lane ---
   - name: logcli
     tier: read-only
     egress: true
     note: Loki query client — reads logs over HTTP and writes nothing; egress-marked so it stays off the generated autoApprove list
-  # --- terraform: plan/validate read grammar; apply-class routes to the guarded wrapper ---
+  # --- terraform: reads stay open; apply and destroy name the ops toolbox wrapper ---
+  #     The entry carries no route, so every other mutating verb (import, taint, state mv/rm, init ...)
+  #     is refused with "no sanctioned substitute". `show`, `output` and `state show` print resource
+  #     attributes, so they stay refused rather than open.
   - name: terraform
     tier: prohibited
-    route: "terraform-plan (read); tf-apply wrapper (mutating, Phase 6)"
     note: apply/destroy reach cloud state — the guarded wrappers carry the confirm-gates
-    read-only-forms: ["plan", "validate"]
+    forms:
+      - form: apply
+        tier: prohibited
+        route: "tf-apply from the ops toolbox (tool.ops repo), where it is installed"
+        grantable: true
+      - form: destroy
+        tier: prohibited
+        route: "tf-apply from the ops toolbox (tool.ops repo), where it is installed"
+        grantable: true
+    read-only-forms: ["plan", "validate", "version", "providers", "fmt -check [-recursive] [-diff] [-no-color] ...", "state list"]
     valueFlags: ["-chdir"]
   # --- pure text transformation: auto-allow ---
   - name: jq
@@ -197,6 +250,43 @@ commands:
   - name: docker
     tier: mutating
     note: container platform — judgment lane; the wrapper family covers the common guarded operations
+  - name: docker-compose
+    tier: mutating
+    note: container platform (compose) — judgment lane, the same ruling as docker
+  # --- host and process control: judgment lane, never read-only ---
+  - name: make
+    tier: mutating
+    note: runs whatever the makefile says — build side effects at least
+  - name: kill
+    tier: mutating
+    note: signals a process by id
+  - name: killall
+    tier: mutating
+    note: signals processes by name
+  - name: systemctl
+    tier: mutating
+    note: service control — start, stop and enable change the host
+  - name: apt
+    tier: mutating
+    note: system package manager
+  - name: apt-get
+    tier: mutating
+    note: system package manager
+  - name: chown
+    tier: mutating
+    note: changes file ownership
+  - name: tee
+    tier: mutating
+    note: writes its input to the named files
+  - name: dd
+    tier: destructive
+    note: raw block copy — overwrites its output target without asking
+  - name: openssl
+    tier: mutating
+    note: key and certificate tooling — can write key material and files
+  - name: gpg
+    tier: mutating
+    note: key and signature tooling — can write to the keyring and files
   # --- local cluster lifecycle (raw): judgment lane; the org's env-control tooling owns the
   #     blessed path (its manifest declares the verbs, resolved at runtime from [ops] — never named here) ---
   - name: k3d
@@ -487,6 +577,19 @@ commands:
     tier: mutating
     note: Kubernetes package manager — install, upgrade and uninstall change the cluster; the read subcommands are demoted
     forms:
+      # the four verbs that change a release have no wrapper: the refusal tells the agent to ask the user
+      - form: install
+        tier: prohibited
+        grantable: true
+      - form: upgrade
+        tier: prohibited
+        grantable: true
+      - form: uninstall
+        tier: prohibited
+        grantable: true
+      - form: rollback
+        tier: prohibited
+        grantable: true
       - form: list
         tier: read-only
       - form: status

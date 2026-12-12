@@ -204,7 +204,7 @@ export function evaluate(invocations: readonly Invocation[], ctx: RuleContext): 
         continue;
       }
       const unit = answer.matchedForm !== undefined ? `${inv.program} ${answer.matchedForm}` : inv.program;
-      const lines = [denyReason(ctx.policy, inv.program, answer.route), NO_CIRCUMVENTION];
+      const lines = [denyReason(ctx.policy, unit, answer.route), NO_CIRCUMVENTION];
       if (answer.grantable === true) lines.push(grantLine(unit));
       return { reason: lines.join(" ") };
     }

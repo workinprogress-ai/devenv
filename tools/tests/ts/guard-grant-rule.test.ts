@@ -40,6 +40,12 @@ describe("guard/rules-tiers: a grant opens its unit and nothing else", () => {
     expect(r.observed).toEqual([{ kind: "granted", program: "kubectl", command: "kubectl delete pod x" }]);
   });
 
+  it("a kubectl program grant covers every form, and a form grant opens only its own verb", () => {
+    expect(denied("kubectl scale deployment/x --replicas=2", [grant("kubectl")])).toBe(false);
+    expect(denied("kubectl scale deployment/x --replicas=2", [grant("kubectl scale")])).toBe(false);
+    expect(denied("kubectl rollout restart deployment/x", [grant("kubectl scale")])).toBe(true);
+  });
+
   it("a form grant opens only that form", () => {
     expect(denied("az pipelines run --name x")).toBe(true);
     expect(denied("az pipelines run --name x", [grant("az pipelines")])).toBe(false);
@@ -302,7 +308,8 @@ describe("guard/rules-tiers: the deny text names the grant path", () => {
   });
 
   it("a grantable command carries the exact guard-grant command for the user, form or whole", () => {
-    expect(reasonOf("kubectl delete pod x")).toContain("they run: guard-grant kubectl (you never run guard-grant yourself)");
+    expect(reasonOf("kubectl delete pod x")).toContain("they run: guard-grant kubectl delete pod (you never run guard-grant yourself)");
+    expect(reasonOf("kubectl apply -f x.yaml")).toContain("they run: guard-grant kubectl (you never run guard-grant yourself)");
     expect(reasonOf("az pipelines run --name x")).toContain("they run: guard-grant az pipelines (");
     expect(reasonOf("gh pr merge 5")).toContain("they run: guard-grant gh");
   });

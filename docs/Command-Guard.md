@@ -162,6 +162,14 @@ otherwise be silently ignored. The sections are:
 - **tiers**: the deny wording, as templates. `denyText` carries `{program}` and `{route}`;
   `denyTextNoRoute` carries `{program}` for a prohibited command with no sanctioned
   substitute. The descriptor supplies the route; the guard owns the words around it.
+  Every refusal of a prohibited command follows one contract: it names what is refused
+  (`program form` when a form matched), then either the sanctioned route plus the fixed
+  sentence telling the agent to run `<tool> --help` for each tool the route names, or
+  the statement that this form has no sanctioned substitute (no route is named). It
+  always tells the agent to show the user the exact command and ask them to run it, or to
+  report the gap, and it keeps the no-circumvention sentence. A grantable unit adds the
+  exact `guard-grant <unit>` line for the user to run; the agent never runs it. Refusals of
+  the guard's own tools and state, parse problems and heredocs keep their own wording.
 - **parse**: what to do with a command the parser cannot read (`onProblem`, `deny` by
   default) and with a program name built at run time (`onDynamicProgram`, `allow` by
   default, so ordinary shell loops keep working).
@@ -233,7 +241,16 @@ stays the gate for the rest.
   `prohibited` with the wrapper routes and its read forms; its route also says that an
   operation no wrapper covers is a tooling gap to report, not a reason to reach for `gh api`. `az` is declared `mutating` with per-form tiers: its `devops`,
   `repos`, `boards` and `pipelines` forms are `prohibited` with a route (and grantable),
-  while its cloud groups stay `mutating`.
+  while its cloud groups stay `mutating`. `kubectl` is `prohibited` with a route per form
+  (`scale` to `kube-pod-scale`, `set image` to `kube-set-image`, `rollout restart` to
+  `kube-pod-restart`, `rollout undo` to `kube-rollout-undo`, `delete pod` to
+  `kube-pod-delete`, `exec`, `port-forward`, `config`) and open read forms (`get`, `describe`,
+  `logs`, `top`, `events`, `rollout status`, `rollout history`, `version`, `api-resources`,
+  `api-versions`, `explain`, `cluster-info`, `auth can-i`). The entry itself has no route, so
+  a verb with no wrapper (`apply`, `patch`, `drain`) is refused with "no sanctioned
+  substitute" rather than a route that does not cover it. Forms match literal words, so
+  `kubectl delete pod/x` misses the `delete pod` form and gets that no-route refusal; a
+  whole-program grant (`guard-grant kubectl`) still opens every form.
 - **Per-form tiers.** A descriptor may carry `forms`, each with a tier and, when prohibited,
   a route and an optional `grantable` mark. The most specific matching form wins (more
   literal words first, then a closed form over an open one, then declaration order); a form
@@ -252,8 +269,11 @@ stays the gate for the rest.
       read-only-forms: ["mr list", "mr view"]
   ```
 
-  A direct call to the provider's API with `curl` or `wget` is not classified: `curl` and
-  `wget` are `read-only` and marked `egress`, which keeps them out of auto-approval.
+  A direct call to the provider's API with `curl` or `wget` is not refused: both are dual-use
+  (they read, and they also upload, POST and write files), so they are declared `mutating`
+  and marked `egress`, which keeps them out of auto-approval. The guard allows them, so a
+  session that wants to reach the provider's API this way is not stopped here; the host's
+  approval step is the only gate, and that residual risk is accepted.
 
 ## Layers
 

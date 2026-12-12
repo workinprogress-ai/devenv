@@ -406,7 +406,7 @@ describe("command-tier CLI", () => {
   it("prints egress for a network-bearing command", () => {
     const r = run(["curl"]);
     expect(r.status).toBe(0);
-    expect(r.out.trim()).toBe("read-only\tcurated\tcurl\tegress");
+    expect(r.out.trim()).toBe("mutating\tcurated\tcurl\tegress");
   });
 
   it("declares logcli as a read-only, egress-marked curated command", () => {
@@ -921,7 +921,8 @@ describe("the command inventory covers the replay corpus", () => {
   it("lists a dual-use tool whole, never read-only, and demotes only its read subcommands", () => {
     for (const n of ["find", "sed", "awk", "tar", "xargs"].filter((x) => resolveTier(x, [], noRepos) !== null)) expect(resolveTier(n, ["x"], noRepos)?.tier).not.toBe("read-only");
     expect(resolveTier("helm", ["list"], noRepos)?.tier).toBe("read-only");
-    expect(resolveTier("helm", ["install", "x"], noRepos)?.tier).toBe("mutating");
+    expect(resolveTier("helm", ["install", "x"], noRepos)?.tier).toBe("prohibited");
+    expect(resolveTier("helm", ["repo", "add", "a", "b"], noRepos)?.tier).toBe("mutating");
     expect(resolveTier("tailscale", ["status"], noRepos)?.tier).toBe("read-only");
     expect(resolveTier("tailscale", ["up"], noRepos)?.tier).toBe("mutating");
     expect(resolveTier("rm", ["-rf", "x"], noRepos)?.tier).toBe("destructive");

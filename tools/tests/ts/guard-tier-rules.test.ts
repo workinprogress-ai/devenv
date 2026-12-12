@@ -381,3 +381,115 @@ describe("guard/rules-tiers: the snapshot is the only classification, and it fai
     expect(Object.keys(policy)).not.toContain("git");
   });
 });
+
+describe("guard/rules-tiers: kubectl routes per form", () => {
+  const routed: Array<[string, string]> = [
+    ["kubectl scale deployment/x --replicas=2", "kube-pod-scale"],
+    ["kubectl rollout restart deployment/x", "kube-pod-restart"],
+    ["kubectl set image deployment/x web=img:2", "kube-set-image"],
+    ["kubectl rollout undo deployment/x", "kube-rollout-undo"],
+    ["kubectl delete pod x", "kube-pod-delete"],
+    ["kubectl delete pods x", "kube-pod-delete"],
+    ["kubectl delete po x", "kube-pod-delete"],
+    ["kubectl exec -it x -- sh", "kube-pod-exec"],
+    ["kubectl port-forward x 8080:80", "kube-forward-ports"],
+    ["kubectl config use-context c", "kube-set-context"],
+  ];
+  it.each(routed)("%s names only its own wrapper", (command, wrapper) => {
+    const v = verdict(command);
+    expect(v.denied).toBe(true);
+    expect(v.reason).toContain(`Sanctioned route: ${wrapper}`);
+    expect(v.reason).not.toContain("confirm-guarded family");
+  });
+
+  it("names no route for a verb that has no wrapper", () => {
+    for (const c of ["kubectl apply -f x.yaml", "kubectl patch deployment/x -p {}", "kubectl drain node-1", "kubectl delete deployment x"]) {
+      const v = verdict(c);
+      expect(v.denied, c).toBe(true);
+      expect(v.reason, c).toContain("no sanctioned substitute");
+      expect(v.reason, c).not.toContain("Sanctioned route");
+    }
+  });
+
+  it("allows the read verbs, including the rollout, version and discovery reads", () => {
+    for (const c of [
+      "kubectl get pods", "kubectl describe pod x", "kubectl logs x", "kubectl top pods", "kubectl events",
+      "kubectl rollout status deployment/x", "kubectl rollout history deployment/x", "kubectl version",
+      "kubectl api-resources", "kubectl api-versions", "kubectl explain pod", "kubectl cluster-info", "kubectl auth can-i get pods",
+    ]) {
+      expect(verdict(c).denied, c).toBe(false);
+    }
+  });
+
+  it("a resource spelled as pod/x misses the delete form and falls back to no route (recorded outcome)", () => {
+    const v = verdict("kubectl delete pod/x");
+    expect(v.denied).toBe(true);
+    expect(v.reason).toContain("no sanctioned substitute");
+  });
+});
+
+describe("guard/rules-tiers: terraform and helm", () => {
+  it("terraform apply and destroy name the ops toolbox wrapper, carry no phase reference and are grantable per form", () => {
+    for (const c of ["terraform apply", "terraform -chdir=infra apply -auto-approve", "terraform destroy"]) {
+      const v = verdict(c);
+      expect(v.denied, c).toBe(true);
+      expect(v.reason, c).toContain("Sanctioned route: tf-apply from the ops toolbox");
+      expect(v.reason, c).not.toMatch(/phase/i);
+      expect(v.reason, c).toContain(`guard-grant terraform ${c.includes("destroy") ? "destroy" : "apply"} (`);
+    }
+  });
+
+  it("terraform verbs with no wrapper say there is no sanctioned substitute", () => {
+    for (const c of ["terraform import a.b id", "terraform taint a.b", "terraform state rm a.b", "terraform init", "terraform show", "terraform output"]) {
+      const v = verdict(c);
+      expect(v.denied, c).toBe(true);
+      expect(v.reason, c).toContain("no sanctioned substitute");
+      expect(v.reason, c).not.toContain("terraform-plan");
+    }
+  });
+
+  it("terraform reads are allowed", () => {
+    for (const c of ["terraform plan", "terraform validate", "terraform version", "terraform providers", "terraform fmt -check", "terraform fmt -check -recursive", "terraform state list"]) {
+      expect(verdict(c).denied, c).toBe(false);
+    }
+    expect(verdict("terraform fmt").denied).toBe(true);
+    expect(verdict("terraform state mv a b").denied).toBe(true);
+  });
+
+  it("helm install, upgrade, uninstall and rollback are refused for the form, with no route and a grant line for it", () => {
+    for (const verb of ["install", "upgrade", "uninstall", "rollback"]) {
+      for (const c of [`helm ${verb} r chart`, `helm -n ns ${verb} r chart`, `helm --kube-context c ${verb} r`]) {
+        const v = verdict(c);
+        expect(v.denied, c).toBe(true);
+        expect(v.reason, c).toContain(`\`helm ${verb}\` is not available to agents in this workspace and has no sanctioned substitute`);
+        expect(v.reason, c).toContain(`guard-grant helm ${verb} (`);
+      }
+    }
+  });
+
+  it("helm reads and unlisted verbs stay allowed", () => {
+    for (const c of ["helm list", "helm status r", "helm get values r", "helm template r chart", "helm repo add a b"]) {
+      expect(verdict(c).denied, c).toBe(false);
+    }
+  });
+});
+
+describe("guard/rules-tiers: dual-use clients and common programs are declared, not refused", () => {
+  it("declares curl and wget mutating and egress-marked, and the guard still allows them", () => {
+    for (const n of ["curl", "wget"]) {
+      expect(tiers.resolve(tiers.loadSnapshot(), n, ["https://example.com"])).toMatchObject({ tier: "mutating", egress: true });
+      expect(verdict(`${n} https://example.com`).denied).toBe(false);
+    }
+  });
+
+  it("declares the installed programs with a tier and no route", () => {
+    const expected: Record<string, string> = {
+      make: "mutating", "docker-compose": "mutating", kill: "mutating", killall: "mutating", systemctl: "mutating",
+      apt: "mutating", "apt-get": "mutating", chown: "mutating", tee: "mutating", dd: "destructive", openssl: "mutating", gpg: "mutating",
+    };
+    for (const [name, tier] of Object.entries(expected)) {
+      expect(tierOf(name, ["x"]), name).toBe(tier);
+      expect(verdict(`${name} x`).denied, name).toBe(false);
+    }
+  });
+});

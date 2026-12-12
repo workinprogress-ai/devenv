@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "tiers": {
-    "denyText": "`{program}` is not available to agents in this workspace. Sanctioned route: {route}. If that does not cover what you need, show the user the exact command and ask them to run it, or report the gap to the user instead of working around it.",
+    "denyText": "`{program}` is not available to agents in this workspace. Sanctioned route: {route}. Run `<tool> --help` for each tool named in the route before using it. If that does not cover what you need, show the user the exact command and ask them to run it, or report the gap to the user instead of working around it.",
     "denyTextNoRoute": "`{program}` is not available to agents in this workspace and has no sanctioned substitute. Show the user the exact command and ask them to run it, or report the gap to the user instead of working around it."
   },
   "parse": {
