@@ -119,6 +119,14 @@ commands:
     tier: mutating
     summary: "Scale the one deployment matching a name part to a replica count."
     note: replica count change (confirm-guard built in)
+  - name: kube-rollout-undo
+    tier: mutating
+    summary: "Roll the one deployment matching a name part back to its previous or a given revision."
+    note: rollback of one deployment (confirm-guard built in; --yes is the sanctioned channel)
+  - name: kube-set-image
+    tier: mutating
+    summary: "Set container image(s) on the one deployment matching a name part."
+    note: image change of one deployment (confirm-guard built in; --yes is the sanctioned channel)
   - name: kube-pod-delete
     tier: destructive
     summary: "Delete the one pod whose name matches a name part."

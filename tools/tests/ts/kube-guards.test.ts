@@ -1,4 +1,4 @@
-// Guard behavior for kube-pod-delete / kube-pod-scale / kube-pod-restart and
+// Guard behavior for kube-pod-delete / kube-pod-scale / kube-pod-restart / kube-set-image / kube-rollout-undo and
 // the shared selection path. Every destructive branch asserts BOTH the exit
 // status AND that no destructive kubectl call was recorded by the stub.
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -213,6 +213,91 @@ describe("scripts/kube-guards", () => {
     expect(scaledLines()).toEqual(["api"]);
   });
 
+  it("kube-set-image: validates CONTAINER=IMAGE pairs before kubectl", () => {
+    for (const bad of ["web", "web=", "=img", "web=--flag", "we b=img"]) {
+      const r = runTool("kube-set-image", ["api", bad], { STUB_KUBECTL_DEPLOYS: "api", YES: "1" });
+      expect(r.status, bad).toBe(2);
+    }
+    expect(callLog()).not.toContain("set image");
+  });
+
+  it("kube-set-image: needs at least one pair", () => {
+    const r = runTool("kube-set-image", ["api"], { STUB_KUBECTL_DEPLOYS: "api", YES: "1" });
+    expect(r.status).toBe(2);
+    expect(callLog()).not.toContain("set image");
+  });
+
+  it("kube-set-image: refuses multi-match without changing anything", () => {
+    const r = runTool("kube-set-image", ["api", "web=img:2"], { STUB_KUBECTL_DEPLOYS: "api-1\napi-2", YES: "1" });
+    expect(r.status).toBe(3);
+    expect(callLog()).not.toContain("set image");
+  });
+
+  it("kube-set-image: refuses non-interactive run without YES", () => {
+    const r = runTool("kube-set-image", ["api", "web=img:2"], { STUB_KUBECTL_DEPLOYS: "api" });
+    expect(r.status).toBe(2);
+    expect(callLog()).not.toContain("set image");
+  });
+
+  it("kube-set-image: sets the image on the single match with YES=1, for every pair", () => {
+    const r = runTool("kube-set-image", ["api", "web=img:2", "sidecar=img:3", "-n", "web"], { STUB_KUBECTL_DEPLOYS: "api", YES: "1" });
+    expect(r.status).toBe(0);
+    expect(callLog()).toContain("kubectl set image deployment api web=img:2 sidecar=img:3 -n web");
+  });
+
+  it("kube-set-image: declining the prompt exits 130, not 0, and changes nothing", () => {
+    const res = runOnTty("n", "kube-set-image", ["api", "web=img:2"], { STUB_KUBECTL_DEPLOYS: "api" });
+    expect(res.status).toBe(130);
+    expect(res.out).toContain("Aborted.");
+    expect(callLog()).not.toContain("set image");
+  });
+
+  it("kube-rollout-undo: validates the revision before kubectl", () => {
+    for (const bad of ["abc", "0", "-1", "1.5"]) {
+      const r = runTool("kube-rollout-undo", ["api", `--to-revision=${bad}`], { STUB_KUBECTL_DEPLOYS: "api", YES: "1" });
+      expect(r.status, bad).toBe(2);
+    }
+    expect(callLog()).not.toContain("rollout undo");
+  });
+
+  it("kube-rollout-undo: refuses a second positional", () => {
+    const r = runTool("kube-rollout-undo", ["api", "extra"], { STUB_KUBECTL_DEPLOYS: "api", YES: "1" });
+    expect(r.status).toBe(2);
+    expect(callLog()).not.toContain("rollout undo");
+  });
+
+  it("kube-rollout-undo: refuses multi-match without rolling back", () => {
+    const r = runTool("kube-rollout-undo", ["api"], { STUB_KUBECTL_DEPLOYS: "api-1\napi-2", YES: "1" });
+    expect(r.status).toBe(3);
+    expect(callLog()).not.toContain("rollout undo");
+  });
+
+  it("kube-rollout-undo: refuses non-interactive run without YES", () => {
+    const r = runTool("kube-rollout-undo", ["api"], { STUB_KUBECTL_DEPLOYS: "api" });
+    expect(r.status).toBe(2);
+    expect(callLog()).not.toContain("rollout undo");
+  });
+
+  it("kube-rollout-undo: rolls back to the previous revision with YES=1", () => {
+    const r = runTool("kube-rollout-undo", ["api", "-n", "web"], { STUB_KUBECTL_DEPLOYS: "api", YES: "1" });
+    expect(r.status).toBe(0);
+    expect(callLog()).toContain("kubectl rollout undo deployment api -n web");
+    expect(callLog()).not.toContain("--to-revision");
+  });
+
+  it("kube-rollout-undo: --to-revision reaches kubectl", () => {
+    const r = runTool("kube-rollout-undo", ["api", "--to-revision", "3"], { STUB_KUBECTL_DEPLOYS: "api", YES: "1" });
+    expect(r.status).toBe(0);
+    expect(callLog()).toContain("kubectl rollout undo deployment api --to-revision=3 -n default");
+  });
+
+  it("kube-rollout-undo: declining the prompt exits 130, not 0, and rolls nothing back", () => {
+    const res = runOnTty("n", "kube-rollout-undo", ["api"], { STUB_KUBECTL_DEPLOYS: "api" });
+    expect(res.status).toBe(130);
+    expect(res.out).toContain("Aborted.");
+    expect(callLog()).not.toContain("rollout undo");
+  });
+
   it("kube-pod-restart: refuses multi-match without restarting", () => {
     const r = runTool("kube-pod-restart", ["api"], { STUB_KUBECTL_DEPLOYS: "api-1\napi-2", YES: "1" });
     expect(r.status).toBe(3);
@@ -304,6 +389,8 @@ describe("scripts/kube-guards", () => {
     ["kube-pod-delete", ["api"], { STUB_KUBECTL_PODS: "api-1" }],
     ["kube-pod-scale", ["api", "3"], { STUB_KUBECTL_DEPLOYS: "api" }],
     ["kube-pod-restart", ["api"], { STUB_KUBECTL_DEPLOYS: "api" }],
+    ["kube-set-image", ["api", "web=img:2"], { STUB_KUBECTL_DEPLOYS: "api" }],
+    ["kube-rollout-undo", ["api"], { STUB_KUBECTL_DEPLOYS: "api" }],
   ] as Array<[string, string[], Record<string, string>]>)("%s: the refusal names the current kube context", (tool, args, extra) => {
     const r = runTool(tool, args, { ...extra, STUB_KUBECTL_CONTEXT: "ctx-prod" });
     expect(r.status).toBe(2);

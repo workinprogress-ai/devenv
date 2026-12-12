@@ -77,6 +77,8 @@ const KUBE_TOOLS = [
   "kube-pod-delete",
   "kube-pod-scale",
   "kube-pod-restart",
+  "kube-set-image",
+  "kube-rollout-undo",
   "kube-list-pods",
   "kube-pod-select",
   "kube-deployment-select",
@@ -243,6 +245,8 @@ describe("non-forwarding tools reject stray options", () => {
     ["kube-pod-delete", ["myapp", "--bogus"]],
     ["kube-pod-scale", ["myapp", "2", "--bogus"]],
     ["kube-pod-restart", ["myapp", "--bogus"]],
+    ["kube-set-image", ["myapp", "web=img:2", "--bogus"]],
+    ["kube-rollout-undo", ["myapp", "--bogus"]],
     ["kube-list-pods", ["myapp", "--bogus"]],
     ["kube-pod-select", ["myapp", "--bogus"]],
     ["kube-deployment-select", ["myapp", "--bogus"]],
@@ -269,6 +273,8 @@ const CONTEXT_CASES: Array<[string, string[]]> = [
   ["kube-pod-delete", ["--context", "ctxA", "-n", "prod", "myapp", "--yes"]],
   ["kube-pod-restart", ["--context", "ctxA", "-n", "prod", "myapp", "--yes"]],
   ["kube-pod-scale", ["--context", "ctxA", "-n", "prod", "myapp", "2", "--yes"]],
+  ["kube-set-image", ["--context", "ctxA", "-n", "prod", "myapp", "web=img:2", "--yes"]],
+  ["kube-rollout-undo", ["--context", "ctxA", "-n", "prod", "myapp", "--yes"]],
 ];
 
 describe.each(CONTEXT_CASES)("%s --context", (tool, args) => {

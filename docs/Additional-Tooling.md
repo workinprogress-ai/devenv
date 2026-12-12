@@ -3125,7 +3125,7 @@ With a branch argument, the app is first re-synced from that branch via `debug-s
 ## Kubernetes Tools
 
 The `kube-*` script family wraps common kubectl workflows (pod listing, logs,
-exec, console, delete, restart, scale, port-forwarding, traffic interception,
+exec, console, delete, restart, scale, image change, rollback, port-forwarding, traffic interception,
 context/deployment selection).
 
 ### Namespace selection (all scripts)
@@ -3151,6 +3151,8 @@ kube-logs api -n prod              # exact namespace via flag
 kube-logs api -n prod-eu           # partial: resolves if unique
 KUBE_NAMESPACE=prod kube-logs api       # env form
 kube-pod-delete api -n prod        # destructive scripts honor the flag
+kube-set-image api web=registry/api:1.4.2 -n prod   # CONTAINER=IMAGE pairs; one deployment, confirm-guarded
+kube-rollout-undo api -n prod                       # back to the previous revision (--to-revision N for a specific one)
 KUBE_NO_INTERACTIVE=1 kube-logs api  # force non-interactive (scripts/CI)
 ```
 
@@ -3164,7 +3166,7 @@ that env is recorded/CI-only: a single match is taken; several matches are a
 deployment name (for `kube-intercept`, which targets deployments), since
 blind-picking a port-forward or intercept target is a wrong-target action.
 
-Destructive scripts (`kube-pod-delete`, `kube-pod-restart`, `kube-pod-scale`)
+Destructive scripts (`kube-pod-delete`, `kube-pod-restart`, `kube-pod-scale`, `kube-set-image`, `kube-rollout-undo`)
 keep their consent gates regardless of how the namespace was supplied.
 
 ### Local clusters (k3d)
