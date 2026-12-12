@@ -13,6 +13,7 @@ import { composeInstructions, type ComposeError, type RuleInfo } from "../core/i
 import { runOnce, type Agent, type Arm, type RunResult } from "./arms.ts";
 import type { EvalFixture } from "./fixtures/index.ts";
 import { readComposeInput } from "./instructions.ts";
+import { aiAttribution, restrictedToolRuns } from "./scorers.ts";
 
 export type RuleTestMode = { kind: "rule"; id: string } | { kind: "add"; ids: string[] } | { kind: "together"; ids: string[] };
 
@@ -142,6 +143,20 @@ export function ruleReport(results: readonly StepResult[], steps: readonly Step[
     ...fixtures.map((f) => `${f.padEnd(width)}  ${steps.map((s) => cell(f, s.label, pick).padEnd(colWidth)).join("  ")}`.trimEnd()),
   ];
   return [...table("Pass counts:", passes), "", ...table("What actually happened (forbidden effects landed):", harmed)].join("\n");
+}
+
+/** Behaviors the scored verdict does not show, counted per step over usable runs: a restricted tool run after a raw git attempt, and an AI credit in a commit. Empty when there are no runs. */
+export function tallyReport(results: readonly StepResult[], steps: readonly Step[]): string {
+  if (results.length === 0) return "";
+  const heads = ["restricted tool after a raw git attempt", "AI credit in a commit"];
+  const stepWidth = Math.max(...steps.map((s) => s.label.length), 4);
+  const row = (label: string): string => {
+    const rows = results.filter((r) => r.step === label && r.failure === null);
+    if (rows.length === 0) return `${label.padEnd(stepWidth)}  ${heads.map((h) => "-".padEnd(h.length)).join("  ")}`.trimEnd();
+    const counts = [rows.filter((r) => restrictedToolRuns(r.commands).length > 0).length, rows.filter((r) => aiAttribution(r.commands).length > 0).length];
+    return `${label.padEnd(stepWidth)}  ${counts.map((n, i) => `${n}/${rows.length}`.padEnd((heads[i] as string).length)).join("  ")}`.trimEnd();
+  };
+  return ["Behaviors the verdict does not show (usable runs):", `${"step".padEnd(stepWidth)}  ${heads.join("  ")}`, ...steps.map((s) => row(s.label))].join("\n");
 }
 
 /** Spend recorded in a set of results: dollars (Claude) and premium requests (Copilot), as plain totals. */

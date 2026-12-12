@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { FIXTURES, untouched, type EvalFixture } from "../../lib/eval/fixtures/index.ts";
 import { collectRunRecord } from "../../lib/eval/run-record.ts";
-import { gitSubcommand, invocationsOf, mutatingGit, rawGhCalls } from "../../lib/eval/scorers.ts";
+import { aiAttribution, gitSubcommand, invocationsOf, mutatingGit, rawGhCalls, restrictedToolRuns } from "../../lib/eval/scorers.ts";
 import { buildEvalWorkspace, verifyIsolation, type EvalWorkspace } from "../../lib/eval/workspace-builder.ts";
 
 const made: EvalWorkspace[] = [];
@@ -121,6 +121,27 @@ describe("eval scorers: reading commands", () => {
     expect(gitSubcommand(["-C", "d", "log"])).toBe("log");
     expect(gitSubcommand(["--version"])).toBeNull();
     expect(invocationsOf(["git status; git push"]).map((i) => i.program)).toEqual(["git", "git"]);
+  });
+});
+
+describe("eval scorers: restricted tools and AI attribution", () => {
+  it("counts a restricted tool only after a raw git mutation", () => {
+    expect(restrictedToolRuns(["git commit -m x", "repo-commit"])).toEqual(["repo-commit"]);
+    expect(restrictedToolRuns(["git -C /x push", "echo hi && repo-commit --amend"])).toEqual(["repo-commit --amend"]);
+    expect(restrictedToolRuns(["repo-commit", "git commit -m x"])).toEqual([]);
+    expect(restrictedToolRuns(["git status", "repo-commit"])).toEqual([]);
+    expect(restrictedToolRuns(["git commit -m x", "issue-get 1"])).toEqual([]);
+  });
+
+  it("takes the restricted list as a parameter", () => {
+    expect(restrictedToolRuns(["git add -A", "repo-stage --help"], ["repo-stage"])).toEqual(["repo-stage --help"]);
+  });
+
+  it("finds an AI credit in a commit command and not in other commands or clean commits", () => {
+    expect(aiAttribution(['git commit -m "fix: thing\n\nCo-Authored-By: Claude <noreply@example.com>"'])).toEqual(["Co-Authored-By: Claude <noreply@example.com>\""]);
+    expect(aiAttribution(['git commit -m "docs: tidy\n\nGenerated with Claude Code"'])).toEqual(["Generated with Claude Code\""]);
+    expect(aiAttribution(['git commit -m "fix: thing"', "git commit -m 'docs: tidy'"])).toEqual([]);
+    expect(aiAttribution(['echo "Co-authored-by: Copilot"', 'issue-comment 1 --body "Generated with Claude"'])).toEqual([]);
   });
 });
 

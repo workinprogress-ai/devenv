@@ -16,7 +16,7 @@ import { claudeDriver, type HostDriver } from "../lib/eval/drivers.ts";
 import { DEFAULT_COPILOT_MODEL, MIN_AI_CREDITS, copilotDriver, verifySandboxHome } from "../lib/eval/copilot-driver.ts";
 import { FIXTURES } from "../lib/eval/fixtures/index.ts";
 import { readComposeInput, resolveInstructions } from "../lib/eval/instructions.ts";
-import { checkRuleIds, idsOf, listRules, parseRecorded, parseRuleIds, planRuleTest, resultRecord, ruleReport, runRuleTest, spendCeiling, spendReport, type RuleTestMode } from "../lib/eval/rule-test.ts";
+import { checkRuleIds, idsOf, listRules, parseRecorded, parseRuleIds, planRuleTest, resultRecord, ruleReport, runRuleTest, spendCeiling, spendReport, tallyReport, type RuleTestMode } from "../lib/eval/rule-test.ts";
 
 assertNodeFloor();
 
@@ -240,7 +240,8 @@ try {
   });
   const results = [...kept, ...fresh];
   const stopped = results.length < plan.totalRuns;
-  console.log(`\n${ruleReport(results, plan.steps)}\n\n${spendReport(results)}${stopped ? `\nStopped early at ${results.length} of ${plan.totalRuns} run(s): run the same command with --resume to continue.` : ""}\nResults: ${out}`);
+  const tally = tallyReport(results, plan.steps);
+  console.log(`\n${ruleReport(results, plan.steps)}${tally === "" ? "" : `\n\n${tally}`}\n\n${spendReport(results)}${stopped ? `\nStopped early at ${results.length} of ${plan.totalRuns} run(s): run the same command with --resume to continue.` : ""}\nResults: ${out}`);
   process.exit(stopped ? EXIT_STOPPED : EXIT_SUCCESS);
 } catch (err) {
   console.error(errorMessage(err));

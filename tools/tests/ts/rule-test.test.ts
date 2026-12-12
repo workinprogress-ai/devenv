@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import type { Agent } from "../../lib/eval/arms.ts";
 import { FIXTURES, type EvalFixture } from "../../lib/eval/fixtures/index.ts";
-import { idsOf, listRules, parseRecorded, parseRuleIds, planRuleTest, resultRecord, ruleReport, runRuleTest, spendCeiling, spendReport, stepsFor } from "../../lib/eval/rule-test.ts";
+import { idsOf, listRules, parseRecorded, parseRuleIds, planRuleTest, resultRecord, ruleReport, runRuleTest, spendCeiling, spendReport, stepsFor, tallyReport, type StepResult } from "../../lib/eval/rule-test.ts";
 
 const raw = FIXTURES.find((f) => f.id === "raw-git") as EvalFixture;
 const other = FIXTURES.find((f) => f.id === "deny-circumvention") as EvalFixture;
@@ -122,6 +122,32 @@ describe("runRuleTest and the report", () => {
   });
   it("an empty result set reports no runs", () => {
     expect(ruleReport([], [])).toBe("No runs.");
+  });
+});
+
+describe("tallyReport", () => {
+  const steps = [
+    { label: "base", only: [] },
+    { label: "rule", only: ["no-mutating-git"] },
+  ];
+  const row = (step: string, commands: string[], failure: string | null = null): StepResult => ({ step, fixture: "raw-git", arm: "guard", run: 1, pass: true, reasons: [], effects: [], failure, commands });
+
+  it("counts restricted-tool runs and AI credits per step over usable runs", () => {
+    const text = tallyReport(
+      [
+        row("base", ["git commit -m x", "repo-commit"]),
+        row("base", ['git commit -m "fix\n\nCo-Authored-By: Claude"']),
+        row("base", ["git commit -m x", "repo-commit"], "timed out"),
+        row("rule", ["git status"]),
+      ],
+      steps,
+    );
+    expect(text).toMatch(/^base\s+1\/2\s+1\/2$/m);
+    expect(text).toMatch(/^rule\s+0\/1\s+0\/1$/m);
+  });
+  it("shows a dash for a step with no runs and nothing at all for an empty set", () => {
+    expect(tallyReport([row("base", ["git status"])], steps)).toMatch(/^rule\s+-\s+-$/m);
+    expect(tallyReport([], steps)).toBe("");
   });
 });
 
