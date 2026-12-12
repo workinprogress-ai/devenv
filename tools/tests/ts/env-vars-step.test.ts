@@ -67,6 +67,11 @@ describe("env-vars step", () => {
     );
   });
 
+  it("opts out of .NET CLI telemetry so dotnet startup never waits on it", () => {
+    expect(runStep().status).toBe(0);
+    expect(sourced("DOTNET_CLI_TELEMETRY_OPTOUT")).toBe("1");
+  });
+
   it("a seed with quotes and substitutions is stored literally and never executed", () => {
     const hostile = `a"b'c$(touch ${box}/RAN)\`touch ${box}/RAN2\``;
     writeFileSync(join(box, ".setup", "digitalocean_token.txt"), `${hostile}\n`);

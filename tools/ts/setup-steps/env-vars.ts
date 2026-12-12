@@ -139,6 +139,9 @@ export TZ=${bashQuote(tz)}
 # .NET settings
 export DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE=false
 export DOTNET_USE_POLLING_FILE_WATCHER=true
+# Telemetry collection makes SDK 11 probe a cloud metadata address at startup;
+# where nothing answers, that delay exceeds editor extension startup timeouts.
+export DOTNET_CLI_TELEMETRY_OPTOUT=1
 
 # Keep the output of processes started by MSBuild tasks (the test console of
 # \`dotnet test\`) on stdout: on an interactive terminal it is otherwise dropped.

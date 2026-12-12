@@ -11,6 +11,15 @@
 	//     https://mcr.microsoft.com/v2/devcontainers/base/manifests/bookworm
 	// and read the Docker-Content-Digest header.
 	"image": "mcr.microsoft.com/devcontainers/base:bookworm@sha256:3aacff4130e6cf04709f9cab1d7a6d3e1cc4bff6202bc61611831a18d3755673",
+	// Set on the container itself so processes that never source a shell profile
+	// get them too. The same values are generated into .runtime/env-vars.sh by
+	// tools/ts/setup-steps/env-vars.ts; keep the two in step.
+	"containerEnv": {
+		"DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE": "false",
+		"DOTNET_USE_POLLING_FILE_WATCHER": "true",
+		"DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+		"MSBUILDENSURESTDOUTFORTASKPROCESSES": "1"
+	},
     "remoteEnv": {
         //"NODE_TLS_REJECT_UNAUTHORIZED": "0",
 		"DEVCONTAINER": "true"
