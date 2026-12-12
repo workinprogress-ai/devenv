@@ -199,6 +199,19 @@ describe("copilot-guard: the setup step as a process", () => {
     expect(existsSync(w.hook)).toBe(false);
   });
 
+  it("leaves a working hook file in place when a later run finds the snapshot stale", () => {
+    const w = world();
+    freshSnapshot(w.env);
+    enable(w);
+    expect(run(w.env).status).toBe(0);
+    const installed = readFileSync(w.hook, "utf8");
+    writeFileSync(w.snapshot, "{}\n");
+    const stale = run(w.env);
+    expect(stale.status).toBe(1);
+    expect(stale.out).toContain("missing or stale tier snapshot");
+    expect(readFileSync(w.hook, "utf8")).toBe(installed);
+  });
+
   it("never overwrites or removes a file at its path that it did not write", () => {
     const w = world();
     freshSnapshot(w.env);

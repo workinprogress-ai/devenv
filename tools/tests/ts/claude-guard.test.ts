@@ -314,6 +314,19 @@ describe("claude-guard: the setup step as a process", () => {
     expect(existsSync(w.settings)).toBe(false);
   });
 
+  it("leaves a working hook in place when a later run finds the snapshot stale", () => {
+    const w = world();
+    freshSnapshot(w.env);
+    enable(w);
+    expect(run(w.env).status).toBe(0);
+    const installed = readFileSync(w.settings, "utf8");
+    writeFileSync(w.snapshot, "{}\n");
+    const stale = run(w.env);
+    expect(stale.status).toBe(1);
+    expect(stale.out).toContain("missing or stale tier snapshot");
+    expect(readFileSync(w.settings, "utf8")).toBe(installed);
+  });
+
   it("refuses a settings file it cannot edit, and leaves it byte for byte", () => {
     const w = world();
     freshSnapshot(w.env);
