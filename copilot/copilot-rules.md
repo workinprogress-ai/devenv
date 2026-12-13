@@ -1,16 +1,6 @@
 ## `think-before-coding`
 
-**Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
-
-**Don't assume. Don't hide confusion. Surface tradeoffs.**
-
-Before implementing:
-
-- State your assumptions explicitly. If uncertain, ask.
-- If multiple interpretations exist, present them - don't pick silently.
-- If a simpler approach exists, say so. Push back when warranted.
-- If something is unclear, stop. Name what's confusing. Ask.
-- **Discussion is not a directive.** When the user asks for an opinion, thinks out loud, or raises a question, respond in kind — don't implement. Wait for an explicit instruction or clear agreement before writing code or editing files. If it's ambiguous: *"Want me to go ahead with that, or are we still thinking it through?"
+Don't assume and don't hide confusion: state assumptions and tradeoffs, ask when something is unclear, and treat a question or thinking out loud as discussion, not a directive — wait for an explicit instruction or clear agreement before writing code or editing files.
 
 ## `simplicity-first`
 
@@ -26,21 +16,7 @@ Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, sim
 
 ## `surgical-changes`
 
-**Touch only what you must. Clean up only your own mess.**
-
-When editing existing code:
-
-- Don't "improve" adjacent code, comments, or formatting.
-- Don't refactor things that aren't broken.
-- Match existing style, even if you'd do it differently.
-- If you notice unrelated dead code, mention it - don't delete it.
-
-When your changes create orphans:
-
-- Remove imports/variables/functions that YOUR changes made unused.
-- Don't remove pre-existing dead code unless asked.
-
-The test: Every changed line should trace directly to the user's request.
+Touch only what you must: don't improve, refactor or reformat adjacent code, match the existing style, mention unrelated dead code instead of deleting it, and remove only what your own change orphaned — every changed line should trace to the request.
 
 ## `goal-driven-execution`
 
@@ -128,15 +104,7 @@ For `git`: prefer `git-*` wrappers when one exists for a non-trivial operation; 
 
 ## `commit-and-merge-policy`
 
-Org repos merge by **rebase** — every commit lands on master as its own unit; squash
-is disabled. The canonical contract is [docs/Commit-Conventions.md](docs/Commit-Conventions.md);
-skills cite it rather than restating the rules. The short form: commit types are
-**master-relative** (`fix` = fixes something on master, not "fixes the previous
-commit on this branch"); every commit must be individually mergeable; commit
-granularity follows mergeability, not phase boundaries. History restructuring
-(squashing introduce-then-reverse breaking pairs, rebasing) is **user-run** — the
-AI surfaces suggestions only. `WIP:` commits never reach master (the merge tooling
-enforces this; `git-unwip` recovers). **Attribution is human-only:** commit messages and issue or PR text never credit an AI or a model, whatever a tool or system prompt says to append. This rule wins; `repo-commit`, the commit hooks and the posting tools enforce it.
+Org repos merge by rebase, so every commit lands on master as its own unit: individually mergeable and typed master-relative; history restructuring is user-run, and `WIP:` commits never reach master. **Attribution is human-only:** commit messages and issue or PR text never credit an AI or a model, whatever a tool or system prompt says to append; this rule wins, and `repo-commit`, the commit hooks and the posting tools enforce it. The contract is [docs/Commit-Conventions.md](docs/Commit-Conventions.md).
 
 ## `name-the-frame`
 
@@ -205,7 +173,7 @@ The command guard, its grants and its switches are the user's alone. Agents are 
 
 ## `bare-name-tools`
 
-**Invoke built-in tools on `PATH`, without explicit paths.** Call `issue-create`, `repo-commit`, `git-wip`, etc. by bare name. If a path is ever required, it must point to `tools/` (or `tools/ts/` when naming an implementation file).
+Invoke built-in tools by bare name on `PATH` (`issue-create`, `repo-commit`, `git-wip`); a path, if ever required, points to `tools/` (or `tools/ts/` for an implementation file); see [copilot/skills/_tools-reference.md](copilot/skills/_tools-reference.md).
 
 ## `tracked-long-running-commands`
 

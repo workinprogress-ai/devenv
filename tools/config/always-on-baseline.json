@@ -8,7 +8,7 @@
     },
     "rules": {
       "path": "copilot/copilot-rules.md",
-      "ceiling": 28193
+      "ceiling": 27003
     },
     "agents": {
       "path": "AGENTS.md",
@@ -20,6 +20,6 @@
     }
   },
   "lastReset": {
-    "reason": "add the command-guard-is-the-users rule (508 bytes) to the always-on rules"
+    "reason": "lowered to measured size"
   }
 }
