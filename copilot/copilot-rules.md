@@ -201,12 +201,7 @@ If a task requires a raw mutation, show the user the exact command and ask them 
 
 ## `command-guard-is-the-users`
 
-**The command guard, its grants and its switches belong to the user alone. Agents are STRICTLY FORBIDDEN to touch any of them — no exceptions, not even once, not even "to unblock yourself".**
-
-- **Never run** `guard-grant`, `guard-unlisted` or `devenv-guard-ctl` (any flag, including `--status`'s siblings `--enable` and `--disable`), and never write, create, delete or move the guard's state files: the grant file, the unlisted setting, the opt-out file `guard-disabled`.
-- **Never route around a denial.** A guard refusal is the answer: do not retry it in another spelling (`bash -c`, a script, an interpreter, a heredoc, a path), do not look for a gap, and do not edit the hook, the engine, the snapshot or `settings.json` to get past it.
-- **What to do instead.** Use the sanctioned wrapper the denial names (run its `--help` first). For a prohibited command with no wrapper, the user may open it with `guard-grant <unit>` from their own terminal: say what you need and why, and let them decide. `devenv-guard-ctl` is the user's emergency escape hatch alone: there is never a reason to mention it, ask for it, or suggest it.
-- **Reading is fine.** Documentation, source and `guard-doctor` output may be read.
+The command guard, its grants and its switches are the user's alone. Agents are STRICTLY FORBIDDEN to run `guard-grant`, `guard-unlisted` or `devenv-guard-ctl`, to touch their state files, or to route around a denial (another spelling, a script, an edit to the hook, engine, snapshot or settings). A denial is the answer: use the wrapper it names, or, for a prohibited command with no wrapper, ask the user for a grant. Never mention, ask for or suggest `devenv-guard-ctl`.
 
 ## `bare-name-tools`
 
