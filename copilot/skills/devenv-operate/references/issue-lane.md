@@ -6,11 +6,11 @@ Two directions: **filing** issues for findings (on request), and **working** iss
 
 Operate files issues **only when the user asks** — never on its own initiative. The tooling-gap lane (a census gap filed as backlog) is the same lane with the same rules.
 
-1. **Resolve the target repo** per the [repository targeting rules](../../_shared/references/protocol-common.md#repository-targeting) — usually the repo the fix lives in (the infra or gitops anchor repo), the memory repo for knowledge/process findings. Ask when it is not obvious. Every wrapper call carries an explicit `DEVENV_REPO`.
+1. **Resolve the target repo** per the [repository targeting rules](../../_shared/references/protocol-common.md#repository-targeting) — usually the repo the fix lives in (the anchor repo for the environment's infrastructure or deploy source), the memory repo for knowledge/process findings. Ask when it is not obvious. Every wrapper call carries an explicit `DEVENV_REPO`.
 2. **Dedupe first:** `issue-search` with the finding's keywords, and check `issues.md`. An open issue that already covers the finding gets a comment, not a duplicate.
 3. **Draft the issue so a stranger can act on it** — the agent or human who resolves it was not in this session. The body is self-contained and generous:
    - **Symptom and impact:** what is wrong, since when, who or what is affected.
-   - **Environment and class:** name and the class declared in the infra repo.
+   - **Environment and class:** name and the class its declaration gives.
    - **Evidence chain:** the reproducible steps from the diagnosis, with the commands run, the outputs that mattered, and what was ruled out.
    - **Timeline:** relevant worklog and event entries, quoted.
    - **Suspected cause and suggested direction,** labelled as hypothesis or verified.
@@ -49,7 +49,7 @@ When the user asks operate to work an issue, read it (`issue-get`, `issue-commen
 | Class | Signals | Where it goes |
 |---|---|---|
 | **Live problem** | Describes current environment state that is wrong or at risk; needs diagnosis or an environment mutation now | Operate's lane — diagnosis and mutation under the matrix |
-| **Bounded IaC / code fix** | A quick, simple infrastructure-code change (terraform, manifests, pipeline config) | Operate may do it under the shared [incidental implementation protocol](../../common/references/incidental-implementation-protocol.md) — micro ceiling, supervised, handback; the user commits via `/devenv-commit`. Applying it to an environment is a mutation and runs through the matrix |
+| **Bounded IaC / code fix** | A quick, simple infrastructure-code change (infrastructure source, manifests, pipeline config) | Operate may do it under the shared [incidental implementation protocol](../../common/references/incidental-implementation-protocol.md) — micro ceiling, supervised, handback; the user commits via `/devenv-commit`. Applying it to an environment is a mutation and runs through the matrix |
 | **Plan-shaped** | Multi-concern, long-running, design decisions open, new infrastructure, more than one sitting | Route to `/devenv-plan` (and design or research first where the unknowns demand it), executed through the normal pipeline — handoff per the [Skill Handoff Protocol](../../common/references/skill-handoff-protocol.md), facts not conclusions. A plan whose phases are devops-heavy may come back to operate: see [following a plan](./run-ledger.md#following-a-plan) |
 
 Notes:

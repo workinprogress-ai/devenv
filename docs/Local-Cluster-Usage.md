@@ -12,10 +12,11 @@ devenv is **org-neutral by design**: it provides the tooling layer only.
 | Layer | Lives in | Examples |
 |---|---|---|
 | Tooling (binaries, wrappers, docs) | devenv | `install-extras kubernetes-tools` (k3d, k9s, telepresence), the `kube-*` wrapper family, this doc |
-| Cluster lifecycle scripts (create/delete with app-specific args) | app/devops repos (`devops.<app>.infra`, `template.devops.infra`) | cluster-create wrappers with the kubelet gate flag, app namespaces, pull secrets, `host.k3d.internal` wiring |
+| Cluster lifecycle and platform | the domain repo (`devops.<domain>.infra`, from `template.devops`), operated by `envctl` (`tool.envctl`) | `envctl create` / `apply` / `destroy`: the k3d cluster with the kubelet gate flag, app namespaces, pull secrets, platform releases, host backing |
+| App shape and versions | the app's gitops repo (`gitops.<app>`, from `template.gitops`) | plain manifests and `environment.json`, applied by lander and written by `srs` |
 
-If your repo has no cluster scripts yet, `template.devops.infra` is the starting
-point — do not add app-specific cluster bootstrap to devenv.
+For a new domain, start from `template.devops` — do not add app-specific
+cluster bootstrap to devenv.
 
 ## Prerequisites (host)
 
@@ -25,8 +26,8 @@ The container warns loudly at every start when it is missing, and
 host-side and one-time per machine:
 [Dev-container-environment.md — Host preparation: cpuset delegation](Dev-container-environment.md#host-preparation-cpuset-delegation-for-local-kubernetes).
 
-The one non-default create flag that matters on this stack (k3d v5.9.0 /
-k3s v1.35.x):
+The one non-default create flag that matters on this stack (`envctl` creates
+clusters with k3d 5.9 or later and a pinned k3s v1.37 image):
 
 ```bash
 k3d cluster create smoke \
@@ -34,8 +35,8 @@ k3d cluster create smoke \
 ```
 
 Without the `KubeletInUserNamespace` gate the kubelet refuses to start in the
-dev container's unprivileged-cgroup environment. A repo's cluster-create
-wrapper normally passes this flag for you.
+dev container's unprivileged-cgroup environment. `envctl create` passes this
+flag for you.
 
 ## Lifecycle
 
@@ -93,7 +94,7 @@ standard reset.
 - AI sessions doing this work end-to-end (diagnosis, class-aware mutation)
   should run via `/devenv-operate` — its toolbox (`ops-orient` for
   discovery, `command-tier` for the caution oracle, `env-scan` to check
-  that a kube context reaches the cluster its infra repo declares) is
+  that a kube context reaches the cluster its domain repo declares) is
   documented in
   [Skills.md § /devenv-operate](Skills.md#devenv-operate).
 

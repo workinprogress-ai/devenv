@@ -18,8 +18,8 @@ stays a separate file and the ledger only points at it (see
 ## Home and name
 
 - **Location:** the run's anchor repo — the repo whose state the run
-  operates on (the infra repo for an infra run, the gitops repo for a
-  deploy run) — under its `.local-artifacts/`. When no single anchor
+  operates on (the infrastructure source for an infrastructure run, the
+  deploy source for a deploy run) — under its `.local-artifacts/`. When no single anchor
   repo is identifiable, the workspace root's `.local-artifacts/` is the
   fallback. The anchor is stated in the ledger header.
 - **Name:** `run-ledger-<area>.md` — `<area>` is a stable slug for the
@@ -41,7 +41,7 @@ approved: <key1> | <key2> | ...
 
 ## Framing
 
-<objective, target environment (class from the infra declaration), issue ref if any>
+<objective, target environment (class from the target's declaration), issue ref if any>
 
 ## Plan
 
@@ -107,7 +107,7 @@ concrete commands where known>
 A run may execute a `/devenv-plan` plan — the whole plan or the phases handed to operate (see the [live-environment routing protocol](../../common/references/live-env-routing.md)). The plan is the spec and the task record; operate runs it under its own rulebook.
 
 - **Two records, two jobs.** The plan owns task state: checkboxes, acceptance criteria, phase progress — the same ledger pair and delegate keep. The run ledger owns what operate adds: the approved gated set and the action→result log. Neither duplicates the other; the ledger's Framing section carries the plan path (or issue reference) and the phases in scope.
-- **Intake before framing.** Read the plan and the phases handed over; read the memory INDEX and the environment subjects they touch; resolve each target environment's class from the infra declaration — a class the plan asserts is a claim, not a fact — and run a passing `env-scan <env> --infra <path>` (exit 0 and no `STRICTER` class warning) for each target before the first `kube-*` call (see [env-classes](./env-classes.md#the-target-app-environment-context)). A phase that is not devops-shaped, or whose objective no longer matches reality, is surfaced to the user rather than run.
+- **Intake before framing.** Read the plan and the phases handed over; read the memory INDEX and the environment subjects they touch; resolve each target environment's class from its declaration — a class the plan asserts is a claim, not a fact — and pass the [server check](./env-classes.md#the-target-app-environment-context) for each target before the first `kube-*` or `kubectl` call. A phase that is not devops-shaped, or whose objective no longer matches reality, is surfaced to the user rather than run.
 - **Plan steps are intent, not approval.** Concrete commands in the plan are drafted actions: they go through `command-tier` and `tier-gate check` like any other, and the gated set is presented for approval before execution. The user having approved the plan does not approve its dangerous actions.
 - **The matrix still governs execution form.** A plan that says "apply to production" does not override the ladder; class × risk decides direct, approve, or ladder.
 - **Per phase:** frame the phase in the ledger (a new run header per phase, or one run across contiguous phases — say which), gate, execute, log each action as it lands, then tick the phase's tasks in the plan as they are verified. Ticking tasks and adding progress notes is the whole of operate's plan edit; scope changes and re-sequencing go through `/devenv-refine-plan` with the user's agreement.

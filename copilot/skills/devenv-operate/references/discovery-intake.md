@@ -1,8 +1,9 @@
-# Discovery intake — ops-orient and the manual floor
+# Discovery intake — memory, operating facts, and the toolbox
 
-The operate skill never holds tool facts. Every tool, manifest, and
-memory location resolves at runtime. The intake has one accelerator
-and one floor.
+The operate skill holds principles, never org or tool facts. The tools,
+manifests, memory location, and the way this org deploys, targets, checks
+and diagnoses all resolve at runtime. The intake starts at the memory
+repo, which leads to everything else.
 
 ## The [ops] config anchor
 
@@ -36,32 +37,48 @@ Graduation is the reverse direction: a tool that grows heavy enough to
 warrant its own repo becomes a new spoke in `tool_repos` (a reviewed
 association change).
 
-## The accelerator: ops-orient
+## Operating facts the memory repo provides
 
-`ops-orient` reads `[ops]` + every associated repo's `.devenv/manifest.yaml`
-and emits the toolbox map: JSON + human summary table. The map annotates
-the full caution answer per entry — tier, provenance/layer (org | builtin |
-curated | repo name), license, route, egress — plus purpose, doc pointer,
-and association state.
+The memory repo is the hub, and its presence is invariant: if the clone
+is missing, stop (🛑) and ask the user to clone it. Its
+`Agent-Instructions.md` says where each fact below is recorded and its
+`INDEX.md` links the entries. An entry states the fact briefly and points
+to the owning repo's recipe or reference doc; follow the pointer before
+acting.
 
-If `ops-orient` is absent (not built, not on PATH), fall back to the
-manual protocol — do not stop.
+| Fact | What it must answer | While it is missing |
+|---|---|---|
+| **Targets and classes** | how a target is named; which reviewed declarations give its class, kube context and API server | every target is undeclared: discovery only, no cluster call, no mutation |
+| **Server check** | the command that proves a context reaches the declared server, what counts as passing, and what it does not check | no `kube-*` or `kubectl` call |
+| **Deploy path** | how desired state is changed, previewed, applied and rolled back; where the outcome is read; what else (config, infrastructure) is delivered separately | no lower or upper mutation |
+| **Manual-action gates** | how the deploy path declares them, where their instructions are, how one is acknowledged | a refused deploy goes to the user; nothing is acknowledged |
+| **Diagnosis order** | where the deploy system reports status, where its logs are, then the workload and observability surfaces | diagnose from the `kube-*` inventory and report the gap |
+| **Drift** | how out-of-band changes show, whether anything reverts them, how they are resolved or adopted | assume nothing reverts them; report, and do not correct without approval |
+| **Toolbox** | which tool serves which job, including any orientation accelerator and sanctioned substitutes | the manual protocol below |
 
-## The floor: manual protocol
+A missing, stale or contradicted fact fails closed: verify it against the
+owning repo's docs, or treat it as missing. Surface the gap and propose
+the entry (the memory write rules apply). Never fill a gap from general
+knowledge of some tool, or from what another org does.
+
+## Reading the toolbox
 
 1. `config-read ops memory_repo` / `config-read ops tool_repos`
-2. For each repo in `tool_repos`: read `repos/<repo>/.devenv/manifest.yaml`
+2. Read the memory repo's `INDEX.md` and `Agent-Instructions.md`, then
+   the operating-fact entries they lead to
+3. For each repo in `tool_repos`: read `repos/<repo>/.devenv/manifest.yaml`
    (name, purpose, doc, executables with tiers)
-3. The caution vocabulary is available without any repo: the builtin and
+4. The caution vocabulary is available without any repo: the builtin and
    curated descriptor files + `command-tier` are workspace-native
 
-The floor produces the same knowledge the accelerator emits — slower,
-never stale.
+If the toolbox fact names an orientation accelerator that emits this map,
+run it in place of step 3 once its tier resolves. If it is absent, the
+manual steps produce the same knowledge; do not stop.
 
 ## What the intake feeds
 
 - **Session orientation**: what tools exist, what they do, what caution
-  each carries — the map is the toolbox state.
+  each carries, and how this org operates.
 - **Memory reconciliation**: memory's accumulated tool knowledge
   (behaviors, quirks, gaps) is cross-checked against the scan; a
   disagreement is the contradiction trigger — refresh memory from
@@ -74,32 +91,27 @@ never stale.
 
 The memory repo (the `[ops] memory_repo` target) is the agent's own
 **dedicated repo** — an `agent.*`-class repository, per org, carrying
-the database (`agent/` — INDEX, environments, worklogs, events,
-tools, topology, pipelines, tooling-gaps). The intake resolves the
-memory repo once and reads its INDEX. The memory repo holds no
-environment configuration and no tool reads it: class and context come
-from the app's infra repo (below). See [memory.md](./memory.md) for the
-taxonomy and the write rules.
+the database under `agent/`. The memory repo holds no environment
+configuration and no tool reads it to decide what to do: class, context
+and server come from the declarations themselves (below). See
+[memory.md](./memory.md) for the taxonomy and the write rules.
 
-## Infra declarations (env classes)
+## Deployment declarations (env classes)
 
-Environment classes resolve from the app's infra repo — `envs/<env>/instance.yaml`
-names the cluster and `clusters/<name>.yaml` declares its class, kube
-context and API server — the authoritative class source, never eyeballed,
-never assumed from cluster-name heuristics, never read from the memory
-repo. A deployment with no declaration is unknown: nothing mutates until
-the declaration is added to the infra repo (see
-[env-classes.md](./env-classes.md)).
+The targets fact says where the declarations live and how they are laid
+out. The declarations are the authoritative class source — never
+eyeballed, never assumed from cluster-name heuristics, never taken from a
+memory note. A target they do not declare is unknown: nothing mutates
+until it is declared (see [env-classes.md](./env-classes.md)).
 
 ## The target and the guard (intake outputs)
 
-- **App and environment.** `ops-orient` lists the apps the cloned repos
-  declare (each infra repo's `app.yaml`); on the manual floor, read each
-  cloned infra repo's `app.yaml` yourself. The session coordination file
-  records the app, the environment, and the infra repo path, and every
-  app-targeting call passes `--infra <path>` (see
+- **Target.** The app and environment (or cluster, for platform work) as
+  the targets fact names them. The session coordination file records the
+  target and the declarations it resolved from, and every targeting call
+  passes it explicitly (see
   [env-classes.md](./env-classes.md#the-target-app-environment-context)).
-  Several apps and no stated target: ask which one, never pick.
+  Several candidates and no stated target: ask which one, never pick.
 - **Guard state.** The 🧠 bootup states whether the command guard is
   installed (the rule and its file checks live in
   [env-classes.md](./env-classes.md#preconditions)), asks the user to

@@ -1,9 +1,11 @@
 # Environment classes and the mutation matrix
 
-Env-class awareness is declaration-driven: the app's infra repo declares
-each environment's cluster, and the cluster's declared class is the
-authoritative class source. The class determines the mutation policy —
-never the reverse, never assumed.
+Env-class awareness is declaration-driven: a reviewed declaration puts
+each target on a cluster with a class, a kube context and an API server,
+and that declared class is the authoritative class source. Where the
+declarations live is the org's [targets fact](./discovery-intake.md#operating-facts-the-memory-repo-provides).
+The class determines the mutation policy — never the reverse, never
+assumed.
 
 ## The classes
 
@@ -13,84 +15,80 @@ never the reverse, never assumed.
 | lower (staging) | shared pre-production state |
 | upper (production) | customer-impacting state |
 
-Class resolution: read the environment's declaration in the app's infra
-repo — `envs/<env>/instance.yaml` names its cluster, and
-`clusters/<name>.yaml` declares that cluster's `class`, `kubecontext` and
-API server. The class lives on the cluster, so every environment on a
-cluster shares it. **No declaration → the deployment is unknown** — the
-unknown lane is a discovery flow, not a mutation lane: refuse the
-mutation and say that the environment must be declared in the infra repo
-(a reviewed change to that repo, never something the agent writes to
-make a call fit). Class never comes from cluster-name heuristics or
-vibes; `env-scan`'s deterministic reading of a context name is only a
-cross-check against the declaration.
+Class resolution follows the declarations from the target to its declared
+class. **No declaration → the deployment is unknown** — the unknown lane
+is a discovery flow, not a mutation lane: refuse the mutation and say
+that the target must be declared first (a reviewed change to the repo that
+owns the declarations, never something the agent writes to make a call
+fit). Class never comes from a memory note, cluster-name heuristics or
+vibes; a reading of a context name is only a cross-check against the
+declaration.
 
 ## The target: app, environment, context
 
 A session's target is an **app** plus an **environment**, and the
 declaration key is both: the same environment name under two apps is two
-declarations with possibly different classes.
+declarations with possibly different classes. Platform work targets a
+**cluster** instead.
 
-- **The app's handle is its infra repo**, passed explicitly as
-  `--infra <path>` to every tool that targets an app (`srs`, `envctl`,
-  `env-scan`, `obs-logs`). The infra repo's `app.yaml` names the app and
-  its sibling roots. There is no default app and no ambient target:
-  precedence is flag, then `app.yaml`, then a loud refusal — never an
-  environment variable. The intake lists the declared apps (`ops-orient`)
-  and the session records the one it works on.
+- **Targets are passed explicitly** in the form the targets fact and the
+  tool's own `--help` give, never inherited from ambient state (an
+  environment variable, the working directory, the active context). The
+  intake lists the candidates and the session records the one it works on.
 - **The environment resolves to a kube context through the cluster
-  declaration.** Every `kube-*` call carries `--context <kubecontext>`
-  from the cluster's declaration, every time, placed first — before the
-  resource word and before any forwarded kubectl arguments (a later
-  `--context` in `kube-pod-exec` or `kube-pod-console` goes to the in-pod
-  command and kubectl silently uses the ambient context); the active
-  kubeconfig context is never the target. An environment with no
-  declared cluster, or a cluster the infra repo does not declare, refuses
-  the call (🛑, undeclared — the declaration is added to the infra repo
-  first).
+  declaration.** Every `kube-*` and `kubectl` call carries
+  `--context <kubecontext>` from the cluster's declaration, every time,
+  placed first — before the resource word and before any forwarded kubectl
+  arguments (a later `--context` in `kube-pod-exec` or `kube-pod-console`
+  goes to the in-pod command and kubectl silently uses the ambient context);
+  the active kubeconfig context is never the target. A target with no
+  declaration, or one naming an undeclared cluster, refuses the call (🛑,
+  undeclared — the declaration is added first).
 - **A context name is only a label until it is checked.** The same name
   can point at different servers on different machines, and the `kube-*`
-  wrappers do not check it. A passing `env-scan <env> --infra <path>` is a
-  hard precondition of the first `kube-*` call of a session against an
-  environment, and again after any change of target: without one this
-  session for this target, the `kube-*` call does not run (🛑). It proves
-  the declared context reaches the cluster's declared server. It checks
-  only the context the declaration names: a different context passed to a
-  `kube-*` wrapper (or to `env-scan --context`) is a change of target and
-  needs its own passing `env-scan` with that same `--context`. "Passing" means
-  exit 0 and no `STRICTER` class warning in its output: a warning that the name
-  reads stricter than the declaration exits 0 but is a stop, not a pass. A change to
-  the kubeconfig itself (a `kubectl config set-cluster` or `set-context`,
-  a different `KUBECONFIG`, a VPN or telepresence swap) is also a change of
-  target: the same context name may now reach another server, so the earlier
-  pass proves nothing and the check runs again before the next `kube-*` call. A refusal
-  stops the session from acting on that cluster (🛑). `srs` and `envctl`
-  run the same check themselves; the wrappers' gap is a known limit,
-  which this step closes.
-- **A class warning from `env-scan` is a stop when the name reads
-  stricter.** The classes run `local` < `lower` < `upper`, least to most
-  protective. `env-scan` warns when the context name reads as a different
-  class than the declaration, and its message says which side is stricter.
-  A name that matches no class rule is not a confirmation of the declared
-  class; it only means the check had nothing to compare. When the name suggests a *stricter* class
-  than the declared one (a `prod`-shaped context declared `lower` or
-  `local`), stop (🛑) and ask the user: the declaration may be wrong, and
-  no mutation proceeds under the declared class until the user confirms
-  the class. When the declaration is the stricter one, note the warning
-  and proceed under the declared class. The class is never lowered on the
-  strength of a context name.
-- **Read declarations from reviewed state.** `--infra` is a working tree,
-  so it can hold an unmerged edit, and `env-scan` does not check which
-  branch is checked out or whether the tree is dirty. Point it at a checkout of the infra
-  repo's default branch; a local branch that edits `clusters/*.yaml` or
-  `envs/` is not a trustworthy class source until merged.
+  wrappers do not check it. A passing **server check** — the command the
+  org's [server check fact](./discovery-intake.md#operating-facts-the-memory-repo-provides)
+  names — for the target is a hard precondition of the first `kube-*` or
+  `kubectl` call of a session against an environment, and again after any
+  change of target: without one this session for this target, the call does
+  not run (🛑), and with no such check on record no cluster call runs at
+  all. It proves the declared context reaches the cluster's declared
+  server. It checks only the context it was run with: a different context
+  passed to a `kube-*` wrapper (or to the check) is a change of target and
+  needs its own passing check with that same context. "Passing" means the
+  server comparison succeeded and nothing warns that the context name reads
+  as a stricter class than declared: such a warning is a stop, not a pass,
+  whatever the exit code. A check that also reports health distinguishes
+  the two: degraded health on a context that passed the server comparison
+  is diagnosis evidence, not a failed check — read the report to see which
+  of the two a non-zero exit means. A change to the kubeconfig itself (a
+  `kubectl config set-cluster` or `set-context`, a different `KUBECONFIG`,
+  a VPN or traffic-proxy swap) is also a change of target: the same context
+  name may now reach another server, so the earlier pass proves nothing and
+  the check runs again. A refusal stops the session from acting on that
+  cluster (🛑). Other tools may run their own check; that never substitutes
+  for this one before a `kube-*` or `kubectl` call.
+- **A class mismatch is a stop when the name reads stricter.** The classes
+  run `local` < `lower` < `upper`, least to most protective. When the
+  context name reads as a *stricter* class than the declared one (a
+  `prod`-shaped context declared `lower` or `local`), whether the server
+  check warns or you notice it, stop (🛑) and ask the user: the declaration
+  may be wrong, and no mutation proceeds under the declared class until the
+  user confirms the class. When the declaration is the stricter one, note
+  it and proceed under the declared class. A name that says nothing about
+  class confirms nothing. The class is never lowered on the strength of a
+  context name.
+- **Read declarations from reviewed state.** A checkout is a working tree,
+  so it can hold unmerged edits; do not assume any tool checks which branch
+  is checked out or whether the tree is dirty. Use checkouts of the default
+  branch; a local branch that edits the declarations is not a trustworthy
+  class source until merged.
 - **An agent never ends a user's own sessions to make a call fit.** A
-  refusal that names a quit-and-retry step (a `telepresence` daemon
+  refusal that names a quit-and-retry step (a traffic-proxy session
   connected elsewhere, for example) is the user's call to make: print the
   step, do not run it.
-- **Images change through `srs` only** (`deploy` / `reset`). A wrapper
-  that edits a running workload's image directly does not exist: that is
-  drift by construction.
+- **Images change through the deploy path only.** Editing a running
+  workload's image directly is drift by construction.
 
 ## The mutation matrix
 
@@ -154,7 +152,7 @@ movement; this governs **what crosses into the transcript**.
 **A change of target re-opens class resolution.** Switching the app, the
 environment, or the `--context` re-targets every subsequent command: the
 class resolved at intake is stale the moment the target changes.
-Re-resolve the class from the infra declaration before any mutation after a
+Re-resolve the class from the declarations before any mutation after a
 change — a local-class ruling never authorizes a mutation against a
 different deployment. `kube-set-context` is not a targeting mechanism
 here: it rewrites the user's kubeconfig (declared mutating) and leaves

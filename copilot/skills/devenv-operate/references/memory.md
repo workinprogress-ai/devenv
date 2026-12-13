@@ -38,7 +38,7 @@ materialized per org from `template.agent`, resolved from `[ops]`
 memory_repo — one pointer resolves the database and the event stream;
 never named in this file). It is memory only: it holds no environment
 configuration, and no tool reads it — an environment's class, context and
-server are declared in the app's infra repo. The user commits it through
+server are declared in the repos that own them. The user commits it through
 the PR lane; the local home is the skill's private scratchpad by
 design.
 
@@ -90,7 +90,7 @@ conflict is surfaced to the user — structure defers, safety never.
     events/<yyyy-mm>.md               the event stream — append-only
                                       (timestamp, environment|shared,
                                       kind, source, summary, evidence)
-    environments/<env>.md             per-env facts, quirks, deep history
+    environments/<app>/<env>.md       per-env facts, quirks, deep history
     decisions.md + decisions/         the durable why-log — index
                                       rows always (id, date, ruling,
                                       rationale, status);
@@ -122,7 +122,7 @@ conflict is surfaced to the user — structure defers, safety never.
   shared-infrastructure and cross-cutting work appends to the same
   chronological log, tagged `shared`. Never rewrite entries; new
   outcomes append. The per-environment deep view lives in
-  `environments/<env>.md`.
+  `environments/<app>/<env>.md`.
 - **Events carry an environment field with a `shared` category** for
   non-environment events (org-level deploys, shared-infra incidents).
   Kind: deploy / incident / drift / mutation /

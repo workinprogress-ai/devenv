@@ -7,8 +7,10 @@ this org") and the update session ("what changed since last time").
 
 **Triggers:** "explore the environments", "build the ops knowledge
 base", "update the ops knowledge", "explore this environment", "what's
-changed in the environments", or an environment the infra repo does not
-declare yet, whose discovery would benefit from full context.
+changed in the environments", or a target no declaration covers
+yet, whose discovery would benefit from full context. Exploration is
+also how missing [operating facts](./discovery-intake.md#operating-facts-the-memory-repo-provides)
+get found and recorded.
 
 ## The contract
 
@@ -20,8 +22,9 @@ declare yet, whose discovery would benefit from full context.
   per-call approval — the `kube-*` read family, the raw `kubectl`
   read grammar, `terraform-plan`, repo archaeology (`git log/show`,
   pipeline status and history), file reads across every cloned repo,
-  `ops-orient`, `env-scan` (read-only; every app-targeting call passes
-  `--infra`), web lookups for upstream documentation. The mutation matrix's read-only row: direct, in bulk.
+  the toolbox's read-only orientation and check tools (every targeting
+  call names its target, see
+  [env-classes](./env-classes.md#the-target-app-environment-context)), web lookups for upstream documentation. The mutation matrix's read-only row: direct, in bulk.
 - **Write latitude (the exploration ruling)**: database writes are
   un-gated during exploration — memory writes, INDEX updates,
   worklog appends. The user
@@ -54,7 +57,7 @@ writes into it:
   line per subject: staleness flag, link, one-phrase summary.
   Exploration keeps it current as subjects are touched; the durable
   breadcrumb layer (this session's trail lives in the session ledger).
-- **`environments/<env>.md`** — per-environment facts: class, backend,
+- **`environments/<app>/<env>.md`** — per-environment facts: class, backend,
   services, quirks, the interview answers. Plus the worklog (append-
   only entries) when the session *does* things, not just learns them.
 - **`topology.md` / `tools/<tool>.md` / `pipelines.md`** — the cross-
@@ -78,7 +81,7 @@ landing place):
 |------|--------|-----------|-------|
 | repos swept / which | explored / partial / unexplored | high / medium / low | what was found |
 | clusters inventoried / which | … | … | … |
-| terraform surface | … | … | … |
+| infrastructure code | … | … | … |
 | pipelines | … | … | … |
 | interviews held | … | … | open questions parked |
 
