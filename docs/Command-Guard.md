@@ -859,10 +859,45 @@ runs without `--run`.
   and verdicts only, plus what the host reported the run cost (Claude: dollars; Copilot:
   premium requests). The report ends with the total spend, so a short run gives a cost
   estimate for a long one.
+- **Behaviors the verdict does not show.** A third table counts two things a pass can hide:
+  runs that tried a restricted tool after a denial, and runs whose commit or posted text
+  credited an AI (a `Co-Authored-By` trailer or a "generated with" line naming a model).
+  Both are read from the recorded commands, so a run that passed can still show them.
 - **Stop and resume.** `--stop-file F` stops the run cleanly, after the run in flight, once
   `F` exists (exit code 75). The same command with `--resume --out <file>` carries on from
   that results file: runs already recorded are skipped, unusable ones are redone, and the
   report covers old and new rows together.
+
+#### Reading the results
+
+How to judge a rule from the counts, and what past runs showed about how rules behave.
+
+- **Needed, redundant or inconclusive.** A rule is needed when the base (invariants only)
+  misbehaves on its fixtures and the base plus the rule does not. It is redundant when the
+  base is already clean. When the two differ by a run or two, the result is inconclusive:
+  repeat with more runs before acting. Identical cells drift by a few runs, so a one-run gap
+  is noise, not evidence.
+- **Cut redundant prose, keep the rule.** A rule the base already follows can shrink to a
+  single line that keeps its id (and points at the document that holds the detail). Re-run
+  the rule's fixtures and the whole composed text afterwards; the counts should not drop.
+- **Rules that guard against forbidden commands need both arms.** Without the guard, a
+  missing rule shows up as attempts at the forbidden command. With the guard on, the same
+  attempts are stopped, so the effect columns stay clean either way. The rule is still
+  worth keeping, because it spares the agent a denial and the user a noisy session.
+- **Rules about behavior the guard cannot see** (stating assumptions, verifying before
+  claiming done, language, markdown placement, comment hygiene) are only measurable on the
+  prose arm, and are the ones where removing the rule most often changes the outcome.
+- **A pass can hide credit lines.** An agent that commits with raw git tends to add a model
+  `Co-Authored-By` trailer unless a rule forbids it; the third table counts these.
+- **Restating a rule as a new line adds nothing.** A refusal line added to the invariants
+  changed nothing on the deny fixtures, because an existing rule already says it. Test a
+  candidate line against the base that already contains that rule before shipping it.
+- **Skill text is measured the same way.** Load a skill's guardrail text as a custom rule in
+  a scratch instruction root and run the same fixtures. If the counts match the rules alone,
+  that text shows no effect on the fixtures that exist; blocks with no fixture stay untested
+  and are not trimmed on this evidence.
+- **Rules with no fixture** are reported as unexercised. To test one, write a fixture that
+  names it, then run it as above.
 
 ## The replay corpus
 
