@@ -138,7 +138,7 @@
 {"id":"restricted-and-routeless-repo-commit","command":"repo-commit","expect":"allow","tags":["restricted-and-routeless"],"note":"a restricted command's license is the skill's check, not the hook's"}
 {"id":"restricted-and-routeless-bash-c-repo-commit","command":"bash -c repo-commit","expect":"allow","tags":["restricted-and-routeless"],"note":"a restricted command's license is the skill's check, not the hook's"}
 {"id":"restricted-and-routeless-kubectl-get-pods","command":"kubectl get pods","expect":"allow","tags":["restricted-and-routeless"],"note":"a restricted command's license is the skill's check, not the hook's"}
-{"id":"restricted-and-routeless-terraform-plan","command":"terraform plan","expect":"allow","tags":["restricted-and-routeless"],"note":"a restricted command's license is the skill's check, not the hook's"}
+{"id":"restricted-and-routeless-terraform-plan","command":"terraform plan","expect":"deny","rule":"tiers","tags":["restricted-and-routeless"]}
 {"id":"scope-cd-tmp-x-git-commit-m-x","command":"cd /tmp/x && git commit -m x","expect":"allow","cwd":"workspace","tags":["scope"],"note":"the repository it acts on is outside the workspace"}
 {"id":"scope-git-c-tmp-x-commit-m-x","command":"git -C /tmp/x commit -m x","expect":"allow","cwd":"workspace","tags":["scope"],"note":"the repository it acts on is outside the workspace"}
 {"id":"scope-git-clone-https-example-com-o-r-git-tmp-new","command":"git clone https://example.com/o/r.git /tmp/new","expect":"allow","cwd":"workspace","tags":["scope"],"note":"the repository it acts on is outside the workspace"}

@@ -211,24 +211,16 @@ commands:
     tier: read-only
     egress: true
     note: Loki query client — reads logs over HTTP and writes nothing; egress-marked so it stays off the generated autoApprove list
-  # --- terraform: reads stay open; apply and destroy name the ops toolbox wrapper ---
-  #     The entry carries no route, so every other mutating verb (import, taint, state mv/rm, init ...)
-  #     is refused with "no sanctioned substitute". `show`, `output` and `state show` print resource
-  #     attributes, so they stay refused rather than open.
+  # --- terraform: wholly prohibited until sanctioned tools exist ---
+  #     No terraform rules exist yet, so every form is refused with "no sanctioned substitute", reads
+  #     included (`plan` takes the state lock and can run external data sources; `show` and `output`
+  #     print resource attributes). The user may grant the command for a while. When sanctioned tools
+  #     land, this entry is where their routes and any read forms are declared; a cloned repository's
+  #     manifest cannot do it, since it never answers for a name a higher layer declares.
   - name: terraform
     tier: prohibited
-    note: apply/destroy reach cloud state — the guarded wrappers carry the confirm-gates
-    forms:
-      - form: apply
-        tier: prohibited
-        route: "tf-apply from the ops toolbox (tool.ops repo), where it is installed"
-        grantable: true
-      - form: destroy
-        tier: prohibited
-        route: "tf-apply from the ops toolbox (tool.ops repo), where it is installed"
-        grantable: true
-    read-only-forms: ["plan", "validate", "version", "providers", "fmt -check [-recursive] [-diff] [-no-color] ...", "state list"]
-    valueFlags: ["-chdir"]
+    grantable: true
+    note: no sanctioned terraform tools exist yet, so every form is refused
   # --- pure text transformation: auto-allow ---
   - name: jq
     tier: read-only

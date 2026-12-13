@@ -429,31 +429,15 @@ describe("guard/rules-tiers: kubectl routes per form", () => {
 });
 
 describe("guard/rules-tiers: terraform and helm", () => {
-  it("terraform apply and destroy name the ops toolbox wrapper, carry no phase reference and are grantable per form", () => {
-    for (const c of ["terraform apply", "terraform -chdir=infra apply -auto-approve", "terraform destroy"]) {
-      const v = verdict(c);
-      expect(v.denied, c).toBe(true);
-      expect(v.reason, c).toContain("Sanctioned route: tf-apply from the ops toolbox");
-      expect(v.reason, c).not.toMatch(/phase/i);
-      expect(v.reason, c).toContain(`guard-grant terraform ${c.includes("destroy") ? "destroy" : "apply"} (`);
-    }
-  });
-
-  it("terraform verbs with no wrapper say there is no sanctioned substitute", () => {
-    for (const c of ["terraform import a.b id", "terraform taint a.b", "terraform state rm a.b", "terraform init", "terraform show", "terraform output"]) {
+  it("every terraform form is refused with no route, no phase reference and a grant line for the whole command", () => {
+    for (const c of ["terraform apply", "terraform -chdir=infra apply -auto-approve", "terraform destroy", "terraform plan", "terraform validate", "terraform version", "terraform providers", "terraform fmt -check", "terraform state list", "terraform import a.b id", "terraform show", "terraform output", "terraform init"]) {
       const v = verdict(c);
       expect(v.denied, c).toBe(true);
       expect(v.reason, c).toContain("no sanctioned substitute");
-      expect(v.reason, c).not.toContain("terraform-plan");
+      expect(v.reason, c).not.toContain("Sanctioned route");
+      expect(v.reason, c).not.toMatch(/phase|tf-apply/i);
+      expect(v.reason, c).toContain("guard-grant terraform (");
     }
-  });
-
-  it("terraform reads are allowed", () => {
-    for (const c of ["terraform plan", "terraform validate", "terraform version", "terraform providers", "terraform fmt -check", "terraform fmt -check -recursive", "terraform state list"]) {
-      expect(verdict(c).denied, c).toBe(false);
-    }
-    expect(verdict("terraform fmt").denied).toBe(true);
-    expect(verdict("terraform state mv a b").denied).toBe(true);
   });
 
   it("helm install, upgrade, uninstall and rollback are refused for the form, with no route and a grant line for it", () => {

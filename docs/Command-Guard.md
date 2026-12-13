@@ -246,7 +246,10 @@ stays the gate for the rest.
   `kube-pod-restart`, `rollout undo` to `kube-rollout-undo`, `delete pod` to
   `kube-pod-delete`, `exec`, `port-forward`, `config`) and open read forms (`get`, `describe`,
   `logs`, `top`, `events`, `rollout status`, `rollout history`, `version`, `api-resources`,
-  `api-versions`, `explain`, `cluster-info`, `auth can-i`). The entry itself has no route, so
+  `api-versions`, `explain`, `cluster-info`, `auth can-i`). `terraform` is wholly `prohibited`
+  (grantable, no route, no read forms) until sanctioned tools exist; they declare their routes
+  by changing that curated entry, since a cloned repository's manifest never answers for a name
+  a higher layer declares. The `kubectl` entry itself has no route, so
   a verb with no wrapper (`apply`, `patch`, `drain`) is refused with "no sanctioned
   substitute" rather than a route that does not cover it. Forms match literal words, so
   `kubectl delete pod/x` misses the `delete pod` form and gets that no-route refusal; a
