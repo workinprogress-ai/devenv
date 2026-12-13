@@ -10,7 +10,7 @@
 //   tool's oracle), debug/client.rest.json with the baseline endpoints,
 //   and per-service debug jsons.
 // - seedDefaultEnv(): the shared switch file with CONFIG_FOLDER.
-// - seedDevopsRepo(): a fake devops.<app>.infra clone carrying
+// - seedGitopsRepo(): a fake gitops.<app> clone carrying
 //   debug-ports.yaml (the master list).
 // - seedDevenvConfig(): optional [debug] section with custom templates.
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -87,9 +87,9 @@ function seedDefaultEnv(activeApp: string | null): string {
   return file;
 }
 
-// A fake devops clone carrying the master list.
-function seedDevopsRepo(app: string, ports: Record<string, number> = FIXTURE_PORTS): string {
-  const repo = join(TMP, "root", "repos", `devops.${app}.infra`);
+// A fake gitops clone carrying the master list.
+function seedGitopsRepo(app: string, ports: Record<string, number> = FIXTURE_PORTS): string {
+  const repo = join(TMP, "root", "repos", `gitops.${app}`);
   mkdirSync(repo, { recursive: true });
   const lines = [
     "# Debug ports: the master list",
@@ -116,7 +116,7 @@ describe("scripts/debug-point-services", () => {
 
   it("fixture smoke: seeded files exist and parse", () => {
     seedDevenvConfig();
-    seedDevopsRepo("reqord");
+    seedGitopsRepo("reqord");
     const app = seedSyncedApp("reqord");
     seedDefaultEnv("reqord");
     expect(existsSync(join(app, "info.txt"))).toBe(true);
@@ -124,13 +124,13 @@ describe("scripts/debug-point-services", () => {
       Endpoints: Record<string, string>;
     };
     expect(Object.keys(parsed.Endpoints)).toEqual(Object.keys(BASELINE_ENDPOINTS));
-    expect(existsSync(join(TMP, "root", "repos", "devops.reqord.infra", "debug-ports.yaml"))).toBe(true);
+    expect(existsSync(join(TMP, "root", "repos", "gitops.reqord", "debug-ports.yaml"))).toBe(true);
   });
 
   // A fully-seeded, ready-to-redirect fixture.
   function ready(): { app: string; file: string } {
     seedDevenvConfig();
-    seedDevopsRepo("reqord");
+    seedGitopsRepo("reqord");
     const app = seedSyncedApp("reqord");
     seedDefaultEnv("reqord");
     return { app, file: join(app, "debug", "client.rest.json") };
@@ -243,7 +243,7 @@ describe("scripts/debug-point-services", () => {
 
     it("warns when snapshotting locally-edited content", () => {
       seedDevenvConfig();
-      seedDevopsRepo("reqord");
+      seedGitopsRepo("reqord");
       const app = seedSyncedApp("reqord");
       seedDefaultEnv("reqord");
       const file = join(app, "debug", "client.rest.json");
@@ -284,7 +284,7 @@ describe("scripts/debug-point-services", () => {
   describe("refusal ladder", () => {
     it("refuses when no default.env exists (nothing synced)", () => {
       seedDevenvConfig();
-      seedDevopsRepo("reqord");
+      seedGitopsRepo("reqord");
       const r = runToolHere(["reqord.audit"]);
       expect(r.status).toBe(2);
       expect(r.out).toContain("no app config has been synced");
@@ -292,7 +292,7 @@ describe("scripts/debug-point-services", () => {
 
     it("refuses when CONFIG_FOLDER targets a folder without info.txt (foreign)", () => {
       seedDevenvConfig();
-      seedDevopsRepo("reqord");
+      seedGitopsRepo("reqord");
       const servicesRoot = join(TMP, "root", ".debug", "services-config");
       mkdirSync(join(servicesRoot, "not-synced", "debug"), { recursive: true });
       writeFileSync(join(servicesRoot, "not-synced", "debug", "client.rest.json"), "{}\n");
@@ -302,9 +302,9 @@ describe("scripts/debug-point-services", () => {
       expect(r.out).toContain("not a synced app config");
     });
 
-    it("refuses when the devops clone is missing, pointing at the clone or override", () => {
+    it("refuses when the gitops clone is missing, pointing at the clone or override", () => {
       seedDevenvConfig();
-      // No devops repo seeded.
+      // No gitops repo seeded.
       const app = seedSyncedApp("reqord");
       seedDefaultEnv("reqord");
       void app;
@@ -320,7 +320,7 @@ describe("scripts/debug-point-services", () => {
       seedDevenvConfig();
       seedSyncedApp("reqord");
       seedDefaultEnv("reqord");
-      // No devops repo seeded — the override alone must carry the run.
+      // No gitops repo seeded — the override alone must carry the run.
       const custom = join(TMP, "ports.yaml");
       writeFileSync(custom, "ports:\n  reqord.audit: 6001\n");
       const r = runToolHere(["reqord.audit"], { DEBUG_PORTS_FILE: custom });
@@ -329,8 +329,8 @@ describe("scripts/debug-point-services", () => {
       expect(endpointsOf(file)["reqord.audit"]).toBe("http://localhost:6001/");
     });
 
-    it("a custom devops_repo_template resolves the clone", () => {
-      seedDevenvConfig("[debug]\ndevops_repo_template=infra.{app}\n");
+    it("a custom gitops_repo_template resolves the clone", () => {
+      seedDevenvConfig("[debug]\ngitops_repo_template=infra.{app}\n");
       const repo = join(TMP, "root", "repos", "infra.reqord");
       mkdirSync(repo, { recursive: true });
       writeFileSync(join(repo, "debug-ports.yaml"), "ports:\n  reqord.audit: 5501\n");
@@ -402,7 +402,7 @@ describe("scripts/debug-point-services", () => {
 
     it("a non-integer port in the master list refuses at load", () => {
       seedDevenvConfig();
-      seedDevopsRepo("reqord", { "reqord.audit": Number.NaN } as Record<string, number>);
+      seedGitopsRepo("reqord", { "reqord.audit": Number.NaN } as Record<string, number>);
       seedSyncedApp("reqord");
       seedDefaultEnv("reqord");
       const r = runToolHere(["reqord.audit"]);
@@ -414,7 +414,7 @@ describe("scripts/debug-point-services", () => {
       seedDevenvConfig();
       // A hostile string value — js-yaml yields it raw; validation must
       // refuse before any shell interpolation.
-      seedDevopsRepo("reqord", { "reqord.audit": 70000 });
+      seedGitopsRepo("reqord", { "reqord.audit": 70000 });
       seedSyncedApp("reqord");
       seedDefaultEnv("reqord");
       const r = runToolHere(["reqord.audit"]);
@@ -424,7 +424,7 @@ describe("scripts/debug-point-services", () => {
 
     it("a master-list key absent from the synced file refuses (no lying success)", () => {
       seedDevenvConfig();
-      seedDevopsRepo("reqord", { ...FIXTURE_PORTS, "reqord.specifications": 5504 });
+      seedGitopsRepo("reqord", { ...FIXTURE_PORTS, "reqord.specifications": 5504 });
       const app = seedSyncedApp("reqord");
       seedDefaultEnv("reqord");
       void app;
@@ -442,9 +442,9 @@ describe("scripts/debug-point-services", () => {
       expect(after["Version"]).toBe(3);
     });
 
-    it("status works without the devops clone (report, not gated)", () => {
+    it("status works without the gitops clone (report, not gated)", () => {
       seedDevenvConfig();
-      // No devops repo seeded at all.
+      // No gitops repo seeded at all.
       seedSyncedApp("reqord");
       seedDefaultEnv("reqord");
       const r = runToolHere(["status"]);
@@ -452,9 +452,9 @@ describe("scripts/debug-point-services", () => {
       expect(r.out).toContain("No redirects");
     });
 
-    it("reset works without the devops clone (snapshot, not gated)", () => {
+    it("reset works without the gitops clone (snapshot, not gated)", () => {
       seedDevenvConfig();
-      // No devops repo — but the snapshot was taken under DEBUG_PORTS_FILE
+      // No gitops repo — but the snapshot was taken under DEBUG_PORTS_FILE
       // in a prior run; restore must not need the clone.
       const custom = join(TMP, "ports.yaml");
       writeFileSync(custom, `ports:\n  reqord.audit: ${FIXTURE_PORTS["reqord.audit"]}\n`);
@@ -477,8 +477,8 @@ describe("scripts/debug-point-services", () => {
     });
 
     it("an empty template value falls back to the default (C6)", () => {
-      seedDevenvConfig("[debug]\nconfig_repo_template=\ndevops_repo_template=\n");
-      seedDevopsRepo("reqord");
+      seedDevenvConfig("[debug]\nconfig_repo_template=\ngitops_repo_template=\n");
+      seedGitopsRepo("reqord");
       seedSyncedApp("reqord");
       seedDefaultEnv("reqord");
       // The info.txt URL is the default shape, so the default fallback
@@ -491,7 +491,7 @@ describe("scripts/debug-point-services", () => {
 
     it("a synced repo that fits no template refuses (C4: never guess the app)", () => {
       seedDevenvConfig();
-      seedDevopsRepo("reqord");
+      seedGitopsRepo("reqord");
       const app = seedSyncedApp("reqord");
       // Rewrite the info.txt repository to a non-matching shape.
       writeFileSync(join(app, "info.txt"), "# Configuration extracted: 2026-11-30 00:00:00\n# Repository: https://example.invalid/workinprogress-ai/other-repo.git\n");
@@ -503,7 +503,7 @@ describe("scripts/debug-point-services", () => {
 
     it("a custom config_repo_template derives the app from a matching repo name", () => {
       seedDevenvConfig("[debug]\nconfig_repo_template=conf.{app}\n");
-      seedDevopsRepo("reqord");
+      seedGitopsRepo("reqord");
       const app = seedSyncedApp("reqord");
       writeFileSync(join(app, "info.txt"), "# Configuration extracted: 2026-11-30 00:00:00\n# Repository: https://example.invalid/workinprogress-ai/conf.reqord.git\n");
       seedDefaultEnv("reqord");

@@ -2,7 +2,7 @@
 //
 // Rewires the ACTIVE app's synced debug config (debug/client.rest.json in
 // the folder CONFIG_FOLDER resolves to): the named services point at
-// localhost:<port> (ports from the devops repo's debug-ports.yaml master
+// localhost:<port> (ports from the gitops repo's debug-ports.yaml master
 // list), everything else returns to the internal-DNS baseline. ENV_NAME=debug
 // chassis processes read this file at process start and cache per key —
 // rewire BEFORE (re)starting the debugger process.
@@ -15,9 +15,9 @@
 //
 // Resolution chain (never hardcoded org names): the active app comes from
 // .debug/services-config/default.env → CONFIG_FOLDER → info.txt (the
-// repository URL embeds config.<app>.services). The devops repo and master
-// list come from the [debug] section's templates (defaults
-// devops.{app}.infra / debug-ports.yaml). DEBUG_PORTS_FILE overrides the
+// repository URL embeds config.<app>.services). The gitops repo name comes from
+// the [debug] section's template (default gitops.{app}); the list is its
+// debug-ports.yaml. DEBUG_PORTS_FILE overrides the
 // master-list path for one run. The traffic-level complement (in-cluster →
 // local interception) is kube-intercept, not this tool.
 import { spawnSync } from "node:child_process";
@@ -31,7 +31,7 @@ import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logError, logInfo, logSuccess, logWarn } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { selfRoot } from "../lib/core/self-root.ts";
-import { devopsRepoFor, debugPortsFilename, configRepoTemplate } from "../lib/domain/debug/config-templates.ts";
+import { gitopsRepoFor, debugPortsFilename, configRepoTemplate } from "../lib/domain/debug/config-templates.ts";
 
 assertNodeFloor();
 
@@ -40,7 +40,7 @@ function usage(): never {
 
 Redirect service traffic for local debugging. The named services point
 at localhost:<port> in the active app's synced debug/client.rest.json
-(ports from the devops master list); every other key returns to the
+(ports from the gitops master list); every other key returns to the
 internal-DNS baseline. The argv is the COMPLETE redirect set — dropping
 a name un-redirects it; re-running is idempotent. ENV_NAME=debug
 processes read the config at startup: rewire before (re)starting the
@@ -52,7 +52,7 @@ debugger.
             is listening (warn-only)
 
 The active app is whichever CONFIG_FOLDER resolves to (switch with
-debug-use-config). The master list is <devops repo>/debug-ports.yaml
+debug-use-config). The master list is <gitops repo>/debug-ports.yaml
 (the [debug] templates resolve the repo name); DEBUG_PORTS_FILE
 overrides the list's path for one run.
 
@@ -238,13 +238,13 @@ if (!existsSync(clientRestFile)) refuseMissingClientRest();
 // --- the master list (the redirect verb only) ---
 
 const portsFileOverride = process.env["DEBUG_PORTS_FILE"] ?? "";
-const devopsRepo = devopsRepoFor(activeApp);
+const gitopsRepo = gitopsRepoFor(activeApp);
 const portsFile = portsFileOverride !== ""
   ? portsFileOverride
-  : join(REPOS_ROOT, devopsRepo, debugPortsFilename());
+  : join(REPOS_ROOT, gitopsRepo, debugPortsFilename());
 if (!existsSync(portsFile)) {
-  logError(`No master list at ${portsFile} (devops repo '${devopsRepo}' not cloned or list missing).`);
-  logError("Clone the devops repo, or set DEBUG_PORTS_FILE to the list's path.");
+  logError(`No master list at ${portsFile} (gitops repo '${gitopsRepo}' not cloned or list missing).`);
+  logError("Clone the gitops repo, or set DEBUG_PORTS_FILE to the list's path.");
   process.exit(EXIT_MISUSE);
 }
 
@@ -268,7 +268,7 @@ if (Object.keys(masterPorts).length === 0) {
 for (const [key, value] of Object.entries(masterPorts)) {
   if (!Number.isInteger(value) || value < 1 || value > 65535) {
     logError(`Master list ${portsFile}: port for '${key}' is '${String(value)}' — expected an integer 1–65535.`);
-    logError("Fix the master list (the devops repo owns it).");
+    logError("Fix the master list (the gitops repo owns it).");
     process.exit(EXIT_GENERAL_ERROR);
   }
 }
@@ -345,7 +345,7 @@ if (!existsSync(SNAPSHOT)) {
 const missingFromFile = resolved.filter(([k]) => endpoints[k] === undefined);
 if (missingFromFile.length > 0) {
   logError(`Not in the synced endpoints file (${clientRestFile}): ${missingFromFile.map(([k]) => k).join(", ")} — the master list knows services the synced config does not.`);
-  logError("Re-sync the app config (debug-sync-services-config <app>), or the master list carries entries the app config lacks (the devops repo owns the list).");
+  logError("Re-sync the app config (debug-sync-services-config <app>), or the master list carries entries the app config lacks (the gitops repo owns the list).");
   process.exit(EXIT_MISUSE);
 }
 

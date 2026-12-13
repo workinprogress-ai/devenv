@@ -14,10 +14,10 @@ import { selfRoot } from "../../core/self-root.ts";
 import { join } from "node:path";
 
 /** The fallback literals — today's org practice, fork-overridable. */
-export const DEFAULT_DEVOPS_REPO_TEMPLATE = "devops.{app}.infra";
+export const DEFAULT_GITOPS_REPO_TEMPLATE = "gitops.{app}";
 export const DEFAULT_CONFIG_REPO_TEMPLATE = "config.{app}.services";
 
-/** The master-list filename inside the devops repo (the tool's contract,
+/** The master-list filename inside the gitops repo (the tool's contract,
  * fixed — the repo NAME is org practice, the FILE is not). */
 export const DEBUG_PORTS_FILENAME = "debug-ports.yaml";
 
@@ -39,9 +39,9 @@ export function configRepoTemplate(): string {
   return templateOr(devenvConfigFile(), "config_repo_template", DEFAULT_CONFIG_REPO_TEMPLATE);
 }
 
-/** The configured devops-repo template (raw, `{app}` intact). */
-export function devopsRepoTemplate(): string {
-  return templateOr(devenvConfigFile(), "devops_repo_template", DEFAULT_DEVOPS_REPO_TEMPLATE);
+/** The configured gitops-repo template (raw, `{app}` intact). */
+export function gitopsRepoTemplate(): string {
+  return templateOr(devenvConfigFile(), "gitops_repo_template", DEFAULT_GITOPS_REPO_TEMPLATE);
 }
 
 function substitute(template: string, app: string): string {
@@ -55,10 +55,10 @@ function substitute(template: string, app: string): string {
   return repo;
 }
 
-/** The devops repo name for an app (e.g. reqord → devops.reqord.infra by
- * default; a fork's [debug] devops_repo_template governs). */
-export function devopsRepoFor(app: string): string {
-  return substitute(devopsRepoTemplate(), app);
+/** The gitops repo name for an app (e.g. reqord → gitops.reqord by
+ * default; a fork's [debug] gitops_repo_template governs). */
+export function gitopsRepoFor(app: string): string {
+  return substitute(gitopsRepoTemplate(), app);
 }
 
 /** The per-app services config repo name (the sync tool's clone target). */

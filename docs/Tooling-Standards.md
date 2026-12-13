@@ -295,13 +295,13 @@ Local service debugging is a config-level rewire plus a port contract:
   config at process start and cache per key — rewire before (re)starting
   the debugger, and pass the debugger `PORT=<port>` (the chassis binds
   the `PORT` env var; the master list is the value's source).
-- The **master list** (`debug-ports.yaml` in the app's devops repo) is
+- The **master list** (`debug-ports.yaml` in the app's gitops repo) is
   the single port source — never guessed, never restated in docs (see
-  the devops repo's `Debug-Environment.md`). A service absent from the
+  the gitops repo's `docs/Debug-Environment.md`). A service absent from the
   list is refused with the gap named.
 - Repo names are never hardcoded: the `[debug]` section's
-  `devops_repo_template` / `config_repo_template` (`{app}` placeholder;
-  defaults `devops.{app}.infra` / `config.{app}.services`) are the fork
+  `gitops_repo_template` / `config_repo_template` (`{app}` placeholder;
+  defaults `gitops.{app}` / `config.{app}.services`) are the fork
   customization surface — an absent section falls back to the defaults.
   `debug-sync-services-config` clones the config repo via the same
   template. `DEBUG_PORTS_FILE` overrides the master-list path for one
@@ -311,7 +311,7 @@ Local service debugging is a config-level rewire plus a port contract:
   the tool derives the app from the synced `info.txt`, so app switching
   and redirecting stay one mechanism. The traffic-level complement
   (in-cluster → local interception) is `kube-intercept` — a different
-  layer, documented in the devops repo.
+  layer, documented in the gitops repo.
 - Synced config folders are git-less (sync strips `.git`), so reset is
   tool-owned (the snapshot), never git-based. The snapshot's lifecycle
   is bounded by sync generations — a re-sync replaces the folder and
