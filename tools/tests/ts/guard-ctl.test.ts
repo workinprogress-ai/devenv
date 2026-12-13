@@ -128,6 +128,16 @@ describe("runGuardCtl --status", () => {
     const { io } = world({ files: { ...ON, [OPT]: "" } });
     expect(runGuardCtl(["--status"], [], io)).toBe(1);
   });
+  it("reports an unreadable lane instead of crashing, and does not count it as drift", () => {
+    const { io, w } = world({ files: { [OPT]: "" } });
+    io.read = (p) => {
+      if (p.endsWith("settings.json") || p.endsWith("devenv-guard.json")) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      return null;
+    };
+    expect(runGuardCtl(["--status"], [], io)).toBe(0);
+    expect(w.out).toMatch(/claude lane: hook unreadable/);
+    expect(w.out).toMatch(/copilot lane: hook unreadable/);
+  });
   it("mentions the legacy file as ignored", () => {
     const { io, w } = world({ files: { ...ON, "/cfg/devenv/guard-enabled": "" } });
     runGuardCtl(["--status"], [], io);

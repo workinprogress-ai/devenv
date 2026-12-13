@@ -270,7 +270,8 @@ describe("copilot-guard: the setup step as a process", () => {
     expect(r.status).toBe(1);
     expect(r.out).toContain("not the guard's file");
     optOut(w);
-    expect(run(w.env).status).toBe(1);
+    // With the opt-out file present the guard is off, so a file that is not the guard's is simply left alone (guard-doctor agrees).
+    expect(run(w.env).status).toBe(0);
     expect(readFileSync(w.hook, "utf8")).toBe('{"version":1,"hooks":{"preToolUse":[{"bash":"lint.sh"}]}}');
   });
 

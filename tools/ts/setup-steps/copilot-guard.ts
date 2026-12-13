@@ -47,17 +47,17 @@ const enabled = !existsSync(optOut);
 const text = existsSync(file) ? readFileSync(file, "utf8") : null;
 const owned = ownershipOf(text);
 
-if (owned.state === "foreign") fail(`${file} exists and is not the guard's file (${owned.why}); left untouched`);
-
 if (!enabled) {
-  if (owned.state === "absent") {
-    console.log(`copilot-guard: off (opt-out file ${optOut} present), nothing to remove`);
+  if (owned.state === "absent" || owned.state === "foreign") {
+    console.log(`copilot-guard: off (opt-out file ${optOut} present), nothing of the guard's to remove`);
     process.exit(0);
   }
   rmSync(file);
   console.log(`copilot-guard: off (opt-out file ${optOut} present): removed ${file}`);
   process.exit(0);
 }
+
+if (owned.state === "foreign") fail(`${file} exists and is not the guard's file (${owned.why}); left untouched`);
 
 const engine = join(root, "tools", "guard", "engine.ts");
 if (!existsSync(engine)) gateFail(`${engine} does not exist`);

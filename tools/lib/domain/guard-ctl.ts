@@ -6,8 +6,8 @@
 //   - `--disable` is written only with a real terminal and the typed word, and every refusal writes nothing;
 //   - the guard refuses every agent call to the tool and every agent write to the opt-out file;
 //   - `--enable` only restores the safe default, so it needs no confirmation;
-//   - `--status` only reads, so it runs anywhere.
-import { guardCommands, parseSettings, SettingsError } from "./claude-guard.ts";
+//   - `--status` only reads, so it needs no terminal.
+import { guardCommands, parseSettings } from "./claude-guard.ts";
 import { ownershipOf } from "./copilot-guard.ts";
 
 export { realTerminal } from "./guard-grant.ts";
@@ -51,7 +51,7 @@ Run it yourself, from a terminal. An agent must never run it: the guard refuses 
 
   --enable    remove the opt-out file and install the guard's hooks for Claude Code and Copilot
   --disable   create the opt-out file and remove the guard's hooks (asks you to type 'disable')
-  --status    show the opt-out file and the hook state of both lanes; works anywhere
+  --status    show the opt-out file and the hook state of both lanes; needs no terminal
 
 The guard is on by default. The opt-out file lives outside every repository, beside the guard's other
 machine-local files, and the setup steps claude-guard and copilot-guard converge to it.
@@ -60,19 +60,25 @@ Exit codes: 0 done; 1 refused, a step failed, or --status found the hooks out of
 
 interface Lanes {
   claude: "installed" | "absent" | "unreadable";
-  copilot: "installed" | "absent" | "foreign";
+  copilot: "installed" | "absent" | "foreign" | "unreadable";
 }
 
 function lanes(io: CtlIo): Lanes {
   let claude: Lanes["claude"];
   try {
     claude = guardCommands(parseSettings(io.read(io.claudeSettings))).length > 0 ? "installed" : "absent";
-  } catch (e) {
-    if (!(e instanceof SettingsError)) throw e;
+  } catch {
+    // Invalid JSON and a read error alike: the state cannot be told, which is reported, not thrown.
     claude = "unreadable";
   }
-  const o = ownershipOf(io.read(io.copilotHook));
-  return { claude, copilot: o.state === "ours" ? "installed" : o.state };
+  let copilot: Lanes["copilot"];
+  try {
+    const o = ownershipOf(io.read(io.copilotHook));
+    copilot = o.state === "ours" ? "installed" : o.state;
+  } catch {
+    copilot = "unreadable";
+  }
+  return { claude, copilot };
 }
 
 function status(io: CtlIo): number {
