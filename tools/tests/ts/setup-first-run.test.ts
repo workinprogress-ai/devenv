@@ -10,7 +10,7 @@ import { describe, it, expect, afterAll } from "vitest";
 import { spawnSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, cpSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, cpSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { runTool as runHarness } from "./harness/index.ts";
@@ -323,4 +323,84 @@ describe("setup seam (fixture toolbox)", () => {
     expect(r.output).toContain("unknown step");
     expect(r.output).toContain("--list");
   }, 60_000);
+});
+
+// The guard steps through the orchestrator: on by default, back after a rebuild or a lost home, off with the
+// opt-out file, and a failing gate stops setup like any other failing step. The real step bodies run against a
+// throwaway home with a freshly generated tier snapshot; nothing touches the real home.
+describe("setup claude-guard copilot-guard (default-on)", () => {
+  const roots: string[] = [];
+  afterAll(() => {
+    for (const dir of roots) rmSync(dir, { recursive: true, force: true });
+  });
+
+  function world(): { env: NodeJS.ProcessEnv; home: string; snapshot: string } {
+    const dir = mkdtempSync(join(tmpdir(), "sfr-guard-"));
+    roots.push(dir);
+    const home = join(dir, "home");
+    mkdirSync(home, { recursive: true });
+    mkdirSync(join(dir, "devenv-root", "repos"), { recursive: true });
+    const snapshot = join(dir, "tiers.json");
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: home,
+      XDG_CONFIG_HOME: join(home, ".config"),
+      XDG_STATE_HOME: join(dir, "state"),
+      COPILOT_HOME: join(home, ".copilot"),
+      DEVENV_TOOLBOX_ROOT: REPO_ROOT,
+      DEVENV_ROOT: join(dir, "devenv-root"),
+      DEVENV_TIER_SNAPSHOT: snapshot,
+    };
+    const gen = spawnSync(process.execPath, [join(REPO_ROOT, "tools", "internal", "devenv-generate-descriptor-outputs.ts"), "--write", "--only", "tier-snapshot"], { encoding: "utf8", env });
+    expect(gen.status).toBe(0);
+    return { env, home, snapshot };
+  }
+  const setup = (env: NodeJS.ProcessEnv): { status: number | null; results: { step: string; status: string }[]; output: string } => {
+    const r = spawnSync(process.execPath, [TOOL, "claude-guard", "copilot-guard", "--json"], { encoding: "utf8", env });
+    let results: { step: string; status: string }[] = [];
+    try {
+      results = JSON.parse(r.stdout) as { step: string; status: string }[];
+    } catch {
+      // a run that printed no JSON leaves the results empty; the assertions on status and output say why
+    }
+    return { status: r.status, results, output: `${r.stdout}${r.stderr}` };
+  };
+  const claudeSettings = (home: string): string => join(home, ".claude", "settings.json");
+  const copilotHook = (home: string): string => join(home, ".copilot", "hooks", "devenv-guard.json");
+  const installed = (home: string): boolean => existsSync(claudeSettings(home)) && readFileSync(claudeSettings(home), "utf8").includes("tools/guard/engine.ts") && existsSync(copilotHook(home));
+
+  it("installs both lanes on a fresh home with no flag or opt-out file", () => {
+    const w = world();
+    const r = setup(w.env);
+    expect(r.status, r.output).toBe(0);
+    expect(r.results.map((x) => x.status)).toEqual(["ok", "ok"]);
+    expect(installed(w.home)).toBe(true);
+  });
+
+  it("brings the guard back by itself after a rebuild or a lost home, and removes it again for an opt-out", () => {
+    const w = world();
+    expect(setup(w.env).status).toBe(0);
+    // A lost home: everything under it is gone, the opt-out file included.
+    rmSync(w.home, { recursive: true, force: true });
+    mkdirSync(w.home, { recursive: true });
+    expect(installed(w.home)).toBe(false);
+    expect(setup(w.env).status).toBe(0);
+    expect(installed(w.home)).toBe(true);
+    // The opt-out file survives in a persisted home and wins on the next run.
+    mkdirSync(join(w.home, ".config", "devenv"), { recursive: true });
+    writeFileSync(join(w.home, ".config", "devenv", "guard-disabled"), "");
+    expect(setup(w.env).status).toBe(0);
+    expect(existsSync(copilotHook(w.home))).toBe(false);
+    expect(readFileSync(claudeSettings(w.home), "utf8")).not.toContain("tools/guard/engine.ts");
+  });
+
+  it("a failing gate stops setup at that step, names it, and skips the steps after it", () => {
+    const w = world();
+    writeFileSync(w.snapshot, "{}\n");
+    const r = setup(w.env);
+    expect(r.status).toBe(1);
+    expect(r.results.map((x) => x.status)).toEqual(["failed", "skipped"]);
+    expect(r.output).toContain("WARNING: the command guard is NOT being installed");
+    expect(installed(w.home)).toBe(false);
+  });
 });
