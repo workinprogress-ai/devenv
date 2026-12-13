@@ -377,7 +377,12 @@ if (preRestoreScript !== "") {
 // off: a vulnerable (often transitive) package is what the update replaces, and
 // an audit error under warnings-as-errors would stop the run before it could.
 // The repository's own restore, build and commit hook audit the updated tree.
-const updateEnv = { ...process.env, NuGetAudit: "false" };
+// MSBuild worker nodes are disabled for reuse: a nodeReuse worker keeps its
+// redirected stdout pipe open after the client exits, and dotnet-outdated's
+// post-analysis output collection blocks on that pipe's EOF indefinitely —
+// the analysis completes ("Elapsed" prints) but the process never exits.
+// Non-reusable nodes die with their client, so the pipe EOFs on schedule.
+const updateEnv = { ...process.env, NuGetAudit: "false", MSBUILDDISABLENODEREUSE: "1" };
 
 // A root holding both a solution and a project file (a template repository's
 // packaging project, for example) makes a bare `dotnet restore` ambiguous: restore the solution.
@@ -400,9 +405,25 @@ if (rewroteAnything || preRestoreScript !== "") {
 
 // ── Package updates ──────────────────────────────────────────────────────
 
+// dotnet-outdated's console layer puts a TTY into raw mode for the upgrade
+// phase and never terminates afterwards (the analysis completes, "Elapsed"
+// prints, the process stays alive). The wizard chain inherits the driver's
+// PTY down to this call, so every repo with real updates would stall here.
+// Piping stdout/stderr sidesteps the console layer entirely (verified: piped
+// stdio exits cleanly); the captured stream is forwarded after completion so
+// the visible output is unchanged. stdin is "ignore": the Auto upgrade mode
+// reads no input, and a closed stdin keeps any credential prompt from
+// blocking the run silently.
 const failedProjects: string[] = [];
 for (const csproj of csprojs) {
-  const r = spawnSync("dotnet", ["outdated", csproj, "--upgrade"], { stdio: "inherit", cwd: targetDir, env: updateEnv });
+  const r = spawnSync("dotnet", ["outdated", csproj, "--upgrade"], {
+    stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8",
+    cwd: targetDir,
+    env: updateEnv,
+  });
+  if (r.stdout && r.stdout !== "") process.stdout.write(r.stdout);
+  if (r.stderr && r.stderr !== "") process.stderr.write(r.stderr);
   if (r.status !== 0) {
     console.error(`ERROR: 'dotnet outdated' failed for ${csproj}`);
     failedProjects.push(csproj);
