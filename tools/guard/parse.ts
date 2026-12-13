@@ -37,6 +37,8 @@ import { posix } from "node:path";
 export interface Cwd {
   path?: string;
   unresolvable?: true;
+  /** The `cd` target as written when it could not be resolved (`~/.config/devenv`, `$XDG_CONFIG_HOME/devenv`). */
+  text?: string;
 }
 
 export interface Heredoc {
@@ -608,6 +610,13 @@ function skipWrapper(name: string, words: Word[], i: number, base: Base, ctx: Ct
       if (isAssignment(w(j))) {
         setEnv(base.env, w(j));
         j++;
+      } else if (/^(-C|--chdir)$/.test(t) && words[j + 1] !== undefined) {
+        // The directory applies to the wrapped command only, but is kept for the rest of the line: unresolvable, with its text.
+        ctx.cwd = { unresolvable: true, text: v(j + 1) };
+        j += 2;
+      } else if (t.startsWith("--chdir=")) {
+        ctx.cwd = { unresolvable: true, text: t.slice("--chdir=".length) };
+        j++;
       } else if (/^-[uC]$/.test(t)) j += 2;
       else if (t.startsWith("-") && t.length > 1) j++;
       else break;
@@ -676,11 +685,15 @@ function afterCd(args: Word[], ctx: Ctx): void {
   while (j < args.length && !(args[j] as Word).dynamic && /^(?:--|-[PLe@]+)$/.test((args[j] as Word).value)) j++;
   const t = args[j];
   if (t === undefined || t.dynamic || t.glob || t.value === "-" || t.value.startsWith("~")) {
-    ctx.cwd = { unresolvable: true };
+    ctx.cwd = t === undefined || t.value === "-" ? { unresolvable: true } : { unresolvable: true, text: t.value };
     return;
   }
   const cur = ctx.cwd !== null && ctx.cwd.path !== undefined ? ctx.cwd.path : null;
-  if (ctx.cwd !== null && ctx.cwd.unresolvable && !posix.isAbsolute(t.value)) return;
+  if (ctx.cwd !== null && ctx.cwd.unresolvable && !posix.isAbsolute(t.value)) {
+    // A relative cd from a place known only by its text extends the text (`cd ~/.config; cd devenv`).
+    if (ctx.cwd.text !== undefined && !/[$`]/.test(ctx.cwd.text) && ctx.cwd.text !== "-") ctx.cwd = { unresolvable: true, text: posix.normalize(`${ctx.cwd.text}/${t.value}`) };
+    return;
+  }
   let next = t.value;
   if (!posix.isAbsolute(next) && cur !== null) next = posix.join(cur, next);
   next = posix.normalize(next);
@@ -720,14 +733,19 @@ function resolveWords(words: Word[], ctx: Ctx, base: Base): void {
     }
     break;
   }
-  if (i >= words.length) return;
+  if (i >= words.length) {
+    // A wrapper with no command (`exec 3> file`) still carries its redirections.
+    if (base.redirects.length > 0) record(ctx, base, null, false, []);
+    return;
+  }
 
   const w = words[i] as Word;
   const rest = words.slice(i + 1);
   const args = rest.map((x) => x.value);
   const glob = w.glob && !/^\[\[?$/.test(w.value);
   if (w.dynamic || glob) {
-    record(ctx, base, null, true, args);
+    // A glob program word keeps its text, so a rule can ask whether the pattern could name a program it guards.
+    record(ctx, base, null, true, args, glob ? w.value : undefined);
     return;
   }
   const program = baseName(w.value);
@@ -737,7 +755,11 @@ function resolveWords(words: Word[], ctx: Ctx, base: Base): void {
   else if (program === "echo" || program === "printf") base.out = args.filter((a) => !a.startsWith("-")).join(" ");
 
   if (program === "cd") afterCd(rest, ctx);
-  else if (program === "pushd" || program === "popd") ctx.cwd = { unresolvable: true };
+  else if (program === "pushd" || program === "popd") {
+    // The directory stack is not tracked, so where pushd lands is unresolvable; its literal target is kept as text.
+    const t = program === "pushd" ? rest.find((a) => !a.dynamic && !a.glob && !a.value.startsWith("-") && !a.value.startsWith("+")) : undefined;
+    ctx.cwd = t === undefined ? { unresolvable: true } : { unresolvable: true, text: t.value };
+  }
   else if (program === "eval") {
     if (args.length > 0) recurse(args.join(" "), "eval", ctx);
   } else if (SHELLS.has(program)) {
@@ -778,7 +800,11 @@ function emit(words: Word[], redirs: Redir[], heredocRef: HeredocRef | null, ctx
     i++;
   }
   const rest = words.slice(i);
-  if (rest.length === 0) return null;
+  if (rest.length === 0) {
+    // A command that is only redirections (`> file`, `{ > file; }`) writes: keep it as an invocation with no program.
+    if (base.redirects.length > 0) record(ctx, base, null, false, []);
+    return null;
+  }
   const head = rest[0] as Word;
   if (!head.dynamic && !head.quoted && SKIP_SEGMENT.has(head.value)) {
     for (const w of rest) scanSubs(w, ctx);

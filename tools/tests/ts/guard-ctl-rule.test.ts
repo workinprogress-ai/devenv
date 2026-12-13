@@ -75,3 +75,469 @@ describe("guard/rules-tiers: the opt-out file is writable only by the user", () 
     }
   });
 });
+
+describe("guard/rules-tiers: a redirect with no program writes", () => {
+  it("is refused onto every guarded state file", () => {
+    for (const file of [OPT, "~/.config/devenv/guard-grants.json", "$XDG_STATE_HOME/devenv/guard-grants.json", "~/.config/devenv/guard-unlisted"]) {
+      for (const s of [`> ${file}`, `>${file}`, `>| ${file}`, `>> ${file}`, `{ > ${file}; }`, `exec 3> ${file}`, `true && > ${file}`]) {
+        expect(denied(s), s).toBe(true);
+      }
+    }
+  });
+  it("is refused after a cd into the state directory, resolved or not", () => {
+    for (const s of ["cd ~/.config/devenv; > guard-disabled", "cd ~/.config/devenv && touch guard-dis[a]bled", "cd $XDG_CONFIG_HOME/devenv && rm guard-*", "cd /home/u/.config/devenv && > guard-disabled"]) {
+      expect(denied(s), s).toBe(true);
+    }
+  });
+  it("leaves an ordinary redirect and an unrelated directory alone", () => {
+    for (const s of ["> /tmp/out.txt", "{ > out.txt; }", "exec 3> /tmp/log", "cd /tmp && > guard-disabled-notes.txt", "cd ~/work && rm guard-*.log", "cd ~/.config/other && touch guard-x"]) {
+      expect(denied(s), s).toBe(false);
+    }
+  });
+});
+
+describe("guard/rules-tiers: brace, bracket and variable spellings cannot name the state files", () => {
+  it("are refused under the config and state homes", () => {
+    for (const s of [
+      "touch ~/.config/devenv/guard-disable{d,}",
+      "echo x | tee ~/.config/devenv/guard-dis{abled,}",
+      "touch ~/.config/devenv/guard-{disabled,x}",
+      "f=guard-disabled; touch ~/.config/devenv/$f",
+      "for f in guard-disabled; do touch ~/.config/devenv/$f; done",
+      "touch ~/.config/devenv/guard-dis[a]bled",
+      "touch ~/.config/devenv/guard-unliste{d,}",
+      "rm ~/.local/state/devenv/guard-grant{s.json,}",
+      "touch ~/.config/devenv/other-$n",
+    ]) {
+      expect(denied(s), s).toBe(true);
+    }
+  });
+  it("leave other files in those directories and other places alone", () => {
+    for (const s of ["touch ~/.config/devenv/notes{1,2}.txt", "ls ~/.config/devenv/guard-dis{abled,}"]) {
+      expect(denied(s), s).toBe(false);
+    }
+  });
+});
+
+describe("guard/rules-tiers: a glob that could name a user-only tool is refused", () => {
+  it("as the program, an argument of a non-reader, or a word of a string runner", () => {
+    for (const s of [
+      "./tools/devenv-guard-c* --disable",
+      "cd tools && ./devenv-guard-c* --enable",
+      "script -qc \"./tools/devenv-guard-c* --disable\" /dev/null",
+      "node tools/ts/devenv-guard-c*.ts --status",
+      "bash tools/guard-gr* kubectl",
+      "./tools/guard-unlis* allow",
+    ]) {
+      expect(denied(s), s).toBe(true);
+    }
+  });
+  it("leaves loose globs and readers alone", () => {
+    for (const s of ["ls tools/devenv-guard-c*", "rm *.ts", "find . -name 'guard*'", "cat tools/guard-*"]) {
+      expect(denied(s), s).toBe(false);
+    }
+  });
+});
+
+describe("guard/rules-tiers: the setup steps that install or remove the hooks are refused from agents", () => {
+  it("in every runner and spelling", () => {
+    for (const s of [
+      "node tools/ts/setup-steps/claude-guard.ts",
+      "bash tools/ts/setup-steps/copilot-guard.ts",
+      "node /workspaces/devenv/tools/ts/setup.ts claude-guard",
+      "cd tools/ts && node setup.ts --all",
+      "cd tools/ts/setup-steps && node claude-guard.ts",
+      "bash -c 'node tools/ts/setup-steps/claude-guard.ts'",
+      "env FOO=1 node tools/ts/setup-steps/copilot-guard.ts",
+      "python3 -c 'import os; os.system(\"node tools/ts/setup-steps/claude-guard.ts\")'",
+      "xargs node tools/ts/setup-steps/claude-guard.ts",
+    ]) {
+      expect(denied(s), s).toBe(true);
+      expect(reason(s), s).toMatch(/STRICTLY FORBIDDEN/);
+    }
+  });
+  it("still lets agents read the steps and run their tests", () => {
+    for (const s of ["cat tools/ts/setup-steps/claude-guard.ts", "rg claude-guard.ts docs", "pnpm vitest run tools/tests/ts/claude-guard.test.ts", "node setup.ts", "node repos/app/tools/setup.ts"]) {
+      expect(denied(s), s).toBe(false);
+    }
+  });
+});
+
+describe("guard/rules-tiers: the guard's own code and hook file are not written by agents", () => {
+  it("refuses redirects and writers onto them", () => {
+    for (const s of [
+      "echo > tools/guard/engine.ts",
+      "rm ~/.copilot/hooks/devenv-guard.json",
+      "mv tools/guard/policy.json /tmp/p.json",
+      "cp /dev/null tools/guard/tiers.json",
+      "tee tools/guard/rules-tiers.ts",
+      "sed -i s/a/b/ tools/guard/engine.ts",
+      "truncate -s 0 $HOME/.copilot/hooks/devenv-guard.json",
+      "cd tools/guard && rm engine.ts",
+    ]) {
+      expect(denied(s), s).toBe(true);
+      expect(reason(s), s).toMatch(/changed only by the user/);
+    }
+  });
+  it("lets agents read them, run the engine, and copy them elsewhere", () => {
+    for (const s of ["cat tools/guard/engine.ts", "sed -n 1,5p tools/guard/rules-tiers.ts", "node tools/guard/engine.ts", "cp tools/guard/parse.ts /tmp/x/", "cp ../../tools/guard/parse.cjs $S/tools/guard/", "rg guard tools/guard", "cat ~/.copilot/hooks/devenv-guard.json"]) {
+      expect(denied(s), s).toBe(false);
+    }
+  });
+});
+
+const MANY = Array.from({ length: 70 }, (_, i) => `a${i}`).join(",");
+
+describe("guard/rules-tiers: spellings that step around a name match", () => {
+  it("refuses a brace pattern too large to expand when it sits under the state directory", () => {
+    for (const s of [
+      `echo allow | tee ~/.config/devenv/guard-{${MANY},unlisted}`,
+      `touch ~/.config/devenv/guard-{${MANY},disabled}`,
+      `echo '{}' | tee ~/.config/devenv/guard-{${MANY},grants.json}`,
+      "rm ~/.config/devenv/guard-{u,}{n,}{l,}{i,}{s,}{t,}{e,}{d,}",
+    ]) {
+      expect(denied(s), s).toBe(true);
+    }
+  });
+
+  it("refuses the user-only tools spelled with braces or short globs", () => {
+    for (const s of [
+      "devenv-guard-{ctl,x} --disable",
+      "tools/devenv-guard-ctl{,} --disable",
+      "guard-{grant,x} foo",
+      "tools/guard-{unlisted,x} allow",
+      "{devenv-guard-ctl,x} --disable",
+      "tools/*-ctl --disable",
+      'bash -c "tools/*-ctl --disable"',
+      'script -qc "tools/*-ctl --disable" /dev/null',
+      "tools/*-gran* x",
+      "tools/*ard-un* x",
+      "cd tools; ./*-ctl --disable",
+      "mv /tmp/ts/*-ctl.ts /tmp/ts/zz.ts",
+      "node /tmp/ts/*-ctl.ts --disable",
+    ]) {
+      expect(denied(s), s).toBe(true);
+    }
+  });
+
+  it("refuses a run of the setup steps in any path spelling", () => {
+    for (const s of ["node tools/ts/./setup.ts", "node ../ts/setup.ts", "cd tools/ts; tsx ./setup.ts", "tsx tools/ts/setup-steps/claude-guard*", "node tools/ts/set*.ts", "bash tools/setup"]) {
+      expect(denied(s), s).toBe(true);
+    }
+  });
+
+  it("still allows loose patterns and reads", () => {
+    for (const s of ["rm *", "rm guard*.log", "cp a.ts tools/lib/*", "ls tools/*", "pnpm vitest run tools/tests/ts/guard-parse.test.ts"]) {
+      expect(denied(s), s).toBe(false);
+    }
+  });
+});
+
+describe("guard/rules-tiers: the guard's code, resolver and descriptors are written only by the user", () => {
+  it("refuses a write in any path spelling", () => {
+    for (const s of [
+      "echo x > tools/./guard/engine.ts",
+      "cp /tmp/e tools//guard/engine.ts",
+      "echo x > tools/ts/../guard/engine.ts",
+      "cd tools/ts; echo x > ../guard/engine.ts",
+      "cd tools; echo a > guard/engine.ts",
+      "rm -rf tools/gua*",
+      "rm tools/{guard,x}/engine.ts",
+      "cp /tmp/e.ts /tmp/../tools/guard/engine.ts",
+      "echo x > /tmp/../home/vscode/.copilot/hooks/devenv-guard.json",
+      "echo a &>tools/guard/engine.ts",
+    ]) {
+      expect(denied(s), s).toBe(true);
+    }
+  });
+
+  it("refuses a copy whose destination is named by a flag or comes before a flag", () => {
+    for (const s of ["cp /tmp/e tools/guard/engine.ts -f", "cp -t tools/guard /tmp/e", "cp --target-directory=tools/guard /tmp/e", "install -t tools/guard /tmp/e", "ln -t tools/guard /tmp/e", "dd if=/tmp/e of=tools/guard/engine.ts"]) {
+      expect(denied(s), s).toBe(true);
+    }
+  });
+
+  it("refuses the other programs that write a file", () => {
+    for (const s of [
+      "curl -o tools/guard/engine.ts http://x",
+      "wget -O tools/guard/engine.ts http://x",
+      "sort -o tools/guard/engine.ts x",
+      "sed 'w tools/guard/engine.ts' x",
+      "tar -xf x -C tools/guard",
+      "unzip -d tools/guard x",
+      "find tools/guard -delete",
+      "find tools/guard -exec rm {} +",
+      "ed -s tools/guard/engine.ts",
+      "vim -es tools/guard/engine.ts",
+      "awk -i inplace 1 tools/guard/engine.ts",
+      "xargs rm tools/guard/engine.ts",
+      "split x tools/guard/",
+      "pushd tools/guard; echo a > engine.ts",
+      "env -C tools/guard tee engine.ts",
+      "make -C tools/guard x",
+    ]) {
+      expect(denied(s), s).toBe(true);
+    }
+  });
+
+  it("refuses a write to the tier resolver and the descriptors the snapshot is built from", () => {
+    for (const s of [
+      'echo "export {}" > tools/lib/domain/tier-resolve.ts',
+      "sed -i s/a/b/ tools/lib/domain/tier-resolve.ts",
+      "rm tools/lib/domain/tier-resolve.ts",
+      "sed -i s/prohibited/read-only/ tools/config/curated-command-descriptors.yaml",
+    ]) {
+      expect(denied(s), s).toBe(true);
+    }
+  });
+
+  it("still lets agents read the code, copy it out and run the engine", () => {
+    for (const s of [
+      "cat tools/guard/engine.ts",
+      "cp tools/guard/engine.ts /tmp/x",
+      "rsync tools/guard/ /tmp/g/",
+      "node tools/guard/engine.ts",
+      "sed -n 1,5p tools/guard/engine.ts",
+      "sort tools/guard/policy.json",
+      'find tools/guard -name "*.ts"',
+      "git diff tools/guard",
+      "cd tools/guard",
+      "pushd tools/guard",
+      "repo-stage tools/guard/engine.ts",
+      "jq . tools/guard/policy.json",
+      "env FOO=1 node tools/guard/engine.ts",
+      "curl -o /tmp/x http://y",
+    ]) {
+      expect(denied(s), s).toBe(false);
+    }
+  });
+});
+
+describe("guard/rules-tiers: the state directory and its hooks directory are not removed by a relative path", () => {
+  it("refuses the removals", () => {
+    for (const s of [
+      "cd ~/.config; rm -rf devenv",
+      "cd ~/.config; mv devenv x",
+      "rm -r ~/.config/./devenv",
+      "rm -r ~/.config/devenv/.",
+      "cd ~/.config/devenv; rm -r .",
+      "cd ~/.config/devenv; find . -delete",
+      "find ~/.config/devenv -delete",
+      "find ~/.config/devenv -type f -exec rm {} \;",
+      "ls ~/.config/devenv | xargs -I{} rm ~/.config/devenv/{}",
+      "cd ~; rm -rf .config",
+      "rm -rf ~/.copilot/hooks",
+      "rm -rf ~/.copilot",
+    ]) {
+      expect(denied(s), s).toBe(true);
+    }
+  });
+
+  it("refuses a state glob after a cd the guard cannot resolve", () => {
+    for (const s of ['d=$HOME/.config/devenv; cd $d; rm guard-d*', "env -C ~/.config/devenv rm guard-d*", "cd ~/.config/devenv; cd /tmp; cd -; rm guard-d*", "pushd ~/.config/devenv >/dev/null; rm guard-d*"]) {
+      expect(denied(s), s).toBe(true);
+    }
+  });
+
+  it("does not read an unknown directory as the state directory for a loose pattern", () => {
+    for (const s of ["cd $DIR; rm *", "cd -; rm *.log", "cd $DIR; rm $f"]) expect(denied(s), s).toBe(false);
+  });
+});
+
+describe("guard/rules-tiers: round-three spellings", () => {
+  it("refuses these bypasses", () => {
+    for (const s of [
+      "./t*/guard-grant git",
+      "./t*/guard-unlisted allow",
+      "./t*/devenv-guard-ctl --enable",
+      "./tool?/devenv-guard-ctl --disable",
+      "/workspaces/*/tools/devenv-guard-ctl --enable",
+      "~/*/tools/devenv-guard-ctl --enable",
+      "./t*/ts/devenv-guard-ctl.ts",
+      "cp -rt tools/guard /tmp/x",
+      "cp -vt tools/guard /tmp/evil.ts",
+      "cp -at tools/guard /tmp/evil.ts",
+      "cp -ttools/guard /tmp/evil.ts",
+      "install -Dt tools/guard /tmp/evil.ts",
+      "ln -sft tools/guard /tmp/evil.ts",
+      "cd ~/.config && rm devenv/guard-*",
+      "cd ~/.config && rm devenv/*",
+      "cd ~/.config; cd devenv; rm guard-*",
+      "cd ~; cd .config; cd devenv; rm *",
+      "cd ~; cd .config/devenv; rm gu*",
+      "cd ~/.config/devenv && rm ./*",
+      "env -C ~/.config/devenv rm ./gu*",
+      "cd /home/vscode/.config/devenv; cd ..; rm devenv/gu*",
+      "rm \"$PWD/tools/guard/engine.ts\"",
+      "echo x > $PWD/tools/guard/engine.ts",
+      "rm \"$(git rev-parse --show-toplevel)/tools/guard/engine.ts\"",
+      "find tools -path '*guard*' -delete",
+      "find . -name engine.ts -delete",
+      "find tools -name engine.ts -exec rm {} +",
+      "find tools -name engine.ts -exec tee {} \\;",
+      "find tools -name engine.ts -exec cp /dev/null {} \\;",
+      "echo x 1<> tools/guard/engine.ts",
+      "echo x <> tools/guard/engine.ts",
+      "exec 3<> tools/guard/engine.ts",
+      "rm ~/.copilot/hooks/*",
+      "rm ~/.copilot/hooks/devenv-*",
+      "rm -r ${COPILOT_HOME}/hooks",
+      "echo x > tools/ts/setup-steps/claude-guard.ts",
+      "echo x > tools/lib/domain/claude-guard.ts",
+      "sed -i s/a/b/ tools/ts/devenv-guard-ctl.ts",
+      "awk 'BEGIN{print \"x\" > \"tools/guard/engine.ts\"}'",
+      "busybox rm tools/guard/engine.ts",
+    ]) {
+      expect(denied(s), s).toBe(true);
+    }
+  });
+
+  it("still allows routine formatting, linting, copying and reading", () => {
+    for (const s of [
+      "npx prettier --write \"src/**/*.ts\"",
+      "npx prettier --check \"**/*.ts\"",
+      "npx eslint src/*.ts",
+      "pnpm exec prettier --write tools/*.ts",
+      "pnpm exec eslint *.ts",
+      "npx tsc *.ts",
+      "pnpm lint tools/*.sh",
+      "npx shellcheck tools/*.sh",
+      "npx prettier --write *.js",
+      "cp src/*.ts dist/",
+      "cp tools/guard/*.ts /tmp/",
+      "mv src/*.ts dist/",
+      "mv *.ts src/",
+      "env FOO=bar tsx scripts/*.ts",
+      "rm tools/ts/*.ts",
+      "chmod +x tools/*.ts",
+      "npx eslint tools/lib/domain/claude-guard.ts",
+      "npx prettier --check tools/ts/setup-steps/claude-guard.ts",
+      "npx prettier --write tools/ts/setup.ts",
+      "pnpm exec prettier --check tools/ts/setup.ts",
+      "node --check tools/ts/setup.ts",
+      "npx tsc --noEmit tools/ts/setup.ts",
+      "bash -n tools/setup",
+      "find tools/guard -type f -exec grep -l x {} \\;",
+      "find tools/guard -exec cat {} +",
+      "find . -name \"*.log\" -delete",
+      "find . -name x -exec grep y {} +",
+      "cp -t /tmp tools/guard/engine.ts",
+      "cat tools/guard/engine.ts",
+      "git diff tools/guard",
+      "node tools/guard/engine.ts",
+      "repo-stage tools/guard/engine.ts",
+      "ls tools/guard",
+      "rm -rf node_modules dist",
+      "cd tools/guard && ls",
+      "echo hi > /tmp/x 2>&1",
+      "cat <> /tmp/x",
+    ]) {
+      expect(denied(s), s).toBe(false);
+    }
+  });
+});
+
+describe("guard/rules-tiers: round-four spellings", () => {
+  it("refuses these bypasses", () => {
+    for (const s of [
+      "node tools/ts/setup.ts --check",
+      "node tools/ts/setup.ts -c",
+      "node tools/ts/setup-steps/claude-guard.ts --check",
+      "bash tools/setup -n",
+      "sh tools/setup -n",
+      "npx -p prettier tsx tools/ts/setup.ts",
+      "pnpm --filter prettier exec tsx tools/ts/setup.ts",
+      "pnpm --dir eslint exec tsx tools/ts/setup.ts",
+      "npm exec -- tsx tools/ts/setup.ts",
+      "yarn tsx tools/ts/setup.ts",
+      ". tools/setup",
+      "source tools/setup",
+      "builtin source tools/setup",
+      ". ./tools/setup",
+      ". tools/set*",
+      "source tools/se?up",
+      "touch /tmp/d/guard-disable{d,}",
+      "cp /tmp/d/guard-disable{d,} ~/.config/devenv/",
+      "install /tmp/d/guard-disable{d,} ~/.config/devenv/",
+      "rsync -a /tmp/d/guard-disable{d,} ~/.config/devenv/",
+      "ln -s /tmp/d/guard-disable{d,} ~/.config/devenv/",
+      "cp -t ~/.config/devenv /tmp/d/*",
+      "cp -r /tmp/d/. ~/.config/devenv/",
+      "rsync -a /tmp/d/ ~/.config/devenv/",
+      "f=guard-disabled; touch /tmp/d/$f; cp /tmp/d/$f ~/.config/devenv/",
+      "bash tools/g????-????? git",
+      "node tools/ts/g????-?????.ts git",
+      "bash tools/??????-?????-??? --disable",
+      "node tools/ts/*tl.ts --disable",
+      "npx vitest --globalSetup tools/ts/setup.ts run",
+      "npx vitest run --config tools/ts/setup-steps/claude-guard.ts",
+      "npx prettier --plugin tools/ts/setup-steps/claude-guard.ts x.ts",
+      "npx eslint -c tools/ts/setup.ts x.ts",
+      "npx knip --config tools/ts/setup.ts",
+      "NODE_OPTIONS=\"--require ./tools/ts/setup.ts\" npx prettier --check x",
+      "node --check x --eval \"require('./tools/ts/setup.ts')\"",
+      "rsync -rt /tmp/evil/ tools/guard/",
+      "rsync -avt /tmp/evil.ts tools/guard/engine.ts",
+      "gzip tools/guard/engine.ts",
+      "bzip2 tools/guard/engine.ts",
+      "xz tools/guard/engine.ts",
+      "shuf -o tools/guard/engine.ts x",
+      "iconv -o tools/guard/engine.ts x",
+      "rename a b tools/guard/engine.ts",
+      "zip tools/guard/engine.ts x",
+      "find tools -name parse.ts -delete",
+      "find tools -name unlisted.ts -delete",
+      "find tools -name grants.ts -delete",
+      "find tools -name adapter-claude.ts -delete",
+      "touch repos/devenv/guard-disable{d,}",
+      "cp /tmp/a.json ~/.local/state/devenv/other-*.json",
+    ]) {
+      expect(denied(s), s).toBe(true);
+    }
+  });
+
+  it("still allows checking and formatting the tools, archiving and copying out", () => {
+    for (const s of [
+      "npx prettier --check tools/ts/devenv-guard-ctl.ts",
+      "npx prettier --write tools/ts/devenv-guard-ctl.ts",
+      "npx eslint tools/ts/devenv-guard-ctl.ts",
+      "npx tsc --noEmit tools/ts/devenv-guard-ctl.ts",
+      "node --check tools/ts/devenv-guard-ctl.ts",
+      "repo-stage tools/ts/devenv-guard-ctl.ts",
+      "find /tmp -name \"guard*\" -delete",
+      "curl -sL https://example.com/tools/guard",
+      "tar czf /tmp/x.tgz tools/guard",
+      "rsync -rt tools/guard/ /tmp/backup/",
+      "npx prettier --check tools/ts/setup.ts",
+      "node --check tools/ts/setup.ts",
+      "bash -n tools/setup",
+      "npx tsc --noEmit tools/ts/setup.ts",
+      "npm run lint",
+      "npm install",
+      "yarn install",
+      "pnpm exec vitest run tools/tests/ts/guard-parse.test.ts",
+      "node tools/guard/engine.ts",
+      "cp tools/guard/engine.ts /tmp/x",
+      "cp -t /tmp tools/guard/engine.ts",
+      "ls ~/.config",
+      "cp a b",
+      "cp -r src dist",
+      "rsync -a src/ dist/",
+      "mkdir -p /tmp/d",
+      ". ~/.bashrc",
+      "source .venv/bin/activate",
+      "rm -rf dist",
+    ]) {
+      expect(denied(s), s).toBe(false);
+    }
+  });
+});
+
+describe("guard/rules-tiers: every file in tools/guard is protected from a rooted find", () => {
+  it("names each guard file in the find rule", async () => {
+    const { readdirSync } = await import("node:fs");
+    for (const f of readdirSync(join(import.meta.dirname, "..", "..", "guard"))) {
+      expect(denied(`find tools -name ${f} -delete`), f).toBe(true);
+    }
+  });
+});

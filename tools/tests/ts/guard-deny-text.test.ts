@@ -79,7 +79,7 @@ describe("guard deny text: the guard's own tools and state", () => {
   const GRANT_TOOL =
     "guard-grant opens a command the guard refuses, so it is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never run it, copy it, reproduce what it does or have another program run it. There is no sanctioned substitute: ask the user to run it.";
   const CTL_TOOL =
-    "devenv-guard-ctl turns the command guard on or off, and switching the guard off removes every other protection, so it is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal, and that includes its status report. Never run it, copy it, reproduce what it does or have another program run it. It is the user's emergency switch alone; there is no sanctioned substitute.";
+    "devenv-guard-ctl is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal, and that includes its status report. Never run it, copy it, reproduce what it does or have another program run it. There is no sanctioned substitute.";
 
   it("refuses running the grant tool", () => {
     expect(denialOf("guard-grant kubectl")).toBe(GRANT_TOOL);
@@ -109,7 +109,7 @@ describe("guard deny text: the guard's own tools and state", () => {
 
   it("refuses writing the opt-out file", () => {
     expect(denialOf("touch ~/.config/devenv/guard-disabled")).toBe(
-      "The guard's opt-out file switches the command guard off, and only devenv-guard-ctl, which is STRICTLY FORBIDDEN to agents and which only the user runs from their own terminal, may change it. Never create, write, copy, move or remove that file. It is the user's emergency switch alone; there is no sanctioned substitute.",
+      "The guard's opt-out file is STRICTLY FORBIDDEN to agents: only the user changes it. Never create, write, copy, move or remove that file. There is no sanctioned substitute.",
     );
   });
 

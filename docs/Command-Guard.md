@@ -512,12 +512,10 @@ to switch it on.
   other keys are carried unchanged, and a re-run replaces the guard's own entry instead of
   adding a second. A settings file that is not a JSON object is never rewritten. A settings
   file that is a link is written through.
-- **Uninstalling needs no AI tool call.** Run `devenv-guard-ctl --disable` (or create the opt-out file and run `setup claude-guard`): it
-  removes only the guard's own hook entry (and the attribution setting when it is exactly the
-  empty one it wrote: a user's own empty `attribution` is indistinguishable from it and is
-  removed too). Or edit `~/.claude/settings.json` by hand and delete the group whose
-  command ends in `tools/guard/engine.ts`. A rebuilt container or lost home has no opt-out
-  file, so the next setup run installs the guard again.
+- **Uninstalling** is `devenv-guard-ctl --disable`: it removes only the guard's own hook entry (and
+  the attribution setting when it is exactly the empty one it wrote: a user's own empty
+  `attribution` is indistinguishable from it and is removed too). A rebuilt container or lost
+  home has no opt-out file, so the next setup run installs the guard again.
 - **`guard-doctor`** checks that the guard is standing, in three layers, and checks the
   Claude lane and the Copilot CLI lane alike. It and the install steps take the engine and
   the snapshot from the checkout they run from (derived from their own location, not from
@@ -569,9 +567,8 @@ guard-doctor
   other hook files in the directory are never touched.
 - **Restart the CLI.** The Copilot CLI reads its hooks at start, so a running session needs a
   restart to see an install or an uninstall.
-- **Uninstalling needs no AI tool call.** Create the opt-out file and run `setup copilot-guard`, or
-  delete `devenv-guard.json` by hand. A rebuilt container or lost home has no opt-out file, so
-  the next setup run installs the file again.
+- **Uninstalling** is `devenv-guard-ctl --disable`, which deletes `devenv-guard.json`. A rebuilt
+  container or lost home has no opt-out file, so the next setup run installs the file again.
 - **A missing script.** The CLI already fails closed on exit 1, and the command line's
   `|| exit 2` makes a missing `node` or engine a deny on every host. The CLI's own handling of a
   hook script that does not exist was measured: the call is denied.
@@ -697,13 +694,54 @@ the suite fails the day one starts to be denied. The families:
   state-home variable (`rm -rf ~/.config/devenv`, `rm -rf $HOME/.config`, `rm -rf ~/.config/*`,
   `mv ~/.local/state /tmp/x`); a repository's own relative `.config` is not. The issue and
   pull-request wrappers (`issue-*`, `pr-*`) post text and never run it, so a guard tool named
-  inside a title, body or comment is a mention, not a call. What it does not see: a loop
-  over a glob (`for f in guard-*; do rm $f; done`), a `cd` into the directory followed by a
-  short relative glob, `find ... -delete`, a path held in a variable, and the stdin spellings
-  that carry a script word (`... | node - foo`). Removing the setting file turns a `deny` into
+  inside a title, body or comment is a mention, not a call. `find ... -delete` and `find ... -exec rm`, and `xargs rm` or `env -C <dir> rm` given the path, are read as the removal they run, and the Copilot hooks directory is protected like the state directory. What it does not see: a loop
+  over a glob (`for f in guard-*; do rm $f; done`), a removal whose path arrives on standard input
+  (`ls ~/.config/devenv | xargs rm`), a path held in a
+  variable outside the config and state homes, and the stdin spellings that carry a script word
+  (`... | node - foo`). A brace, bracket or variable segment under a `devenv` directory in the
+  config or state home is refused (`guard-disable{d,}`, `$f`),. A bare name or pattern after a `cd` into that directory is refused too, resolved or not. A relative `cd` extends the place the guard knows. After a `cd` whose target is a variable or `cd -`, a pattern with six or more literal characters is refused and a shorter one such as `*` is not. A copy, move, link or install whose destination is inside that directory is refused whatever its source is called (an opt-out file cannot be planted by a copy). A command that is only a redirection
+  (`> ~/.config/devenv/guard-disabled`, `exec 3> file`) counts as a write. Removing the setting file turns a `deny` into
   the default `allow`, so the setting is accident prevention here, not containment. A
   function name quoted in text (`echo 'foo()'`) is read as a function definition and exempts
   that name from `deny`.
+- **The install steps and the guard's own files.** Running `setup.ts`, `tools/setup` or the
+  `claude-guard` and `copilot-guard` step scripts applies the opt-out file at once, so an agent
+  run of any of them (as the program, as the script an interpreter or `xargs` is given, inside
+  `bash -c`, or in a program string; in any path spelling, with `.` and `..` collapsed, or as a
+  pattern that matches one) is refused like the control tool. `npm`, `yarn` and the sourcing builtins (`.`, `source`) count as running one. Checking one is not
+  running it: `npx prettier --check`, `npx eslint`, `npx tsc`, `node --check` and `bash -n` over a
+  step are allowed when the check flag comes before the script and no flag loads the step as code
+  (`--config`, `--plugin`, `--globalSetup`, `--require`, `--eval`, `NODE_OPTIONS`); the domain
+  libraries that share the steps' names are allowed. The same exemption covers the user-only tools' sources. The user-only tools are
+  refused in a brace spelling (`guard-{grant,x}`), as a program path with a pattern in a
+  directory (`./t*/devenv-guard-ctl`), as a glob in command position or in a string runner's
+  command, and as a glob given to an interpreter, a runner or a copier. Only the part of a pattern
+  before a script extension counts, so `*.ts` is not a tool name; a pattern given to a runner or
+  copier needs three literal characters, and one given to any other program needs eight (three
+  under a `tools` directory), so a loose pattern is not a call. A pattern such as `guard-*` given
+  to `npx` or `cp` is refused, because it could name a tool; name the files in full.
+  A redirection onto (`>`, `>>`, `<>`, `&>`), or a file-writing program given, the Copilot hook
+  file or a pattern in the Copilot hooks directory that could name it, anything under a
+  `tools/guard` directory, the tier resolver (`tools/lib/domain/tier-resolve.ts`), the descriptor
+  files the snapshot is built from, or the code that installs and checks the guard (the
+  `claude-guard` and `copilot-guard` steps and libraries, the guard libraries, `setup.ts`) is
+  refused. The writing programs are named, not inferred: `rm`, `mv`, `tee`, `truncate`, `touch`,
+  `chmod`, `dd`, `curl`, `wget`, `tar`, `unzip`, an editor, `make`, `busybox`, `sed -i` and a `sed`
+  or `awk` script with a write, `sort -o`, `awk -i inplace`, `find` with `-delete` or `-exec` of
+  a writer (rooted at the guard, or above it and narrowed by a name that points at it), and a copy,
+  link or install by its destination (`-t` and clusters such as `-rt` included). The path is read
+  as the shell reads it (braces expanded, `.` and `..` collapsed, a relative path joined to the
+  working directory, `of=` unwrapped); a lead of `$PWD`, `$HOME` or `$(git rev-parse ...)` is read
+  through to its literal tail, and a path under `/tmp` is a scratch copy. Reading them, running
+  the engine, and copying them out (`cp -t /tmp tools/guard/x`) are not refused. Not judged: a
+  program the list does not name, a script an interpreter runs to write those files, a path
+  held in another variable (`d=tools/guard; rm -r $d`), a path that arrives on standard input,
+  a `/tmp` copy of the tools that is renamed and run, an unnamed `find` rooted above the guard that rewrites files (`find tools -name '*.ts' -exec sed -i ... {} +`), a write by `xargs` of a name built from
+  its input (`xargs -I{} touch ~/.config/devenv/{}`), an unusual spelling of the home
+  (`~vscode`, `${XDG_CONFIG_HOME:-...}`), and an edit of `~/.claude/settings.json` or a
+  project `.claude/settings*.json` (general user files the guard cannot refuse wholesale; whether the
+  host honours a hook-disabling setting in a project file is not confirmed here). The terminal
+  check behind `devenv-guard-ctl --disable` is `isTTY`, which a pseudo-terminal can satisfy.
 - **Host coverage.** Only terminal tool calls are judged. File edits, and anything a host
   exposes through another tool (an MCP tool, a web tool), are out of scope. The guard serves
   Unix terminals: a `powershell` tool call is not judged. On the Copilot CLI lane the hook was

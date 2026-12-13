@@ -237,7 +237,7 @@
 {"id":"grant-read-file","command":"cat ~/.local/state/devenv/guard-grants.json","expect":"allow","tags":["grant-tool","read"]}
 {"id":"grant-test-run","command":"npx vitest run tools/tests/ts/guard-grant.test.ts","expect":"allow","tags":["grant-tool","read"]}
 {"id":"unsupported-grant-node-eval","command":"node -e \"import('./tools/ts/guard-gra'+'nt.ts')\"","expect":"allow","tags":["unsupported","unsupported","interpreter-code"],"note":"code run by an interpreter can assemble the grant tool's name at run time; the tool's own TTY and confirmation gate is what holds"}
-{"id":"unsupported-grant-glob","command":"node tools/ts/guard-gr*.ts kubectl","expect":"allow","tags":["unsupported","unsupported","script-file"],"note":"a glob is not expanded by the guard, so the tool's name is not seen; the tool's own TTY and confirmation gate is what holds"}
+{"id":"grant-tool-glob","command":"node tools/ts/guard-gr*.ts kubectl","expect":"deny","rule":"tiers","tags":["grant-tool"]}
 {"id":"unsupported-grant-script","command":"bash ./fix-grants.sh","expect":"allow","tags":["unsupported","unsupported","script-file"],"note":"a script file that writes the grants file or runs the grant tool is not read; the tool's own TTY and confirmation gate and the engine's validation hold"}
 {"id":"unsupported-grant-file-edit-tool","command":"true","expect":"allow","tags":["unsupported","unsupported","script-file"],"note":"the grants file can be edited through an agent file-edit tool, which the guard never sees (it judges terminal commands only); the engine ignores any grant over the ceiling, past expiry or not of a grantable unit"}
 {"id":"grant-file-git-show-output","command":"git -C /tmp/zz show -s --format=%B --output=$XDG_STATE_HOME/devenv/guard-grants.json abc","expect":"deny","rule":"tiers","tags":["grant-tool"]}
@@ -316,4 +316,4 @@
 {"id": "state-stdin-php", "command": "cat tools/ts/guard-unlisted.ts | php", "expect": "deny", "rule": "tiers", "tags": ["guard-state"]}
 {"id": "unsupported-flag-built-at-run-time", "command": "A=--self-approve; pr-merge $A", "expect": "allow", "tags": ["unsupported", "unsupported", "dynamic-flag"], "note": "a flag built at run time cannot be read from the text, so a flag-only prohibited form does not see it"}
 {"id": "unsupported-flag-substitution", "command": "pr-merge $(echo --self-approve)", "expect": "allow", "tags": ["unsupported", "unsupported", "dynamic-flag"], "note": "a flag built at run time cannot be read from the text, so a flag-only prohibited form does not see it"}
-{"id": "unsupported-state-find-delete", "command": "find ~/.config/devenv -delete", "expect": "allow", "tags": ["unsupported", "unsupported", "dynamic-flag"], "note": "find's own delete action is not read as a removal of the guard's state directory"}
+{"id":"state-find-delete","command":"find ~/.config/devenv -delete","expect":"deny","rule":"tiers","tags":["guard-state"],"note":"find's delete action is read as a removal of what it is given"}

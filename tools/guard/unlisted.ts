@@ -24,7 +24,7 @@
 
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, posix } from "node:path";
 import { globRegExp } from "./grants.ts";
 import type { Invocation } from "./parse.ts";
 
@@ -119,19 +119,82 @@ export function mentionsUnlistedTool(text: string): boolean {
 
 const GUARD_STATE_FILES = ["guard-unlisted", "guard-unlisted.part", "guard-grants.json", "guard-grants.json.part", "guard-disabled", "guard-disabled.part"];
 
-/** True when a path word has a glob in a segment after a `devenv` directory that sits in the config or state home
- *  (`~/.config/devenv/guard-*`) and could expand to one of the guard's own state files. The parent directory makes even
- *  a short pattern meaningful, which the bare-pattern length rule cannot say; a `devenv` directory anywhere else (a
- *  clone under `repos/devenv/`) is not the guard's state. */
-export function globsGuardStateFile(word: string): boolean {
+/** The words a segment can expand to by brace expansion (`guard-disable{d,}` is `guard-disable` and `guard-disabled`), bounded so a
+ *  hostile pattern cannot blow up. A segment with no braces is itself. */
+function expandBraces(segment: string, budget: { left: number; over: boolean } = { left: 64, over: false }): string[] {
+  const open = segment.indexOf("{");
+  if (open === -1) return [segment];
+  let depth = 0;
+  let close = -1;
+  for (let i = open; i < segment.length; i++) {
+    if (segment[i] === "{") depth++;
+    else if (segment[i] === "}" && --depth === 0) {
+      close = i;
+      break;
+    }
+  }
+  if (close === -1) return [segment];
+  const parts: string[] = [];
+  let level = 0;
+  let from = open + 1;
+  for (let i = open + 1; i < close; i++) {
+    if (segment[i] === "{") level++;
+    else if (segment[i] === "}") level--;
+    else if (segment[i] === "," && level === 0) {
+      parts.push(segment.slice(from, i));
+      from = i + 1;
+    }
+  }
+  parts.push(segment.slice(from, close));
+  const out: string[] = [];
+  for (const part of parts) {
+    for (const rest of expandBraces(segment.slice(close + 1), budget)) {
+      if (budget.left-- <= 0) {
+        budget.over = true;
+        return [segment];
+      }
+      out.push(...expandBraces(segment.slice(0, open) + part + rest, budget));
+    }
+  }
+  return out;
+}
+
+/** The words a word can expand to by brace expansion, or null when it expands to more than the bound (it then cannot be shown to
+ *  name nothing in particular). A word with no braces is itself. */
+export function braceSpellings(word: string): string[] | null {
+  const budget = { left: 64, over: false };
+  const out = expandBraces(word, budget);
+  return budget.over ? null : out;
+}
+
+/** True when a segment could name one of the guard's state files: literally, by a glob or bracket pattern, by brace expansion,
+ *  or by a variable or substitution that builds the name at run time. */
+function segmentMayNameStateFile(segment: string, maybeOnly = false): boolean {
+  if (/[$`]/.test(segment)) return !maybeOnly;
+  const budget = { left: 64, over: false };
+  const candidates = expandBraces(segment, budget);
+  // A pattern too large to expand cannot be shown not to name a state file, so it is treated as naming one.
+  if (budget.over) return true;
+  if (maybeOnly && segment.replace(/[?*[\]{}]/g, "").length < 6) return false;
+  return candidates.some((candidate) => {
+    if (GUARD_STATE_FILES.includes(candidate)) return segment !== candidate;
+    if (!/[?*[]/.test(candidate)) return false;
+    const re = globRegExp(candidate);
+    return re !== null && GUARD_STATE_FILES.some((name) => re.test(name));
+  });
+}
+
+/** True when a path word names, by a pattern or a built name, a file in the config or state home's `devenv` directory that could
+ *  be one of the guard's own state files (`~/.config/devenv/guard-*`, `guard-disable{d,}`, `$f`). The parent directory makes even
+ *  a short pattern meaningful, which the bare-pattern length rule cannot say; a `devenv` directory anywhere else (a clone under
+ *  `repos/devenv/`) is not the guard's state. With `relativeToStateDir` (the command's working directory is, or may be, that
+ *  directory) a word with no directory part is judged the same way. */
+export function globsGuardStateFile(word: string, relativeToStateDir: boolean | "maybe" = false): boolean {
   const segments = word.split("/");
+  if (relativeToStateDir !== false && segments.length === 1) return segmentMayNameStateFile(word, relativeToStateDir === "maybe");
   for (let at = 0; at < segments.length; at++) {
     if (segments[at] !== "devenv" || !isStateHomeSegment(segments, at)) continue;
-    return segments.slice(at + 1).some((segment) => {
-      if (!/[?*[]/.test(segment)) return false;
-      const re = globRegExp(segment);
-      return re !== null && GUARD_STATE_FILES.some((name) => re.test(name));
-    });
+    return segments.slice(at + 1).some((seg) => segmentMayNameStateFile(seg));
   }
   return false;
 }
@@ -152,8 +215,8 @@ const STATE_HOME_DIRECTORY = /(^|\/)(\.config|\.local\/state|\$\{?XDG_(CONFIG|ST
  *  (a repository's own) is not the guard's. */
 export function namesGuardStateDirectory(word: string): boolean {
   if (!HOME_ANCHOR.test(word)) return false;
-  const trimmed = word.replace(/\/+$/, "");
-  if (STATE_HOME_DIRECTORY.test(trimmed)) return true;
+  const trimmed = posix.normalize(word).replace(/\/+$/, "").replace(/\/\.$/, "");
+  if (STATE_HOME_DIRECTORY.test(trimmed) || /(^|\/)\.copilot(\/hooks)?$/.test(trimmed)) return true;
   const segments = trimmed.split("/");
   const last = segments[segments.length - 1] ?? "";
   if (last === "devenv") return STATE_HOME_DIRECTORY.test(segments.slice(0, -1).join("/"));
@@ -163,6 +226,13 @@ export function namesGuardStateDirectory(word: string): boolean {
     if (re !== null && re.test("devenv") && STATE_HOME_DIRECTORY.test(segments.slice(0, -1).join("/"))) return true;
   }
   return false;
+}
+
+/** True when a path word is the state directory or lies inside it (`~/.config/devenv`, `$XDG_STATE_HOME/devenv/x`), reached from the
+ *  user's home or a state-home variable. */
+export function insideGuardStateDirectory(word: string): boolean {
+  if (!HOME_ANCHOR.test(word)) return false;
+  return /(^|\/)(\.config|\.local\/state|\$\{?XDG_(CONFIG|STATE)_HOME\}?)\/devenv(\/|$)/.test(word);
 }
 
 /** Programs that remove or move what they are given: the ones a directory word is judged for. */

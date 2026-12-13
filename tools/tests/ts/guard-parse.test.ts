@@ -304,8 +304,25 @@ describe("guard/parse: cd tracking", () => {
 
   it("marks a cd it cannot resolve", () => {
     for (const cmd of ["cd $DIR && git status", "cd - && git status", "cd && git status", "cd \"$(pwd)/x\" && git status", "pushd x && git status", "cd ~ && git status"]) {
-      expect(cwdOf(cmd, "git"), cmd).toEqual({ unresolvable: true });
+      expect(cwdOf(cmd, "git"), cmd).toMatchObject({ unresolvable: true });
     }
+  });
+
+  it("extends the text of an unresolvable cd by a relative cd", () => {
+    expect(cwdOf("cd ~/.config; cd devenv; ls -l", "ls")).toEqual({ unresolvable: true, text: "~/.config/devenv" });
+    expect(cwdOf("cd ~; cd .config/devenv; ls -l", "ls")).toEqual({ unresolvable: true, text: "~/.config/devenv" });
+  });
+
+  it("keeps the literal target of a pushd, and of env -C, as text", () => {
+    expect(cwdOf("pushd ~/.config/devenv && ls -l", "ls")).toEqual({ unresolvable: true, text: "~/.config/devenv" });
+    expect(cwdOf("env -C ~/.config/devenv rm x", "rm")).toEqual({ unresolvable: true, text: "~/.config/devenv" });
+    expect(cwdOf("env --chdir=/tmp rm x", "rm")).toEqual({ unresolvable: true, text: "/tmp" });
+  });
+
+  it("keeps the text of an unresolvable cd target that names a place", () => {
+    expect(cwdOf("cd ~/.config/devenv && ls -l", "ls")).toEqual({ unresolvable: true, text: "~/.config/devenv" });
+    expect(cwdOf("cd $DIR && ls -l", "ls")).toEqual({ unresolvable: true, text: "$DIR" });
+    expect(cwdOf("cd - && ls -l", "ls")).toEqual({ unresolvable: true });
   });
 
   it("applies the cd to commands inside a later bash -c", () => {

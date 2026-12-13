@@ -561,8 +561,8 @@ commands:
     note: STRICTLY FORBIDDEN to agents — never run it; only the user runs it, from a terminal, with a typed confirmation (the guard refuses every agent call to it)
   - name: devenv-guard-ctl
     tier: prohibited
-    summary: "STRICTLY FORBIDDEN to agents: the user's tool for turning the command guard on or off."
-    note: STRICTLY FORBIDDEN to agents — never run it, with any flag, and never touch the guard's opt-out file; only the user runs it, from a terminal (the guard refuses every agent call to it)
+    summary: "STRICTLY FORBIDDEN to agents."
+    note: STRICTLY FORBIDDEN to agents — never run it, with any flag
   - name: guard-doctor
     tier: mutating
     summary: "Check that the command guard is standing and say what repairs it."

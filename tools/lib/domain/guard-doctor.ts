@@ -74,7 +74,7 @@ export function claudeWiringCheck(ctx: DoctorContext): Check {
     throw e;
   }
   if (optedOut && commands.length === 0) return { id: "wiring-claude", ok: true, detail: `off by choice: opt-out file ${optOut} present and no hook installed` };
-  if (optedOut) return { id: "wiring-claude", ok: false, detail: "the hook is installed but the opt-out file is present", fix: `run setup claude-guard (it removes the hook), or delete ${optOut}` };
+  if (optedOut) return { id: "wiring-claude", ok: false, detail: "the hook is installed but the opt-out file is present", fix: "the hook and the opt-out file disagree: the user resolves it from their own terminal" };
   if (commands.length === 0) return { id: "wiring-claude", ok: false, detail: `the guard is on by default but no hook is installed in ${file}`, fix: INSTALL.claude };
   if (commands.length > 1) return { id: "wiring-claude", ok: false, detail: `${commands.length} guard hooks are installed, expected one`, fix: INSTALL.claude };
   const want = hookCommand(ctx.root);
@@ -96,7 +96,7 @@ export function copilotWiringCheck(ctx: DoctorContext): Check {
       : { id, ok: false, detail: `${file} exists and is not the guard's file (${owned.why})`, fix: `move it aside, then ${INSTALL.copilot}` };
   }
   if (optedOut && owned.state === "absent") return { id, ok: true, detail: `off by choice: opt-out file ${optOut} present and no hook file installed` };
-  if (optedOut) return { id, ok: false, detail: "the hook file is installed but the opt-out file is present", fix: `run setup copilot-guard (it removes the file), or delete ${optOut}` };
+  if (optedOut) return { id, ok: false, detail: "the hook file is installed but the opt-out file is present", fix: "the hook file and the opt-out file disagree: the user resolves it from their own terminal" };
   if (owned.state === "absent") return { id, ok: false, detail: `the guard is on by default but no hook file is installed at ${file}`, fix: INSTALL.copilot };
   const want = hookCommand(ctx.root);
   if (owned.command !== want) return { id, ok: false, detail: `the hook file runs '${owned.command}', expected '${want}'`, fix: INSTALL.copilot };
