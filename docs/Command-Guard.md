@@ -212,7 +212,9 @@ stays the gate for the rest.
   never committed, never edited. Bootstrap (the `guard-snapshot` setup step) writes it;
   a descriptor change takes effect after `node tools/internal/devenv-generate-descriptor-outputs.ts --write`;
   `repo-get`, `repo-create`, `repo-update-all` and `git-update` regenerate it on exit, so a
-  new clone's manifest is picked up (`DEVENV_NO_SNAPSHOT_REFRESH=1` turns that off). A manual
+  new clone's manifest is picked up (`DEVENV_NO_SNAPSHOT_REFRESH=1` turns that off), and
+  container start regenerates it (the `guard-snapshot` setup step in
+  `.devcontainer/startup.sh`) so manifest changes present at start are live. A manual
   `git pull` is not hooked: `--check --only tier-snapshot` reports a stale snapshot. The
   guard answers through the shared resolver (`tools/lib/domain/tier-resolve.ts`), the same
   function the descriptor reader uses, proven equal to a recorded baseline over every
