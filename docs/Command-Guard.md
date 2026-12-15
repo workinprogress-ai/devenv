@@ -793,7 +793,13 @@ folder is trusted: `--allow-all-tools`, `--allow-all` and `--yolo` do not trust 
 inherits down the tree (a trusted workspace trusts every clone beneath it), and
 `COPILOT_ALLOW_ALL=true` trusts the working directory, so that variable must never be set in
 this container. The documented lock on both hosts is a managed policy or managed-settings
-file, which this container does not provide.
+file, which this container does not provide. On Claude Code 2.1.346 a hook placed in
+`/etc/claude-code/managed-settings.json` kept firing under a project, a local and a
+user-scope `disableAllHooks`, and under `allowManagedHooksOnly` (which also silences every
+user and project hook); that was measured with a scratch hook through `claude -p`. It is
+not adopted here: the file needs root at image build or bootstrap, whether the VS Code
+extension reads it and whether an interactive session does are unconfirmed, and it does not
+hold against an agent that has `sudo`, which this container's user does.
 
 What the workspace does about it:
 
