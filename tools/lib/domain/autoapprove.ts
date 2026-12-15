@@ -111,8 +111,8 @@ export function flagGuardedEntries(): string[] {
 
 /** Tools whose `--help` is not auto-approved: `devenv-guard-grant` is the user's own tool and stays closed to agent
  *  calls (its call shape reaches an agent through the guard's refusal text); `devenv-guard-unlisted` and
- *  `devenv-guard-ctl` are the user's own tools too. */
-const HELP_NOT_APPROVED = new Set(["devenv-guard-grant", "devenv-guard-unlisted", "devenv-guard-ctl"]);
+ *  `devenv-guard-ctl` and `devenv-guard-lock` are the user's own tools too. */
+const HELP_NOT_APPROVED = new Set(["devenv-guard-grant", "devenv-guard-unlisted", "devenv-guard-ctl", "devenv-guard-lock"]);
 
 /** One anchored entry per builtin tool, each approving exactly `<tool> --help`, for every tool but the excluded ones.
  *  Any further argument, chain or quoting falls outside the pattern and back to the tool's own tier. `--help` is the

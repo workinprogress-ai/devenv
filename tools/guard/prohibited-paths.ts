@@ -7,7 +7,8 @@
 // `sudo`, an editor, or a redirection onto the path is refused whatever its arguments, so a writer
 // that no list has met is refused too.
 //
-// Prohibited: the toolbox's `tools/` (not `tools/cache/` or `tools/custom/`) and `copilot/skills/`,
+// Prohibited: the toolbox's `tools/` (not `tools/cache/` or `tools/custom/`), `copilot/skills/` and the
+// machine-managed imports `copilot/knowledge/` and `copilot/engineering/`,
 // `docs/Skills.md` (the hardlink twin of the file under `copilot/skills/`), the guard's state
 // directories under the config and state homes, the Copilot hooks directory, and a project
 // `.claude/settings*.json` or `.github/copilot/settings*.json` anywhere (a project can switch the
@@ -124,7 +125,7 @@ function zones(world: PathWorld): { dirs: Zone[]; files: Zone[] } {
   const dirs: Zone[] = [];
   const files: Zone[] = [];
   for (const root of roots) {
-    dirs.push(zoneOf(join(root, "tools"), ["cache", "custom"]), zoneOf(join(root, "copilot", "skills")));
+    dirs.push(zoneOf(join(root, "tools"), ["cache", "custom"]), zoneOf(join(root, "copilot", "skills")), zoneOf(join(root, "copilot", "knowledge")), zoneOf(join(root, "copilot", "engineering")));
     files.push(zoneOf(join(root, "docs", "Skills.md")));
   }
   dirs.push(zoneOf(join(abs(env["XDG_CONFIG_HOME"], join(home, ".config")), "devenv")));
@@ -301,6 +302,75 @@ function invocationCwd(inv: Invocation, world: PathWorld): string | null | undef
   const text = inv.cwd.text;
   if (text === undefined || text === "-" || /[$`]/.test(text)) return undefined;
   return absolute(text, null, world) ?? undefined;
+}
+
+const PERMISSION_TOOLS = new Set(["chmod", "chattr", "setfacl"]);
+
+/** Whether a permission program's arguments add write access: a `chmod` mode with a write bit or a copied class, an unlock of `chattr`
+ *  (`-i`, `-a`), a `setfacl` entry with `w`. A mode that only removes bits, and a flag alone, grant nothing. */
+function grantsWrite(program: string, args: readonly string[]): boolean {
+  if (program === "chmod") {
+    if (args.some((a) => a.startsWith("--reference"))) return true;
+    return args.some((a) => {
+      if (/^[0-7]{1,4}$/.test(a)) return [...a.slice(-3)].some((d) => (Number(d) & 2) !== 0);
+      return !a.startsWith("--") && a.split(",").some((c) => {
+        const m = /^[ugoa]*([-+=])([rwxXstugo]*)$/.exec(c);
+        return m !== null && m[1] !== "-" && /[wugo]/.test(m[2] as string);
+      });
+    });
+  }
+  if (program === "chattr") return args.some((a) => /^[-=][A-Za-z]*[ia]/.test(a));
+  return args.some((a) => /:[-rwxX]*w[-rwxX]*(,|$)/.test(a)) && args.some((a) => /^(-[A-Za-z]*[mMs]|--(modify|modify-file|set|set-file))$/.test(a));
+}
+
+/** The words of a permission program that name what it changes: not its flags, its mode or its entry. */
+function permissionPaths(program: string, args: readonly string[]): string[] {
+  const words = args.filter((a) => !a.startsWith("-") || a === "-");
+  if (program === "chmod") return args.some((a) => a.startsWith("--reference")) ? words : words.slice(1);
+  if (program === "chattr") return words.filter((a) => !/^[+=]/.test(a));
+  return words.filter((a) => !a.includes(":"));
+}
+
+/** True when the invocation changes permissions on a tree that holds a read-only toolbox path, without naming that path: a recursive
+ *  `chmod`, `chattr` or `setfacl` over a directory above it, or a `find` that runs one over such a directory. A path inside the tree is
+ *  refused already by {@link touchesProhibitedPath}; only a run-time-built path escapes this, which the docs state. */
+export function widensLockedPaths(inv: Invocation, world: PathWorld = liveWorld()): boolean {
+  const target = unwrapped(inv) ?? inv;
+  if (target !== inv && widensLockedPaths(target, world)) return true;
+  let program = target.program;
+  let args = target.args;
+  if (program === "sudo" || program === "doas") {
+    const at = args.findIndex((a) => PERMISSION_TOOLS.has(a) || a === "find");
+    if (at === -1) return false;
+    program = args[at] as string;
+    args = args.slice(at + 1);
+  }
+  if (program === null) return false;
+  const cwd = invocationCwd(inv, world);
+  const { dirs, files } = zones(world);
+  const reaches = (segs: string[]): boolean =>
+    [...dirs, ...files].some((z) => inZone(segs, z, false) || (segs.length < z.segments.length && segs.every((s, i) => segmentMatches(s, z.segments[i] as string))));
+  const over = (words: readonly string[]): boolean =>
+    words.some((word) =>
+      (braceSpellings(word) ?? [word]).some((spelling) => {
+        const path = absolute(spelling, cwd, world);
+        if (path === null) return false;
+        const real = GLOB.test(path) ? null : resolved(path, world);
+        return [path, real].some((p) => p !== null && reaches(p.split("/").filter((s) => s !== "")));
+      }),
+    );
+  if (PERMISSION_TOOLS.has(program)) {
+    if (!args.some((a) => /^-[A-Za-z]*R/.test(a) || a === "--recursive") || !grantsWrite(program, args)) return false;
+    return over(permissionPaths(program, args));
+  }
+  if (program !== "find") return false;
+  const roots: string[] = [];
+  for (const a of args) {
+    if (a.startsWith("-") || a === "!" || a === "(") break;
+    roots.push(a);
+  }
+  const runs = args.some((a, i) => /^-(exec|execdir|ok|okdir)$/.test(a) && PERMISSION_TOOLS.has(args[i + 1] ?? "") && grantsWrite(args[i + 1] as string, args.slice(i + 2)));
+  return runs && over(roots.length === 0 ? ["."] : roots);
 }
 
 /** True when the command, run from the invocation's directory, names a prohibited path in a way only a reader or a runner may.

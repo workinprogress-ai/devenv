@@ -34,7 +34,7 @@ import * as ctl from "./guard-ctl.ts";
 import type { Invocation } from "./parse.ts";
 import type { Policy } from "./policy-schema.ts";
 import type { RuleContext, RuleVerdict } from "./rule.ts";
-import { literalAssignments, touchesProhibitedPath, type PathWorld } from "./prohibited-paths.ts";
+import { literalAssignments, touchesProhibitedPath, widensLockedPaths, type PathWorld } from "./prohibited-paths.ts";
 import * as scope from "./scope.ts";
 import * as tiers from "./tiers.ts";
 import * as unlisted from "./unlisted.ts";
@@ -83,7 +83,7 @@ function isReading(inv: Invocation): boolean {
 
 // A name check that also reads the brace spellings of a word (`guard-{grant,x}`); a word that expands to more than the bound, and
 // could be a guard tool, is treated as naming one.
-const TOOL_HINT = /guard|ctl|unlisted|grant/;
+const TOOL_HINT = /guard|ctl|unlisted|grant|lock/;
 function spell(names: (word: string) => boolean): (word: string) => boolean {
   return (word) => {
     if (names(word)) return true;
@@ -95,6 +95,7 @@ function spell(names: (word: string) => boolean): (word: string) => boolean {
 const namesGrant = spell(grants.namesGrantTool);
 const namesUnlisted = spell(unlisted.namesUnlistedTool);
 const namesCtl = spell(ctl.namesCtlTool);
+const namesLock = spell(ctl.namesLockTool);
 const namesOptOut = spell(ctl.namesOptOutFile);
 const mentionsOptOut = spell(ctl.mentionsOptOutFile);
 
@@ -134,6 +135,9 @@ const UNLISTED_TOOL_DENY =
 const CTL_TOOL_DENY =
   "devenv-guard-ctl is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal, and that includes its status report. Never run it, copy it, reproduce what it does or have another program run it. There is no sanctioned substitute.";
 
+const LOCK_TOOL_DENY =
+  "devenv-guard-lock is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal, and that includes its status report. Never run it, copy it, reproduce what it does or have another program run it. There is no sanctioned substitute.";
+
 const OPT_OUT_FILE_DENY =
   "The guard's opt-out file is STRICTLY FORBIDDEN to agents: only the user changes it. Never create, write, copy, move or remove that file. There is no sanctioned substitute.";
 
@@ -152,6 +156,14 @@ function runsCtlTool(inv: Invocation): boolean {
   if (inv.program !== null && STRING_RUNNERS.has(inv.program) && inv.args.some((a) => a.split(/\s+/).some(namesCtl))) return true;
   if (inv.redirects.some((r) => ctl.mentionsCtlTool(r) || namesCtl(r))) return true;
   return !isReading(inv) && !(onlyChecks(inv) && !loadsFile(inv, (w) => namesCtl(w) || ctl.mentionsCtlTool(w))) && inv.args.some((a) => namesCtl(a) || (!carriesText(inv) && ctl.mentionsCtlTool(a)));
+}
+
+/** True when the invocation runs the lock tool: it is the program, or it is a word of a program that is not a reader. */
+function runsLockTool(inv: Invocation): boolean {
+  if (inv.program !== null && namesLock(inv.program)) return true;
+  if (inv.program !== null && STRING_RUNNERS.has(inv.program) && inv.args.some((a) => a.split(/\s+/).some(namesLock))) return true;
+  if (inv.redirects.some((r) => ctl.mentionsLockTool(r) || namesLock(r))) return true;
+  return !isReading(inv) && !(onlyChecks(inv) && !loadsFile(inv, (w) => namesLock(w) || ctl.mentionsLockTool(w))) && inv.args.some((a) => namesLock(a) || (!carriesText(inv) && ctl.mentionsLockTool(a)));
 }
 
 /** True when the invocation writes the opt-out file: a redirection onto it, or a word of a program that is not a reader. */
@@ -200,8 +212,11 @@ function disturbsGuardState(inv: Invocation): boolean {
 const GUARD_STEP_DENY =
   "The setup steps that install or remove the guard's hooks, and setup.ts that runs them, are STRICTLY FORBIDDEN to agents: only the user runs setup, from their own terminal. Never run them, copy them or have another program run them. There is no sanctioned substitute.";
 
+const LOCKED_WIDEN_DENY =
+  "The toolbox's tools/ and copilot/ trees are kept read-only, and a recursive chmod, chattr or setfacl (or a find that runs one) over a directory that holds them would make them writable. Never change permissions or attributes to make a protected path writable, directly or through a parent directory. There is no sanctioned substitute: report the gap to the user and let them decide.";
+
 const GUARD_PATH_DENY =
-  "The guard's own code, rules, tier snapshot, state, hook files and the project settings files that can switch it off (tools/, copilot/skills/, the guard's state directory, the Copilot hooks directory, .claude/settings*.json, .github/copilot/settings*.json) are changed only by the user. A command that names one may only read it (cat, ls, grep, head, tail, git diff) or run or check it (node, bash, a test or check runner); never write, create, copy, move, truncate, chmod or remove it, and never redirect onto it. There is no sanctioned substitute: report the gap to the user and let them decide.";
+  "The guard's own code, rules, tier snapshot, state, hook files and the project settings files that can switch it off (tools/, copilot/skills/, copilot/knowledge/, copilot/engineering/, the guard's state directory, the Copilot hooks directory, .claude/settings*.json, .github/copilot/settings*.json) are changed only by the user. A command that names one may only read it (cat, ls, grep, head, tail, git diff) or run or check it (node, bash, a test or check runner); never write, create, copy, move, truncate, chmod or remove it, and never redirect onto it. There is no sanctioned substitute: report the gap to the user and let them decide.";
 
 // Programs that run a script file or a program string; one given a guard step is running it.
 const RUNNERS: ReadonlySet<string> = new Set([...unlisted.STDIN_INTERPRETERS, "npx", "pnpm", "npm", "yarn", "tsx", "env", "xargs", ".", "source"]);
@@ -328,6 +343,7 @@ const GLOB_TOOL_NAMES: ReadonlyArray<{ name: string; reason: string; names: (wor
   { name: unlisted.UNLISTED_TOOL, reason: UNLISTED_TOOL_DENY, names: namesUnlisted },
   { name: unlisted.UNLISTED_FILE, reason: UNLISTED_TOOL_DENY, names: namesUnlisted },
   { name: ctl.CTL_TOOL, reason: CTL_TOOL_DENY, names: namesCtl },
+  { name: ctl.LOCK_TOOL, reason: LOCK_TOOL_DENY, names: namesLock },
 ];
 const GLOB_DENY = "A pattern in this command could expand to a tool the guard refuses; name the files in full instead of a pattern. ";
 const TOOL_EXT = /\.(ts|js|mjs|cjs|sh)$/;
@@ -373,6 +389,7 @@ const GUARDED_TOOLS: readonly GuardedTool[] = [
   { names: namesGrant, mentions: grants.mentionsGrantTool, reason: GRANT_TOOL_DENY },
   { names: namesUnlisted, mentions: unlisted.mentionsUnlistedTool, reason: UNLISTED_TOOL_DENY },
   { names: namesCtl, mentions: ctl.mentionsCtlTool, reason: CTL_TOOL_DENY },
+  { names: namesLock, mentions: ctl.mentionsLockTool, reason: LOCK_TOOL_DENY },
 ];
 
 const INPUT_REDIRECT = /^\d*<(?![<>])/;
@@ -431,6 +448,7 @@ export function evaluate(invocations: readonly Invocation[], ctx: RuleContext): 
   if (all.some(writesGrantFile)) return { reason: GRANT_FILE_DENY };
   if (all.some(changesUnlistedSetting)) return { reason: UNLISTED_TOOL_DENY };
   if (all.some(runsCtlTool)) return { reason: CTL_TOOL_DENY };
+  if (all.some(runsLockTool)) return { reason: LOCK_TOOL_DENY };
   if (all.some(writesOptOutFile)) return { reason: OPT_OUT_FILE_DENY };
   if (all.some(runsGuardStep)) return { reason: GUARD_STEP_DENY };
   for (const tool of GUARDED_TOOLS) if (feedsInterpreter(invocations, tool)) return { reason: tool.reason };
@@ -443,6 +461,7 @@ export function evaluate(invocations: readonly Invocation[], ctx: RuleContext): 
     vars: literalAssignments(ctx.command),
   };
   if (all.some((inv) => touchesProhibitedPath(inv, world))) return { reason: GUARD_PATH_DENY };
+  if (all.some((inv) => widensLockedPaths(inv, world))) return { reason: LOCKED_WIDEN_DENY };
   for (const inv of all) {
     const globbed = globbedGuardTool(inv);
     if (globbed !== null) return { reason: globbed };

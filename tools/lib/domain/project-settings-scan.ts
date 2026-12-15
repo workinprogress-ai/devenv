@@ -2,8 +2,9 @@
 // on both lanes. Claude Code and the Copilot CLI merge hook lists across scopes, so a project cannot
 // remove a user hook by listing others; the one project-level setting measured to remove it is
 // `disableAllHooks`. The Copilot CLI also reads `.claude/settings*.json`, so those files matter on both
-// lanes. `disabledHooks` (Copilot's per-hook suppression, not measured) is refused when non-empty, and
-// a file that does not parse is refused too: what a host would do with it is not something to bet the
+// lanes. `disabledHooks` is refused when non-empty. The Copilot CLI ignores a repository's copy of it, so
+// this refusal is stricter than the measured threat needs; it stays until the owner rules on relaxing it.
+// A file that does not parse is refused too: what a host would do with it is not something to bet the
 // guard on.
 // Pure functions over text, a directory tree, or a git ref; nothing here changes anything.
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";

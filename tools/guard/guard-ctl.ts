@@ -13,6 +13,9 @@ import { braceSpellings } from "./unlisted.ts";
 /** The tool that turns the guard on or off. The engine refuses it from every agent call. */
 export const CTL_TOOL = "devenv-guard-ctl";
 
+/** The user's tool that unlocks the toolbox's read-only trees. Refused like the control tool, in the same spellings. */
+export const LOCK_TOOL = "devenv-guard-lock";
+
 /** The file whose presence turns the guard off at the next setup run. */
 export const OPT_OUT_FILE = "guard-disabled";
 
@@ -30,6 +33,17 @@ export function namesCtlTool(word: string): boolean {
  *  optionally with a script extension, not part of a longer name. */
 export function mentionsCtlTool(text: string): boolean {
   return /(^|[^A-Za-z0-9_.-])devenv-guard-ctl(\.(ts|js|mjs|cjs|sh))?(?![A-Za-z0-9_.-])/.test(text);
+}
+
+/** True when a word names the lock tool: its stub or its source, by any path (the file name only, as for the control tool). */
+export function namesLockTool(word: string): boolean {
+  const base = posix.basename(word);
+  return base === LOCK_TOOL || TOOL_EXTENSIONS.some((ext) => base === `${LOCK_TOOL}${ext}`);
+}
+
+/** True when text mentions the lock tool as a token: the name, optionally with a script extension, not part of a longer name. */
+export function mentionsLockTool(text: string): boolean {
+  return /(^|[^A-Za-z0-9_.-])devenv-guard-lock(\.(ts|js|mjs|cjs|sh))?(?![A-Za-z0-9_.-])/.test(text);
 }
 
 /** True when a word names the opt-out file or its write-in-progress file, by any path. */

@@ -4,7 +4,7 @@
   "components": {
     "instructions": {
       "path": "copilot/copilot-instructions.md",
-      "ceiling": 11486
+      "ceiling": 11238
     },
     "rules": {
       "path": "copilot/copilot-rules.md",

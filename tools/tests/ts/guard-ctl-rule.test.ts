@@ -51,6 +51,34 @@ describe("guard/rules-tiers: devenv-guard-ctl is refused from every agent call",
   });
 });
 
+describe("guard/rules-tiers: devenv-guard-lock is refused from every agent call", () => {
+  it("in every spelling", () => {
+    for (const s of [
+      "devenv-guard-lock lock",
+      "devenv-guard-lock unlock",
+      "devenv-guard-lock status",
+      "/workspaces/devenv/tools/devenv-guard-lock lock",
+      "node tools/ts/devenv-guard-lock.ts unlock",
+      "bash -c 'devenv-guard-lock unlock'",
+      "env FOO=1 devenv-guard-lock lock",
+      "echo x; devenv-guard-lock unlock",
+      "echo $(devenv-guard-lock status)",
+      "xargs devenv-guard-lock lock",
+      "devenv-guard-lock exec-unlocked -- touch tools/x",
+      "python3 -c 'import os; os.system(\"devenv-guard-lock unlock\")'",
+    ]) {
+      expect(denied(s), s).toBe(true);
+      expect(reason(s), s).toMatch(/STRICTLY FORBIDDEN/);
+    }
+  });
+
+  it("still lets agents read about it", () => {
+    for (const s of ["grep -rn devenv-guard-lock docs", "rg devenv-guard-lock tools"]) {
+      expect(denied(s), s).toBe(false);
+    }
+  });
+});
+
 describe("guard/rules-tiers: the opt-out file is writable only by the user", () => {
   it("refuses every write", () => {
     for (const s of [

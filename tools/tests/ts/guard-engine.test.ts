@@ -292,6 +292,8 @@ describe("guard/engine: as a process", () => {
     cpSync(join(GUARD_DIR, "..", "lib", "domain", "tier-resolve.ts"), join(root, "tools", "lib", "domain", "tier-resolve.ts"));
     const d = join(root, "tools", "guard");
     cpSync(GUARD_DIR, d, { recursive: true });
+    // The toolbox's trees are read-only and a copy keeps their modes; the cases below break files in the copy.
+    spawnSync("chmod", ["-R", "u+w", root]);
     return d;
   }
 

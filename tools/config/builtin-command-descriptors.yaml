@@ -599,6 +599,10 @@ commands:
     tier: prohibited
     summary: "STRICTLY FORBIDDEN to agents."
     note: STRICTLY FORBIDDEN to agents — never run it, with any flag
+  - name: devenv-guard-lock
+    tier: prohibited
+    summary: "STRICTLY FORBIDDEN to agents."
+    note: STRICTLY FORBIDDEN to agents — never run it, with any flag
   - name: devenv-guard-doctor
     tier: mutating
     summary: "Check that the command guard is standing and say what repairs it."

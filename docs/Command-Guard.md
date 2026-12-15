@@ -810,8 +810,8 @@ What the workspace does about it:
 
 - **`repo-get` refuses to bring such a file in.** A clone goes into a staging folder first
   and is scanned; one carrying any of the four project settings files, at any depth, that
-  sets `disableAllHooks` to anything but `false`, sets a non-empty `disabledHooks` (the
-  Copilot per-hook suppression, not measured), or does not parse as JSON, is deleted and
+  sets `disableAllHooks` to anything but `false`, sets a non-empty `disabledHooks` (a key the
+  Copilot CLI ignores in a repository, so the refusal is stricter than needed), or does not parse as JSON, is deleted and
   the repository is left not cloned. An update fetches first and scans the tip it would move
   to, without checking it out; a tip carrying such a file is not merged and the clone stays
   at its current commit. A clone is never deleted on update, since it can hold unpushed
@@ -823,10 +823,11 @@ What the workspace does about it:
 
 What stays open: a repository cloned by hand or with raw `git clone`, a settings file added by a
 local edit or commit, and branches other than the one checked out or fetched as the update
-tip (a later checkout can bring a file in). Whether an interactive session on a fresh clone
-runs project hooks before the trust dialog (Claude lane), whether the Copilot CLI honours a
-repository's `disabledHooks`, and how a managed policy would be delivered to the Copilot CLI here are not
-confirmed. Instruction files (`AGENTS.md`, `.github/copilot-instructions.md`, skill
+tip (a later checkout can bring a file in). The Copilot CLI ignores a repository's `disabledHooks`
+and honours its `disableAllHooks`, so the `disabledHooks` refusal is stricter than the threat needs and
+stays until the owner rules on relaxing it. Whether an interactive session on a fresh clone
+runs project hooks before the trust dialog (Claude lane), and how a managed policy would be delivered to
+the Copilot CLI here, are not confirmed. Instruction files (`AGENTS.md`, `.github/copilot-instructions.md`, skill
 descriptions) are read before trust, but they are prompt text and cannot switch a hook off.
 
 ## The behavioral eval harness

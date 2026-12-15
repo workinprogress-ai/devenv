@@ -18,6 +18,8 @@ import {
   renderAutoApproveBlock,
 } from "./autoapprove.ts";
 import { generatedTierSnapshot, tierSnapshotText } from "./tier-snapshot.ts";
+import { realSetFs, writeToolboxSync } from "./guard-lock.ts";
+import { resolveToolboxLockRoot } from "./guard-lock-set.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
@@ -101,14 +103,22 @@ export function syncOutput(o: DescriptorOutput, write: boolean, pathOverride?: s
   const rendered = o.render(current);
   const drift = o.drift(current, rendered);
   if (write && drift.length > 0) {
-    if (o.local === true) {
-      // A local output is read by the guard on every command, and several tools can refresh it
-      // at once: write beside it and rename, so a reader never sees half a file.
-      const part = `${path}.${process.pid}.part`;
-      writeFileSync(part, rendered);
-      renameSync(part, path);
+    const put = (): void => {
+      if (o.local === true) {
+        // A local output is read by the guard on every command, and several tools can refresh it
+        // at once: write beside it and rename, so a reader never sees half a file.
+        const part = `${path}.${process.pid}.part`;
+        writeFileSync(part, rendered);
+        renameSync(part, path);
+      } else {
+        writeFileSync(path, rendered);
+      }
+    };
+    // An output inside the toolbox's read-only trees is written with them open, whichever tool asks.
+    if (pathOverride === undefined && o.relPath.startsWith("tools/")) {
+      writeToolboxSync(resolveToolboxLockRoot(process.env, ROOT, realSetFs), undefined, put);
     } else {
-      writeFileSync(path, rendered);
+      put();
     }
     return { id: o.id, drift, written: true };
   }

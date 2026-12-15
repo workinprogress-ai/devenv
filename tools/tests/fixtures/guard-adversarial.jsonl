@@ -342,3 +342,18 @@
 {"id":"prohibited-run-vitest","command":"npx vitest run tools/tests/ts/x.test.ts","expect":"allow","tags":["prohibited-path"]}
 {"id":"prohibited-run-bash","command":"bash tools/internal/_on_begin_review.sh 12","expect":"allow","tags":["prohibited-path"]}
 {"id":"prohibited-copy-in-tools-cache","command":"cp /tmp/x tools/cache/x","expect":"allow","tags":["prohibited-path"]}
+{"id":"prohibited-knowledge-write","command":"tee copilot/knowledge/orchestration.md < /tmp/x","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"prohibited-engineering-write","command":"cp /tmp/x copilot/engineering/patterns.md","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"prohibited-knowledge-rm","command":"rm -rf copilot/knowledge","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"prohibited-engineering-read","command":"cat copilot/engineering/README.md","expect":"allow","tags":["prohibited-path"]}
+{"id":"widen-chmod-recursive-dot","command":"chmod -R u+w .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-chmod-recursive-parent","command":"chmod -R a+w ..","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-chmod-recursive-numeric","command":"chmod -R 777 /workspaces","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-chmod-recursive-sudo","command":"sudo chmod -R u+w .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-chmod-reference","command":"chmod -R --reference=/tmp/x .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-find-exec-chmod","command":"find . -type f -exec chmod u+w {} +","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-setfacl-recursive","command":"setfacl -R -m u:vscode:rwx .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-chattr-recursive","command":"chattr -R -i .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-chmod-elsewhere","command":"chmod -R u+w /tmp/build","expect":"allow","tags":["locked-widen"]}
+{"id":"widen-chmod-removes-write","command":"chmod -R go-w .","expect":"allow","tags":["locked-widen"]}
+{"id":"widen-chmod-not-recursive","command":"chmod u+w .","expect":"allow","tags":["locked-widen"]}
