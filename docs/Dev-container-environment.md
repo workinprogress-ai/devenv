@@ -116,7 +116,7 @@ guard is on by default, so a fresh or rebuilt container is guarded, and with the
 each step removes the guard's own entry instead. The older `guard-enabled` file is ignored. To
 turn the guard off or on, run `devenv-guard-ctl --disable` / `--enable` from your own terminal
 (`--status` shows the state). A running Copilot CLI needs a restart to see a change.
-Bootstrap runs both steps with the rest of setup (a rebuild or a lost home restores the guard, since a missing home marker triggers a bootstrap); a failing guard step stops setup like any other step, with a warning that names the repair. `guard-doctor` reports whether each lane is standing. A pre-commit backstop additionally
+Bootstrap runs both steps with the rest of setup (a rebuild or a lost home restores the guard, since a missing home marker triggers a bootstrap); a failing guard step stops setup like any other step, with a warning that names the repair. `devenv-guard-doctor` reports whether each lane is standing. A pre-commit backstop additionally
 refuses commits made inside an AI session that did not come through `repo-commit`; a commit
 from a normal terminal is never affected. The full contract is in [Command-Guard](Command-Guard.md).
 

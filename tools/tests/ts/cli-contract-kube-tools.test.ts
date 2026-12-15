@@ -40,6 +40,11 @@ beforeEach(() => {
       '  "get namespace") [ "$3" = "prod" ] || [ "$3" = "web" ] ;;',
       '  "get pods") printf \'{"items":[{"metadata":{"name":"myapp-1"}}]}\' ;;',
       '  "get deployments") printf \'{"items":[{"metadata":{"name":"myapp"}}]}\' ;;',
+      '  "get statefulsets") printf \'{"items":[]}\' ;;',
+      '  "get nodes") printf \'{"items":[{"metadata":{"name":"node-a"}}]}\' ;;',
+      '  "get node") printf \'{"spec":{}}\' ;;',
+      '  "get configmaps") printf \'{"items":[{"metadata":{"name":"myapp-cfg"}}]}\' ;;',
+      '  "get deployment") printf \'{"spec":{"template":{"spec":{}}}}\' ;;',
       "esac",
       "",
     ].join("\n"),
@@ -79,6 +84,15 @@ const KUBE_TOOLS = [
   "kube-pod-restart",
   "kube-set-image",
   "kube-rollout-undo",
+  "kube-apply",
+  "kube-delete",
+  "kube-node-cordon",
+  "kube-node-uncordon",
+  "kube-node-drain",
+  "kube-node-taint",
+  "kube-pod-tolerate",
+  "kube-pod-label",
+  "kube-pod-annotate",
   "kube-list-pods",
   "kube-pod-select",
   "kube-deployment-select",
@@ -257,6 +271,26 @@ describe("non-forwarding tools reject stray options", () => {
   });
 });
 
+// --yes is the sanctioned non-interactive confirm: it proceeds and states the confirmation once on stdout.
+describe.each([
+  ["kube-set-image", ["-n", "prod", "myapp", "web=img:2", "--yes"], "set image"],
+  ["kube-rollout-undo", ["-n", "prod", "myapp", "--yes"], "roll back"],
+  ["kube-delete", ["-n", "prod", "configmap", "myapp", "--yes"], "delete configmap"],
+  ["kube-node-cordon", ["node-a", "--yes"], "cordon node"],
+  ["kube-node-uncordon", ["node-a", "--yes"], "uncordon node"],
+  ["kube-node-drain", ["node-a", "--yes"], "drain node"],
+  ["kube-node-taint", ["node-a", "k=v:NoSchedule", "--yes"], "add taint"],
+  ["kube-pod-tolerate", ["-n", "prod", "myapp", "k=v:NoSchedule", "--yes"], "let deployment"],
+  ["kube-pod-label", ["-n", "prod", "myapp", "team=blue", "--yes"], "label deployment"],
+  ["kube-pod-annotate", ["-n", "prod", "myapp", "note=x", "--yes"], "annotate deployment"],
+])("%s --yes", (tool, args, change) => {
+  it("prints the confirmed line and proceeds", () => {
+    const r = run(tool, args);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain(`confirmed: --yes ${change}`);
+  });
+});
+
 // Every wrapper takes the explicit --context and every kubectl call it makes carries it
 // (resolution and listing included), so the registry's kubecontext, not the ambient one, is targeted.
 const CONTEXT_CASES: Array<[string, string[]]> = [
@@ -275,6 +309,14 @@ const CONTEXT_CASES: Array<[string, string[]]> = [
   ["kube-pod-scale", ["--context", "ctxA", "-n", "prod", "myapp", "2", "--yes"]],
   ["kube-set-image", ["--context", "ctxA", "-n", "prod", "myapp", "web=img:2", "--yes"]],
   ["kube-rollout-undo", ["--context", "ctxA", "-n", "prod", "myapp", "--yes"]],
+  ["kube-delete", ["--context", "ctxA", "-n", "prod", "configmap", "myapp", "--yes"]],
+  ["kube-node-cordon", ["--context", "ctxA", "node-a", "--yes"]],
+  ["kube-node-uncordon", ["--context", "ctxA", "node-a", "--yes"]],
+  ["kube-node-drain", ["--context", "ctxA", "node-a", "--yes"]],
+  ["kube-node-taint", ["--context", "ctxA", "node-a", "k=v:NoSchedule", "--yes"]],
+  ["kube-pod-tolerate", ["--context", "ctxA", "-n", "prod", "myapp", "k=v:NoSchedule", "--yes"]],
+  ["kube-pod-label", ["--context", "ctxA", "-n", "prod", "myapp", "team=blue", "--yes"]],
+  ["kube-pod-annotate", ["--context", "ctxA", "-n", "prod", "myapp", "note=x", "--yes"]],
 ];
 
 describe.each(CONTEXT_CASES)("%s --context", (tool, args) => {

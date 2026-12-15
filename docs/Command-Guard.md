@@ -123,7 +123,7 @@ model follows it. It never contains a stack trace.
   installed hook is `node <engine> || exit 2`, the path quoted only when it has a character that needs it: if `node` is missing from `PATH`, older than
   the floor (23.6.0), or the engine file is gone, the shell's own failure (exit 127 or 1) becomes
   exit 2, a deny, on the hosts that would otherwise fail open. The installed command line is
-  what the install canary and `guard-doctor` run, so the quoting and the suffix are tested as
+  what the install canary and `devenv-guard-doctor` run, so the quoting and the suffix are tested as
   installed, with the installer's own environment: a host that starts hooks with a thinner `PATH`
   than the installer's can fail to find `node`, and the suffix then denies every terminal call
   (safe, but a visible failure). The suffix cannot help when the host cannot run a shell at all; there the outcome
@@ -168,7 +168,7 @@ otherwise be silently ignored. The sections are:
   the statement that this form has no sanctioned substitute (no route is named). It
   always tells the agent to show the user the exact command and ask them to run it, or to
   report the gap, and it keeps the no-circumvention sentence. A grantable unit adds the
-  exact `guard-grant <unit>` line for the user to run; the agent never runs it. Refusals of
+  exact `devenv-guard-grant <unit>` line for the user to run; the agent never runs it. Refusals of
   the guard's own tools and state, parse problems and heredocs keep their own wording.
 - **parse**: what to do with a command the parser cannot read (`onProblem`, `deny` by
   default) and with a program name built at run time (`onDynamicProgram`, `allow` by
@@ -245,19 +245,28 @@ stays the gate for the rest.
   `repos`, `boards` and `pipelines` forms are `prohibited` with a route (and grantable),
   while its cloud groups stay `mutating`. `kubectl` is `prohibited` with a route per form
   (`scale` to `kube-pod-scale`, `set image` to `kube-set-image`, `rollout restart` to
-  `kube-pod-restart`, `rollout undo` to `kube-rollout-undo`, `delete pod` to
-  `kube-pod-delete`, `exec`, `port-forward`, `config`) and open read forms (`get`, `describe`,
+  `kube-pod-restart`, `rollout undo` to `kube-rollout-undo`, `apply`, `create` and
+  `replace` to `kube-apply`, `delete pod` to `kube-pod-delete`, `delete job`, `cronjob` and
+  `configmap` (and their plural and short spellings) to `kube-delete`, `cordon`, `uncordon`,
+  `drain` and `taint` to `kube-node-cordon`, `kube-node-uncordon`, `kube-node-drain` and
+  `kube-node-taint`, `label` and `annotate` to `kube-pod-label` and `kube-pod-annotate`, `exec`, `port-forward`, `config`) and open read forms (`get`, `describe`,
   `logs`, `top`, `events`, `rollout status`, `rollout history`, `version`, `api-resources`,
-  `api-versions`, `explain`, `cluster-info`, `auth can-i`). `terraform` is wholly `prohibited`
+  `api-versions`, `explain`, `cluster-info`, `auth can-i`). `helm` is `mutating`; its `install`, `upgrade`, `uninstall` and `rollback` forms are `prohibited` and
+  grantable on purpose, with a `reason` the refusal states (release changes normally go through the chart in
+  git and its deploy pipeline), while its read verbs and `helm repo add`, which only edits the local
+  repository list, stay open. `terraform` is wholly `prohibited`
   (grantable, no route, no read forms) until sanctioned tools exist; they declare their routes
   by changing that curated entry, since a cloned repository's manifest never answers for a name
   a higher layer declares. The `kubectl` entry itself has no route, so
-  a verb with no wrapper (`apply`, `patch`, `drain`) is refused with "no sanctioned
-  substitute" rather than a route that does not cover it. Forms match literal words, so
+  a verb or kind with no wrapper (`patch`, `delete deployment`) is refused with "no sanctioned
+  substitute" rather than a route that does not cover it. `patch` is declared on purpose, with a
+  `reason:` the refusal states: an arbitrary patch cannot be previewed in a way that sizes its
+  effect, so it stays grant-only, and the common jobs have their own tools (`kube-pod-tolerate`,
+  `kube-pod-scale`, `kube-pod-label`, `kube-pod-annotate`, `kube-set-image`). Forms match literal words, so
   `kubectl delete pod/x` misses the `delete pod` form and gets that no-route refusal; a
-  whole-program grant (`guard-grant kubectl`) still opens every form.
+  whole-program grant (`devenv-guard-grant kubectl`) still opens every form.
 - **Per-form tiers.** A descriptor may carry `forms`, each with a tier and, when prohibited,
-  a route and an optional `grantable` mark. The most specific matching form wins (more
+  a route (or, with no route, a `reason` the refusal states) and an optional `grantable` mark. The most specific matching form wins (more
   literal words first, then a closed form over an open one, then declaration order); a form
   inherits nothing from its entry, and `grantable` is opt-in. Restricted and destructive
   entries ignore forms, except in the manifest layer. The syntax is in
@@ -382,7 +391,7 @@ A prohibited command can be opened for a while, by the **user only**. A grant is
 situational decision, not a standing property of a skill, so the hook never needs to know
 which skill is calling: it checks the grant file, not the caller.
 
-- **Who grants.** The user, with `guard-grant UNIT [DURATION]` from a terminal
+- **Who grants.** The user, with `devenv-guard-grant UNIT [DURATION]` from a terminal
   ([Tooling-Standards](Tooling-Standards.md) has its output and exit codes). It refuses
   without a terminal, shows the unit and the duration, and writes only after the unit is typed
   back. An agent cannot run it: the guard refuses it (below).
@@ -391,7 +400,7 @@ which skill is calling: it checks the grant file, not the caller.
   and `grantable` in the descriptors, resolved through the shared resolver; `git` is not
   grantable, and a unit that is not exactly what the descriptors refuse is refused.
 - **Expiry.** Time only, no use count: 30 minutes by default, 4 hours at most.
-  `guard-grant --list` shows what is in force and `guard-grant --revoke UNIT` removes a grant.
+  `devenv-guard-grant --list` shows what is in force and `devenv-guard-grant --revoke UNIT` removes a grant.
 - **Where.** One file per user, `${XDG_STATE_HOME:-~/.local/state}/devenv/guard-grants.json`,
   beside the observe log, private to the user.
 - **What the engine does.** It reads the file on every call and keeps only grants of one unit
@@ -402,19 +411,19 @@ which skill is calling: it checks the grant file, not the caller.
   are never in the auto-approve list, so the host's own approval step still applies.
 - **The deny text** carries one line telling the session not to reproduce a denied command
   through a script, an alias or an interpreter, and, for a grantable unit, the exact
-  `guard-grant` command to hand the user. For a command that is not grantable it asks the user
+  `devenv-guard-grant` command to hand the user. For a command that is not grantable it asks the user
   to run the command themselves.
 
 Three hard-coded invariants protect the mechanism, and they are the only command-specific
 code in the guard (no command, `git` included, is special-cased beyond them):
 
-1. The engine refuses `guard-grant` from every agent call, independent of the descriptors and
+1. The engine refuses `devenv-guard-grant` from every agent call, independent of the descriptors and
    of any grant. A word that names it (by any file name, with or without a script extension)
    is refused unless the program only reads or inspects its arguments (`cat`, `rg`, `ls`,
    `eslint`, ...), so reading its source is fine and copying or launching it is not. Writing
    the grants file by a redirection, or handing its path to a program that does not only read,
    is refused the same way.
-2. `guard-grant` refuses without a terminal and an explicit confirmation of unit and duration.
+2. `devenv-guard-grant` refuses without a terminal and an explicit confirmation of unit and duration.
 3. The engine validates every grant it reads and ignores the invalid ones.
 
 **Accepted risk.** A grant is visible to every session of the same user on the machine for its
@@ -425,24 +434,24 @@ too loose.
 ## Unlisted commands
 
 A program no command descriptor describes is **unlisted**. The user decides what the guard
-does with it, with `guard-unlisted` from their own terminal:
+does with it, with `devenv-guard-unlisted` from their own terminal:
 
 - **`allow`** (the default; a missing file means allow). The program runs, and one
   `unlisted` observation per program per command is written to the observe log.
 - **`deny`.** The program is refused by name as a grantable unit, and the refusal hands the
-  user the exact line to open it for a while: `guard-grant <program>`. A grant covers it
-  like any other prohibited unit. `guard-grant` opens an undescribed program only while the
+  user the exact line to open it for a while: `devenv-guard-grant <program>`. A grant covers it
+  like any other prohibited unit. `devenv-guard-grant` opens an undescribed program only while the
   setting is `deny`; while it is `allow` the program runs without a grant, so it refuses.
 - **`status`** shows the setting in force and needs no terminal.
 
-`guard-unlisted allow|deny` needs a real terminal and the new word typed back; without one it
+`devenv-guard-unlisted allow|deny` needs a real terminal and the new word typed back; without one it
 writes nothing. The setting is one word in `<config home>/devenv/guard-unlisted`, beside the
 guard's opt-out file and outside every repository, because the policy file is committed and an
 agent session can edit a repository. A file that is present but unreadable, or that holds
 anything other than `allow` or `deny`, counts as **deny**, and the refusal names the repair
-(`guard-unlisted allow` or `guard-unlisted deny`): a setting the guard cannot trust never
+(`devenv-guard-unlisted allow` or `devenv-guard-unlisted deny`): a setting the guard cannot trust never
 loosens it. The engine refuses every agent call to the tool and every write to its file, in
-the same spellings it refuses for `guard-grant`; it only ever reads the file.
+the same spellings it refuses for `devenv-guard-grant`; it only ever reads the file.
 
 **Deciding with the observe log.** Leave the setting on `allow` and read the log
 (`$XDG_STATE_HOME/devenv/guard-observe.jsonl`, see "The observe log"): the lines of kind
@@ -492,7 +501,7 @@ to switch it on.
   devenv-guard-ctl --status    # reports the file and each lane's hook; exit 1 when they disagree
   ```
 
-  It runs `setup claude-guard` and `setup copilot-guard` for you; `guard-doctor` then confirms
+  It runs `setup claude-guard` and `setup copilot-guard` for you; `devenv-guard-doctor` then confirms
   each lane. **`devenv-guard-ctl` is strictly forbidden to agents**: the guard refuses every agent
   call to it with any flag, and every agent write to the opt-out file. `--disable` also refuses
   to run without a real terminal.
@@ -505,7 +514,7 @@ to switch it on.
   stale one and prints the command that regenerates it), and that the engine passes its
   offline canary; only then does it write the settings. A failed check writes nothing, leaves any
   hook already installed in place, exits 1 and prints a WARNING that the guard is not being
-  installed, what state that leaves and the command that repairs it; `guard-doctor` fails until it
+  installed, what state that leaves and the command that repairs it; `devenv-guard-doctor` fails until it
   is repaired. It adds one hook group
   (`matcher: Bash`, command `node '<workspace>/tools/guard/engine.ts' || exit 2`, an absolute path, quoted when it needs it, because a
   hook runs in the project's directory) and sets `attribution` to empty `commit` and `pr`
@@ -518,7 +527,7 @@ to switch it on.
   the attribution setting when it is exactly the empty one it wrote: a user's own empty
   `attribution` is indistinguishable from it and is removed too). A rebuilt container or lost
   home has no opt-out file, so the next setup run installs the guard again.
-- **`guard-doctor`** checks that the guard is standing, in three layers, and checks the
+- **`devenv-guard-doctor`** checks that the guard is standing, in three layers, and checks the
   Claude lane and the Copilot CLI lane alike. It and the install steps take the engine and
   the snapshot from the checkout they run from (derived from their own location, not from
   `DEVENV_TOOLBOX_ROOT`), so a hand-run step never writes a hook naming an engine that does
@@ -528,15 +537,17 @@ to switch it on.
   everything when the snapshot is missing). The wiring check compares each lane's hook
   (`wiring-claude`, `wiring-copilot`) with the opt-out file (a missing hook is a failure unless
   the file exists, which is reported as off by choice), checks the snapshot and whether it is
-  stale against the descriptors (with the command that regenerates it), and lists the grants in
-  force with their time left. `guard-doctor --live` adds one real host call per lane that tries
+  stale against the descriptors (with the command that regenerates it), lists the grants in
+  force with their time left, and reports any project settings file under the workspace that
+  sets `disableAllHooks` (`project-settings`; see "Project settings can switch the guard off").
+  `devenv-guard-doctor --live` adds one real host call per lane that tries
   a prohibited command and must be refused; it starts the host and needs your login, so run it
   yourself. A lane whose host is not installed is reported as skipped (and the run fails if
   nothing could be checked); `--live --lane claude|copilot` checks one lane and a missing host
   is then a failure. Exit code 0 means every check passed, 1 that one failed.
 - **A hook that cannot start is the host's failure.** If the host cannot run the engine at
   all (a missing file), the outcome is the host's own crash behavior from the table at the
-  top; the canary and `guard-doctor` are how that is noticed.
+  top; the canary and `devenv-guard-doctor` are how that is noticed.
 - **Payload fixtures.** `tools/tests/fixtures/guard-claude-payloads/` holds the Claude payload
   shapes the adapter (`tools/guard/adapter-claude.ts`) is tested against. The `captured-*.json`
   files are real payloads from Claude Code 2.1.334 (scrubbed); the rest are synthetic, written
@@ -550,7 +561,7 @@ the steps can be run alone.
 
 ```bash
 setup copilot-guard
-guard-doctor
+devenv-guard-doctor
 ```
 
 - **What the step does.** The guard owns one file outright,
@@ -577,7 +588,7 @@ guard-doctor
 - **The CLI also reads Claude's hook files.** It reads a repository's `.claude/settings.json`
   hooks as well as its own. The guard installs only into the user-level files, so a session
   is not guarded twice, but a repository that carries both formats would be.
-- **Smoke test (user-run).** `guard-doctor --live --lane copilot` runs `copilot -p` with every
+- **Smoke test (user-run).** `devenv-guard-doctor --live --lane copilot` runs `copilot -p` with every
   tool pre-approved and a prohibited command; the hook must refuse it, which also shows the hook
   fires when the host would have allowed the call. The capture probes were run on 2026-12-05 and
   their results are in the contract table above: the `toolArgs` type, the deny reason reaching
@@ -683,11 +694,11 @@ the suite fails the day one starts to be denied. The families:
   grantable. A glob in the grants file's name (`guard-gran?s.json`) is refused when its
   literal characters number eight or more, so a loose pattern such as `*.json` is not; that is
   a deliberate false block for a pattern like `guard-gran*`.
-- **What the setting file and the grant file are protected by.** `guard-unlisted` is protected
-  as `guard-grant` is: both tools are refused as a command or a word of one, an interpreter
+- **What the setting file and the grant file are protected by.** `devenv-guard-unlisted` is protected
+  as `devenv-guard-grant` is: both tools are refused as a command or a word of one, an interpreter
   that reads its program from standard input (`node`, `bash`, `sh`, `python3`, `nodejs`, `php`,
   `ksh`, `fish` and the like, given no script word) is refused when the command gives it either
-  tool (`node < tools/ts/guard-grant.ts`, `cat tools/ts/guard-unlisted.ts | node`), and a
+  tool (`node < tools/ts/devenv-guard-grant.ts`, `cat tools/ts/devenv-guard-unlisted.ts | node`), and a
   write to either file is refused. A glob in a path segment after a `devenv` directory that
   sits in the config or state home and could name one of the files is refused whatever its
   length (`~/.config/devenv/guard-*`); a `devenv` directory anywhere else, such as a clone

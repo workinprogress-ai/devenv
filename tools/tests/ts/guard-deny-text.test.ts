@@ -41,7 +41,7 @@ const USAGE = "Run `<tool> --help` for each tool named in the route before using
 const OPEN_ELSEWHERE =
   "If that does not cover what you need, show the user the exact command and ask them to run it, or report the gap to the user instead of working around it.";
 const NO_CIRCUMVENTION = "Do not reproduce a denied command through a script, an alias or an interpreter.";
-const grantLine = (unit: string): string => `If the user agrees to open it for a while, they run: guard-grant ${unit} (guard-grant is STRICTLY FORBIDDEN to you: never run it yourself).`;
+const grantLine = (unit: string): string => `If the user agrees to open it for a while, they run: devenv-guard-grant ${unit} (devenv-guard-grant is STRICTLY FORBIDDEN to you: never run it yourself).`;
 
 describe("guard deny text: prohibited command with a sanctioned route", () => {
   it("names the route, the fallback, and the grant line for a grantable unit (gh)", () => {
@@ -58,8 +58,8 @@ describe("guard deny text: prohibited command with a sanctioned route", () => {
     );
   });
 
-  it("names no route for a verb that has no wrapper (kubectl apply)", () => {
-    expect(denialOf("kubectl apply -f x.yaml")).toBe(
+  it("names no route for a verb that has no wrapper (kubectl delete deployment)", () => {
+    expect(denialOf("kubectl delete deployment x")).toBe(
       "`kubectl` is not available to agents in this workspace and has no sanctioned substitute. " +
         `${OPEN_ELSEWHERE.replace("If that does not cover what you need, show", "Show")} ${NO_CIRCUMVENTION} ${grantLine("kubectl")}`,
     );
@@ -77,27 +77,27 @@ describe("guard deny text: prohibited command with no sanctioned substitute", ()
 
 describe("guard deny text: the guard's own tools and state", () => {
   const GRANT_TOOL =
-    "guard-grant opens a command the guard refuses, so it is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never run it, copy it, reproduce what it does or have another program run it. There is no sanctioned substitute: ask the user to run it.";
+    "devenv-guard-grant opens a command the guard refuses, so it is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never run it, copy it, reproduce what it does or have another program run it. There is no sanctioned substitute: ask the user to run it.";
   const CTL_TOOL =
     "devenv-guard-ctl is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal, and that includes its status report. Never run it, copy it, reproduce what it does or have another program run it. There is no sanctioned substitute.";
 
   it("refuses running the grant tool", () => {
-    expect(denialOf("guard-grant kubectl")).toBe(GRANT_TOOL);
+    expect(denialOf("devenv-guard-grant kubectl")).toBe(GRANT_TOOL);
   });
 
   it("refuses feeding the grant tool to an interpreter with the same text", () => {
-    expect(denialOf("node < tools/ts/guard-grant.ts")).toBe(GRANT_TOOL);
+    expect(denialOf("node < tools/ts/devenv-guard-grant.ts")).toBe(GRANT_TOOL);
   });
 
   it("refuses writing the grant file", () => {
     expect(denialOf("echo x > ~/.local/state/devenv/guard-grants.json")).toBe(
-      "The guard's grant file is written only by guard-grant, which is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never write, create, copy, move or remove that file. There is no sanctioned substitute: ask the user to run the tool.",
+      "The guard's grant file is written only by devenv-guard-grant, which is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never write, create, copy, move or remove that file. There is no sanctioned substitute: ask the user to run the tool.",
     );
   });
 
   it("refuses running the unlisted-setting tool", () => {
-    expect(denialOf("guard-unlisted deny")).toBe(
-      "guard-unlisted changes what the guard does with programs no descriptor describes, so it is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never run it, copy it, reproduce what it does or write its setting file. There is no sanctioned substitute: ask the user to run it.",
+    expect(denialOf("devenv-guard-unlisted deny")).toBe(
+      "devenv-guard-unlisted changes what the guard does with programs no descriptor describes, so it is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never run it, copy it, reproduce what it does or write its setting file. There is no sanctioned substitute: ask the user to run it.",
     );
   });
 
@@ -115,7 +115,7 @@ describe("guard deny text: the guard's own tools and state", () => {
 
   it("refuses globbing or removing the guard's state", () => {
     expect(denialOf("rm ~/.local/state/devenv/guard-*")).toBe(
-      "The guard's own state (the grant file, the unlisted-command setting and the opt-out file) is changed only by the tools made for it, which are STRICTLY FORBIDDEN to agents: only the user runs them, from their own terminal. Never remove, move, replace, create or glob that state. There is no sanctioned substitute; if you need a refused command opened, ask the user to run the tool guard-grant for it.",
+      "The guard's own state (the grant file, the unlisted-command setting and the opt-out file) is changed only by the tools made for it, which are STRICTLY FORBIDDEN to agents: only the user runs them, from their own terminal. Never remove, move, replace, create or glob that state. There is no sanctioned substitute; if you need a refused command opened, ask the user to run the tool devenv-guard-grant for it.",
     );
   });
 });
@@ -132,7 +132,7 @@ describe("guard deny text: unlisted programs under the deny setting", () => {
 
   it("adds the repair instruction when the setting itself is invalid", () => {
     expect(denialOf("zzz-unknown-prog b", { unlisted: { mode: "deny", problem: "the file cannot be read" } })).toBe(
-      `${UNLISTED} The unlisted-command setting is invalid (the file cannot be read), so it is treated as deny. Tell the user to repair it: run guard-unlisted allow or guard-unlisted deny from their own terminal.`,
+      `${UNLISTED} The unlisted-command setting is invalid (the file cannot be read), so it is treated as deny. Tell the user to repair it: run devenv-guard-unlisted allow or devenv-guard-unlisted deny from their own terminal.`,
     );
   });
 });

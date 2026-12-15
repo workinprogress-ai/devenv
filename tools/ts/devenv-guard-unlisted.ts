@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// guard-unlisted — the user chooses what the command guard does with programs no descriptor
+// devenv-guard-unlisted — the user chooses what the command guard does with programs no descriptor
 // describes. Needs a terminal and a typed confirmation to change; the guard refuses every agent
 // call to it. The logic is in lib/domain/guard-unlisted.ts.
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
@@ -14,7 +14,7 @@ assertNodeFloor();
 let words: readonly string[];
 try {
   const cli = toolCli({
-    name: "guard-unlisted",
+    name: "devenv-guard-unlisted",
     version: "1.0.0",
     argv: process.argv.slice(2),
     noDryRun: true,

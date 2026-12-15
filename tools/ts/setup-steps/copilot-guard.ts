@@ -36,7 +36,7 @@ function fail(message: string): never {
 /** A failed install gate: say loudly that the guard is not being installed, what state that leaves, and the repair. */
 function gateFail(message: string): never {
   const left = owned.state === "ours" ? "The hook file already installed was left in place." : "Agents run with NO command guard until it is installed.";
-  console.error(`copilot-guard: WARNING: the command guard is NOT being installed: ${message}\ncopilot-guard: ${left} Fix the cause above, then run: setup copilot-guard (guard-doctor reports the state).`);
+  console.error(`copilot-guard: WARNING: the command guard is NOT being installed: ${message}\ncopilot-guard: ${left} Fix the cause above, then run: setup copilot-guard (devenv-guard-doctor reports the state).`);
   process.exit(1);
 }
 

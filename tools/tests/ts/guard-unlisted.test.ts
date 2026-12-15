@@ -70,7 +70,7 @@ describe("unlisted: the setting file", () => {
   it("reads a real file, treats a missing one as allow and one that cannot be read as deny", () => {
     const dir = mkdtempSync(join(tmpdir(), "unlisted-setting-"));
     try {
-      const file = join(dir, "guard-unlisted");
+      const file = join(dir, "devenv-guard-unlisted");
       expect(unlisted.readSetting(file)).toEqual(ALLOW);
       writeFileSync(file, "deny\n");
       expect(unlisted.readSetting(file)).toEqual(DENY);
@@ -146,7 +146,7 @@ describe("unlisted: deny mode refuses what is not described", () => {
     const reason = reasonOf(r);
     expect(reason).toContain(`\`${UNKNOWN}\``);
     expect(reason).toMatch(/ask them to run it|report the gap/i);
-    expect(reason).toContain(`guard-grant ${UNKNOWN}`);
+    expect(reason).toContain(`devenv-guard-grant ${UNKNOWN}`);
     expect(reason).toContain("Do not reproduce a denied command");
     expect(engine.run(claude(`${UNKNOWN} SECRETARG`), { unlisted: DENY }).stdout).not.toContain("SECRETARG");
   });
@@ -211,7 +211,7 @@ describe("unlisted: deny mode refuses what is not described", () => {
   it("treats an invalid setting as deny and names the repair", () => {
     const reason = reasonOf(engine.run(claude(`${UNKNOWN} hi`), { unlisted: unlisted.parseSetting("garbage") }));
     expect(reason).toContain("setting is invalid");
-    expect(reason).toContain("guard-unlisted");
+    expect(reason).toContain("devenv-guard-unlisted");
     expect(engine.run(claude("ls"), { unlisted: unlisted.parseSetting("garbage") }).exitCode).toBe(0);
   });
 });

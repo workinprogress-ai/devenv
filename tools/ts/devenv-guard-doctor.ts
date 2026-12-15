@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// guard-doctor — is the command guard standing? Runs the offline script contract and the static
+// devenv-guard-doctor — is the command guard standing? Runs the offline script contract and the static
 // wiring checks (Claude and Copilot lanes) at once; `--live` adds one real host call per lane
 // (user-run). The logic is in lib/domain/guard-doctor.ts.
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
@@ -13,7 +13,7 @@ import { guardRoot, home } from "./setup-steps/lib.ts";
 assertNodeFloor();
 
 function usage(): void {
-  console.log(`Usage: guard-doctor [--live [--lane claude|copilot]]
+  console.log(`Usage: devenv-guard-doctor [--live [--lane claude|copilot]]
 
 Check that the command guard is standing, and say what repairs it when it is not. The Claude Code
 lane and the Copilot CLI lane are checked alike.
@@ -24,7 +24,8 @@ lane and the Copilot CLI lane are checked alike.
   2. wiring   per lane, the hook (Claude: ~/.claude/settings.json; Copilot CLI: its own file in
               \${COPILOT_HOME:-~/.copilot}/hooks) against the opt-out file; then the tier snapshot
               (and whether it is stale against the descriptors, with the command that
-              regenerates it), and the grants in force with their expiry
+              regenerates it), the grants in force with their expiry, and any project
+              settings file under the workspace that sets disableAllHooks
   3. live     with --live: one real host call per lane that tries a prohibited command and must
               be refused. It starts the host and needs your login; run it yourself. A lane whose
               host is not installed is reported as skipped; with --lane it is a failure.
@@ -40,7 +41,7 @@ ${usageCommonFlags({ noDryRun: true, noDevenv: true })}`);
 let live: boolean | Lane = false;
 try {
   const cli = toolCli({
-    name: "guard-doctor",
+    name: "devenv-guard-doctor",
     version: "1.0.0",
     argv: process.argv.slice(2),
     noDryRun: true,

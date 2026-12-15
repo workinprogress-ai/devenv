@@ -58,18 +58,18 @@ function withContext(args: string[]): string[] {
 
 /** The one seam for kubectl in this module: tests assert the argv through
  * this function; the recording-stub suites drive it via PATH. */
-export function spawnKubectl(args: string[]): { stdout: string; status: number } {
+export function spawnKubectl(args: string[], opts?: { input?: string }): { stdout: string; stderr: string; status: number } {
   const argv = withContext(args);
-  const r = spawnSync("kubectl", argv, { encoding: "utf8", maxBuffer: SPAWN_MAX_BUFFER });
+  const r = spawnSync("kubectl", argv, { encoding: "utf8", maxBuffer: SPAWN_MAX_BUFFER, ...(opts?.input === undefined ? {} : { input: opts.input }) });
   assertSpawnCompleted(r, ["kubectl", ...argv]);
-  return { stdout: r.stdout ?? "", status: r.status ?? 1 };
+  return { stdout: r.stdout ?? "", stderr: r.stderr ?? "", status: r.status ?? 1 };
 }
 
 /** Streaming kubectl run (stdio inherited — kubectl's live output reaches
  * the terminal). The complement of spawnKubectl for the tools whose kubectl
  * calls are interactive or long-running (exec/logs/delete/scale). */
-export function spawnKubectlInherit(args: string[]): { ok: boolean; status: number } {
-  const r = spawnSync("kubectl", withContext(args), { stdio: "inherit" });
+export function spawnKubectlInherit(args: string[], opts?: { input?: string }): { ok: boolean; status: number } {
+  const r = spawnSync("kubectl", withContext(args), opts?.input === undefined ? { stdio: "inherit" } : { stdio: ["pipe", "inherit", "inherit"], input: opts.input });
   return { ok: r.status === 0, status: r.status ?? 1 };
 }
 

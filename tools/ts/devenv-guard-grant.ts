@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// guard-grant — the user opens one prohibited command or form of the command guard for a
+// devenv-guard-grant — the user opens one prohibited command or form of the command guard for a
 // bounded time. Needs a terminal and a typed confirmation; the guard refuses every agent call
 // to it. The logic is in lib/domain/guard-grant.ts.
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
@@ -22,7 +22,7 @@ const unitWords = firstWord === -1 ? [] : argv.slice(firstWord);
 let args: GrantArgs;
 try {
   const cli = toolCli({
-    name: "guard-grant",
+    name: "devenv-guard-grant",
     version: "1.0.0",
     argv: optionArgs,
     noDryRun: true,

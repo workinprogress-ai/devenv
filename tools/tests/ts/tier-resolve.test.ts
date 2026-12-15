@@ -262,6 +262,18 @@ describe("tier-resolve: per-form tiers", () => {
   });
 });
 
+describe("tier-resolve: a form with a reason", () => {
+  const entry = { tier: "prohibited" as const, forms: [{ form: "patch", tier: "prohibited" as const, reason: "no wrapper sizes it", grantable: true }] };
+
+  it("carries the reason on the answer when the form has no route", () => {
+    expect(resolveEntry("kubectl", entry, "curated", ["patch", "x"])).toMatchObject({ tier: "prohibited", reason: "no wrapper sizes it", matchedForm: "patch" });
+  });
+
+  it("carries no reason for a call another form or the entry answers", () => {
+    expect(resolveEntry("kubectl", entry, "curated", ["apply"])).not.toHaveProperty("reason");
+  });
+});
+
 describe("tier-resolve: formsProblem", () => {
   it("accepts a sound list, including an empty one", () => {
     expect(formsProblem([], "mutating")).toBeNull();
@@ -285,6 +297,10 @@ describe("tier-resolve: formsProblem", () => {
       [[{ form: "a", tier: "mutating", route: "r" }], "mutating", /route, which belongs on prohibited forms only/],
       [[{ form: "a", tier: "prohibited", grantable: "yes" }], "mutating", /grantable that is not true or false/],
       [[{ form: "a", tier: "read-only", grantable: true }], "mutating", /grantable, which belongs on prohibited forms only/],
+      [[{ form: "a", tier: "prohibited", reason: 1 }], "mutating", /reason that is not a non-blank string/],
+      [[{ form: "a", tier: "prohibited", reason: "  " }], "mutating", /reason that is not a non-blank string/],
+      [[{ form: "a", tier: "mutating", reason: "why" }], "mutating", /reason, which belongs on prohibited forms only/],
+      [[{ form: "a", tier: "prohibited", route: "r", reason: "why" }], "mutating", /both a route and a reason/],
       [[{ form: "a", tier: "read-only" }], "destructive", /never demotes/],
       [[{ form: "a", tier: "read-only" }], "restricted", /never demotes/],
     ];

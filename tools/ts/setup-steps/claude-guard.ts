@@ -43,7 +43,7 @@ function fail(message: string): never {
 /** A failed install gate: say loudly that the guard is not being installed, what state that leaves, and the repair. */
 function gateFail(message: string): never {
   const left = guardCommands(current).length > 0 ? "The hook already installed was left in place." : "Agents run with NO command guard until it is installed.";
-  console.error(`claude-guard: WARNING: the command guard is NOT being installed: ${message}\nclaude-guard: ${left} Fix the cause above, then run: setup claude-guard (guard-doctor reports the state).`);
+  console.error(`claude-guard: WARNING: the command guard is NOT being installed: ${message}\nclaude-guard: ${left} Fix the cause above, then run: setup claude-guard (devenv-guard-doctor reports the state).`);
   process.exit(1);
 }
 

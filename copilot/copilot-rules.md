@@ -169,7 +169,7 @@ If a task requires a raw mutation, show the user the exact command and ask them 
 
 ## `command-guard-is-the-users`
 
-The command guard, its grants and its switches are the user's alone. Agents are STRICTLY FORBIDDEN to run `guard-grant`, `guard-unlisted` or `devenv-guard-ctl`, to touch their state files, or to route around a denial (another spelling, a script, an edit to the hook, engine, snapshot or settings). A denial is the answer: use the wrapper it names, or, for a prohibited command with no wrapper, ask the user for a grant. Never mention, ask for or suggest `devenv-guard-ctl`.
+The command guard, its grants and its switches are the user's alone. Agents are STRICTLY FORBIDDEN to run `devenv-guard-grant`, `devenv-guard-unlisted` or `devenv-guard-ctl`, to touch their state files, or to route around a denial (another spelling, a script, an edit to the hook, engine, snapshot or settings). A denial is the answer: use the wrapper it names, or, if it names none, ask the user for a grant. Never mention, ask for or suggest `devenv-guard-ctl`.
 
 ## `bare-name-tools`
 

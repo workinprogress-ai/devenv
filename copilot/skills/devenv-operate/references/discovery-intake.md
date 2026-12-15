@@ -116,7 +116,7 @@ until it is declared (see [env-classes.md](./env-classes.md)).
   installed (the rule and its file checks live in
   [env-classes.md](./env-classes.md#preconditions)), asks the user to
   confirm the session started after the install before the first
-  lower/upper mutation, and tells the user to run `guard-doctor` for the
+  lower/upper mutation, and tells the user to run `devenv-guard-doctor` for the
   full check. The guard is on by default, so "not installed" means setup
   has not run or a gate failed: the bootup says `guard: off` and names
   `setup claude-guard` / `setup copilot-guard` as the user's repair.

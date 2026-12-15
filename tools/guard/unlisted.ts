@@ -5,13 +5,13 @@
 //   allow   (the default) an unlisted program runs and is written to the observe log, so the
 //           user can see what agents actually reach for before ever tightening anything;
 //   deny    an unlisted program is refused as a grantable prohibited unit named by the program,
-//           so the user can open it for a while with guard-grant.
+//           so the user can open it for a while with devenv-guard-grant.
 //
 // The setting is one word in a file outside every repository (<config home>/devenv/guard-unlisted),
 // beside the opt-out file, because the policy file is committed and an agent session can edit a
 // repository. A missing file means allow. A file that is present but cannot be read, or holds
 // anything other than the two words, means deny with a message naming the repair: a setting the
-// guard cannot trust never loosens it. Only the user changes the file (guard-unlisted, from a
+// guard cannot trust never loosens it. Only the user changes the file (devenv-guard-unlisted, from a
 // terminal); the engine only reads it.
 //
 // Some words that look like programs are not, and are never refused as unlisted: shell builtins
@@ -98,23 +98,26 @@ export function isJudgeable(inv: Invocation, functions: ReadonlySet<string>): bo
   return !SHELL_BUILTINS.has(inv.program) && !functions.has(inv.program);
 }
 
-/** The tool that changes the setting. The setting file carries the same name, so one name covers both. */
-export const UNLISTED_TOOL = "guard-unlisted";
+/** The tool that changes the setting. */
+export const UNLISTED_TOOL = "devenv-guard-unlisted";
+
+/** The setting file's name, which is also the name of the tool's library module: both are refused like the tool. */
+export const UNLISTED_FILE = "guard-unlisted";
 
 const TOOL_EXTENSIONS = [".ts", ".js", ".mjs", ".cjs", ".sh"];
 
-/** True when a word names the setting tool or its file by any path (`guard-unlisted`, `tools/ts/guard-unlisted.ts`,
+/** True when a word names the setting tool or its file by any path (`devenv-guard-unlisted`, `tools/ts/devenv-guard-unlisted.ts`,
  *  `~/.config/devenv/guard-unlisted`, the write-in-progress `guard-unlisted.part`). Only the file name counts, so
  *  `guard-unlisted.test.ts` and `unlisted.ts` are other files. */
 export function namesUnlistedTool(word: string): boolean {
   const base = word.slice(word.lastIndexOf("/") + 1);
-  return base === UNLISTED_TOOL || base === `${UNLISTED_TOOL}.part` || TOOL_EXTENSIONS.some((ext) => base === `${UNLISTED_TOOL}${ext}`);
+  return base === `${UNLISTED_FILE}.part` || [UNLISTED_TOOL, UNLISTED_FILE].some((name) => base === name || TOOL_EXTENSIONS.some((ext) => base === `${name}${ext}`));
 }
 
 /** True when text, such as the program string of `awk` or `python3 -c`, mentions the tool or its file as a token: the
  *  name, optionally with a script extension, not part of a longer name. */
 export function mentionsUnlistedTool(text: string): boolean {
-  return /(^|[^A-Za-z0-9_.-])guard-unlisted(\.(ts|js|mjs|cjs|sh|part))?(?![A-Za-z0-9_.-])/.test(text);
+  return /(^|[^A-Za-z0-9_.-])(devenv-)?guard-unlisted(\.(ts|js|mjs|cjs|sh|part))?(?![A-Za-z0-9_.-])/.test(text);
 }
 
 const GUARD_STATE_FILES = ["guard-unlisted", "guard-unlisted.part", "guard-grants.json", "guard-grants.json.part", "guard-disabled", "guard-disabled.part"];

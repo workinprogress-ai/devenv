@@ -1,4 +1,4 @@
-// guard-grant: the user's tool for opening one prohibited command or form for a bounded time.
+// devenv-guard-grant: the user's tool for opening one prohibited command or form for a bounded time.
 // Driven with a fake terminal; the refusal paths are checked to write nothing. The real process
 // is run once with no terminal. Every file lives under a temp state home.
 import { afterAll, describe, expect, it } from "vitest";
@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { readGrants } from "../../guard/grants.ts";
 import { parseDuration, refusalFor, runGuardGrant as run, type GrantIo } from "../../lib/domain/guard-grant.ts";
 
-const scratch = mkdtempSync(join(tmpdir(), "guard-grant-"));
+const scratch = mkdtempSync(join(tmpdir(), "devenv-guard-grant-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const NOW = Date.now();
@@ -53,7 +53,7 @@ const nothingWritten = (f: Fake): void => {
   expect(existsSync(f.io.file)).toBe(false);
 };
 
-describe("guard-grant: the duration", () => {
+describe("devenv-guard-grant: the duration", () => {
   it("reads seconds, minutes and hours, and nothing else", () => {
     expect(parseDuration("90s")).toBe(90);
     expect(parseDuration("30m")).toBe(1800);
@@ -62,7 +62,7 @@ describe("guard-grant: the duration", () => {
   });
 });
 
-describe("guard-grant: what may be granted", () => {
+describe("devenv-guard-grant: what may be granted", () => {
   it("a prohibited, grantable command may, and so may one declared form of it", () => {
     expect(refusalFor("kubectl")).toBeNull();
     expect(refusalFor("az pipelines")).toBeNull();
@@ -102,7 +102,7 @@ describe("guard-grant: what may be granted", () => {
   });
 });
 
-describe("guard-grant: opening a unit", () => {
+describe("devenv-guard-grant: opening a unit", () => {
   it("writes the grant only after the unit is typed back, default thirty minutes", () => {
     const f = fake({ answer: "kubectl" });
     expect(runGuardGrant(["kubectl"], f.io)).toBe(0);
@@ -156,7 +156,7 @@ describe("guard-grant: opening a unit", () => {
   });
 });
 
-describe("guard-grant: --list and --revoke", () => {
+describe("devenv-guard-grant: --list and --revoke", () => {
   it("lists what is in force, with no terminal needed", () => {
     const f = fake({ answer: "kubectl" });
     expect(runGuardGrant(["--list"], f.io)).toBe(0);
@@ -188,13 +188,13 @@ describe("guard-grant: --list and --revoke", () => {
 
 });
 
-describe("guard-grant: the real process", () => {
-  const tool = join(import.meta.dirname, "..", "..", "ts", "guard-grant.ts");
+describe("devenv-guard-grant: the real process", () => {
+  const tool = join(import.meta.dirname, "..", "..", "ts", "devenv-guard-grant.ts");
 
   it("prints usage on --help, and refuses an unknown option with exit 2", () => {
     const help = spawnSync(process.execPath, [tool, "--help"], { encoding: "utf8" });
     expect(help.status).toBe(0);
-    expect(help.stdout).toContain("Usage: guard-grant");
+    expect(help.stdout).toContain("Usage: devenv-guard-grant");
     const bad = spawnSync(process.execPath, [tool, "--yes", "kubectl"], { encoding: "utf8" });
     expect(bad.status).toBe(2);
   });

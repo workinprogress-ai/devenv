@@ -1,4 +1,4 @@
-// guard-unlisted.ts — the logic of `guard-unlisted`: the user chooses what the command guard does with
+// guard-unlisted.ts — the logic of `devenv-guard-unlisted`: the user chooses what the command guard does with
 // programs no descriptor describes (`allow`, the default, logs them; `deny` refuses them as grantable
 // units). The tool body is a thin entry; everything here takes its terminal and setting file as inputs,
 // so the refusal paths are tested without a real terminal.
@@ -32,13 +32,13 @@ export const EXIT_REFUSED = 1;
 /** Bad usage: an unknown word or the wrong number of words. */
 export const EXIT_USAGE = 2;
 
-export const USAGE = `Usage: guard-unlisted allow | deny | status
+export const USAGE = `Usage: devenv-guard-unlisted allow | deny | status
 
 Choose what the command guard does with a program no command descriptor describes.
 Run it yourself, from a terminal: an agent cannot, and it refuses to run without one.
 
   allow     an unlisted program runs and is written to the observe log (the default)
-  deny      an unlisted program is refused by name; open one for a while with guard-grant
+  deny      an unlisted program is refused by name; open one for a while with devenv-guard-grant
   status    show the setting in force
 
 allow and deny show the change and ask you to confirm by typing the word. The setting is
@@ -49,7 +49,7 @@ Exit codes: 0 done; 1 refused, nothing written; 2 usage.`;
 function describe(setting: UnlistedSetting, file: string): string {
   const base = setting.mode === "allow" ? "allow: unlisted programs run and are logged" : "deny: unlisted programs are refused by name";
   if (setting.problem !== null) {
-    return `${base}\nthe setting file is invalid (${setting.problem}), so it counts as deny: run guard-unlisted allow or guard-unlisted deny to repair it\nfile: ${file}\n`;
+    return `${base}\nthe setting file is invalid (${setting.problem}), so it counts as deny: run devenv-guard-unlisted allow or devenv-guard-unlisted deny to repair it\nfile: ${file}\n`;
   }
   return `${base}\nfile: ${file}\n`;
 }
@@ -65,7 +65,7 @@ function writeSetting(file: string, mode: UnlistedMode): void {
 /** Run the tool. Returns the exit code; never throws for a refusal. */
 export function runGuardUnlisted(words: readonly string[], io: UnlistedIo): number {
   if (words.length !== 1) {
-    io.err("guard-unlisted: expected one of allow, deny or status\nUse --help for usage information\n");
+    io.err("devenv-guard-unlisted: expected one of allow, deny or status\nUse --help for usage information\n");
     return EXIT_USAGE;
   }
   const word = words[0] as string;
@@ -74,13 +74,13 @@ export function runGuardUnlisted(words: readonly string[], io: UnlistedIo): numb
     return EXIT_OK;
   }
   if (word !== "allow" && word !== "deny") {
-    io.err(`guard-unlisted: '${word}' is not allow, deny or status\nUse --help for usage information\n`);
+    io.err(`devenv-guard-unlisted: '${word}' is not allow, deny or status\nUse --help for usage information\n`);
     return EXIT_USAGE;
   }
 
   // The terminal comes before anything is shown: without one, nothing is offered.
   if (!io.hasTerminal()) {
-    io.err("guard-unlisted: refused: it needs a terminal where you can confirm the change. Run it yourself, from a terminal.\n");
+    io.err("devenv-guard-unlisted: refused: it needs a terminal where you can confirm the change. Run it yourself, from a terminal.\n");
     return EXIT_REFUSED;
   }
   const current = readSetting(io.file);
@@ -90,13 +90,13 @@ export function runGuardUnlisted(words: readonly string[], io: UnlistedIo): numb
       : "The guard will let every program no descriptor describes run, for every session of this user, and log it.";
   const typed = io.ask(`Set unlisted programs to '${word}' (now: ${current.mode}${current.problem === null ? "" : `, invalid file: ${current.problem}`})?\n${effect}\nType the word to confirm: `);
   if (typed === null || typed.trim() !== word) {
-    io.err("guard-unlisted: refused: not confirmed, nothing was written.\n");
+    io.err("devenv-guard-unlisted: refused: not confirmed, nothing was written.\n");
     return EXIT_REFUSED;
   }
   try {
     writeSetting(io.file, word);
   } catch (e) {
-    io.err(`guard-unlisted: cannot write ${io.file}: ${(e as Error).message}\n`);
+    io.err(`devenv-guard-unlisted: cannot write ${io.file}: ${(e as Error).message}\n`);
     return EXIT_REFUSED;
   }
   io.out(`unlisted programs: ${word}\n`);

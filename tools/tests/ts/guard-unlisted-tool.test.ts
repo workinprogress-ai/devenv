@@ -1,4 +1,4 @@
-// guard-unlisted: the user's tool for choosing what the guard does with programs no descriptor
+// devenv-guard-unlisted: the user's tool for choosing what the guard does with programs no descriptor
 // describes. Driven with a fake terminal; the refusal paths are checked to write nothing. The real
 // process is run once with no terminal. Every file lives under a temp config home.
 import { afterAll, describe, expect, it } from "vitest";
@@ -22,7 +22,7 @@ function fake(opts: { terminal?: boolean; answer?: string | null; existing?: str
   const out: string[] = [];
   const err: string[] = [];
   const asked: string[] = [];
-  const file = join(mkdtempSync(join(scratch, "config-")), "devenv", "guard-unlisted");
+  const file = join(mkdtempSync(join(scratch, "config-")), "devenv", "devenv-guard-unlisted");
   if (opts.existing !== undefined) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, opts.existing);
@@ -44,7 +44,7 @@ function fake(opts: { terminal?: boolean; answer?: string | null; existing?: str
   };
 }
 
-describe("guard-unlisted: changing the setting", () => {
+describe("devenv-guard-unlisted: changing the setting", () => {
   it("writes the word after a typed confirmation, creating the directory", () => {
     const f = fake({ answer: "deny" });
     expect(run(["deny"], f.io)).toBe(0);
@@ -107,7 +107,7 @@ describe("guard-unlisted: changing the setting", () => {
   });
 });
 
-describe("guard-unlisted: status", () => {
+describe("devenv-guard-unlisted: status", () => {
   it("needs no terminal and says allow when the file is missing", () => {
     const f = fake({ terminal: false });
     expect(run(["status"], f.io)).toBe(0);
@@ -121,17 +121,17 @@ describe("guard-unlisted: status", () => {
     expect(d.out.join("")).toMatch(/^deny:/);
     const bad = fake({ terminal: false, existing: "x\n" });
     expect(run(["status"], bad.io)).toBe(0);
-    expect(bad.out.join("")).toMatch(/invalid.*guard-unlisted allow/s);
+    expect(bad.out.join("")).toMatch(/invalid.*devenv-guard-unlisted allow/s);
   });
 });
 
-describe("guard-unlisted: the real process", () => {
-  const tool = join(__dirname, "..", "..", "ts", "guard-unlisted.ts");
+describe("devenv-guard-unlisted: the real process", () => {
+  const tool = join(__dirname, "..", "..", "ts", "devenv-guard-unlisted.ts");
 
   it("prints usage and refuses an unknown word", () => {
     const help = spawnSync(process.execPath, [tool, "--help"], { encoding: "utf8" });
     expect(help.status).toBe(0);
-    expect(help.stdout).toContain("Usage: guard-unlisted");
+    expect(help.stdout).toContain("Usage: devenv-guard-unlisted");
     const bad = spawnSync(process.execPath, [tool, "off"], { encoding: "utf8" });
     expect(bad.status).toBe(2);
   });
@@ -145,7 +145,7 @@ describe("guard-unlisted: the real process", () => {
     });
     expect(r.status).toBe(1);
     expect(r.stderr).toMatch(/needs a terminal/);
-    expect(existsSync(join(config, "devenv", "guard-unlisted"))).toBe(false);
+    expect(existsSync(join(config, "devenv", "devenv-guard-unlisted"))).toBe(false);
   });
 
   it("shows the status without a terminal", () => {

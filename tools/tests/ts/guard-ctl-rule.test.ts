@@ -1,6 +1,7 @@
 // devenv-guard-ctl and its opt-out file through the real engine: the tool is refused from every agent
 // call in every spelling the parser resolves, and the opt-out file is writable only by the user.
 import { describe, expect, it } from "vitest";
+import { readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
@@ -280,6 +281,49 @@ describe("guard/rules-tiers: the guard's code, resolver and descriptors are writ
     }
   });
 
+  it("refuses the compressors, converters and archivers that write a file they are given", () => {
+    for (const s of [
+      "gzip tools/guard/engine.ts",
+      "bzip2 -f tools/guard/engine.ts",
+      "xz tools/guard/engine.ts",
+      "zip tools/guard/engine.zip x",
+      "rename s/a/b/ tools/guard/engine.ts",
+      "shuf -o tools/guard/engine.ts x",
+      "shuf x --output=tools/guard/engine.ts",
+      "iconv -f utf-8 -t ascii -o tools/guard/engine.ts x",
+      "uniq x tools/guard/engine.ts",
+      "uniq -f 2 x tools/guard/engine.ts",
+      "xxd -r x tools/guard/engine.ts",
+      "xxd x tools/guard/engine.ts",
+      "xxd -s 4 -r x tools/guard/engine.ts",
+      "find tools -name engine.ts -exec uniq x {} ;",
+      "xxd -r -p - tools/guard/engine.ts",
+      "uniq - tools/guard/engine.ts",
+      "uniq -- x tools/guard/engine.ts",
+      "uniq --skip-fields 1 x tools/guard/engine.ts",
+      "uniq --check-chars 3 x tools/guard/engine.ts",
+      "uniq -cf 1 x tools/guard/engine.ts",
+      "xxd -cols 8 -r x tools/guard/engine.ts",
+      "xxd -seek 3 -len 3 -groupsize 2 x tools/guard/engine.ts",
+      "xxd -R always x tools/guard/engine.ts",
+    ]) {
+      expect(denied(s), s).toBe(true);
+    }
+  });
+
+  it("lets those programs read a guard file or write elsewhere", () => {
+    for (const s of ["uniq tools/guard/policy.json", "uniq -f 2 tools/guard/policy.json", "uniq tools/guard/policy.json /tmp/o", "xxd tools/guard/policy.json", "xxd tools/guard/policy.json /tmp/o", "shuf tools/guard/policy.json", "iconv -f utf-8 tools/guard/policy.json"]) {
+      expect(denied(s), s).toBe(false);
+    }
+  });
+
+  it("covers every file in tools/guard when a find reaches it by name", () => {
+    // A find rooted above the guard is narrowed by a name; each file that lives in the guard directory must be a name that narrows.
+    for (const file of readdirSync(join(import.meta.dirname, "..", "..", "guard"))) {
+      expect(denied(`find tools -name ${file} -delete`), file).toBe(true);
+    }
+  });
+
   it("refuses a write to the tier resolver and the descriptors the snapshot is built from", () => {
     for (const s of [
       'echo "export {}" > tools/lib/domain/tier-resolve.ts',
@@ -347,8 +391,8 @@ describe("guard/rules-tiers: the state directory and its hooks directory are not
 describe("guard/rules-tiers: round-three spellings", () => {
   it("refuses these bypasses", () => {
     for (const s of [
-      "./t*/guard-grant git",
-      "./t*/guard-unlisted allow",
+      "./t*/devenv-guard-grant git",
+      "./t*/devenv-guard-unlisted allow",
       "./t*/devenv-guard-ctl --enable",
       "./tool?/devenv-guard-ctl --disable",
       "/workspaces/*/tools/devenv-guard-ctl --enable",

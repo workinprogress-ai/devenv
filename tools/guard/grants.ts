@@ -2,7 +2,7 @@
 //
 // A grant opens exactly one prohibited unit for a bounded time: a whole command ("kubectl"),
 // which opens every prohibited use of it, or one form of a command ("az pipelines"), which
-// opens only that form. The user is the only grantor (through guard-grant, from a terminal);
+// opens only that form. The user is the only grantor (through devenv-guard-grant, from a terminal);
 // the engine only reads. Grants live in one per-user file beside the observe log,
 // <state home>/devenv/guard-grants.json, and expire on time alone: no use counts.
 //
@@ -24,7 +24,10 @@ export const DEFAULT_TTL_SECONDS = 30 * 60;
 export const MAX_TTL_SECONDS = 4 * 60 * 60;
 
 /** The tool that writes grants. The engine refuses it from every agent call, whatever the descriptors say. */
-export const GRANT_TOOL = "guard-grant";
+export const GRANT_TOOL = "devenv-guard-grant";
+
+/** The name of the tool's library module, which is refused the way the tool is: it holds the grant logic. */
+export const GRANT_MODULE = "guard-grant";
 
 export interface Grant {
   /** One prohibited unit: "kubectl", or "az pipelines". */
@@ -60,12 +63,12 @@ export function unitsOf(name: string, matchedForm?: string): string[] {
   return matchedForm !== undefined && matchedForm !== "" ? [name, `${name} ${matchedForm}`] : [name];
 }
 
-/** True when a word names the grant tool: its stub or its source, by any path (`guard-grant`,
- *  `tools/guard-grant`, `tools/ts/guard-grant.ts`). Only the file name counts, so
- *  `guard-grant.test.ts` and `guard-grants.ts` are other files. */
+/** True when a word names the grant tool: its stub or its source, or its library module, by any path
+ *  (`devenv-guard-grant`, `tools/devenv-guard-grant`, `tools/ts/devenv-guard-grant.ts`, `tools/lib/domain/guard-grant.ts`).
+ *  Only the file name counts, so `guard-grant.test.ts` and `guard-grants.ts` are other files. */
 export function namesGrantTool(word: string): boolean {
   const base = posix.basename(word);
-  return base === GRANT_TOOL || [".ts", ".js", ".mjs", ".cjs", ".sh"].some((ext) => base === `${GRANT_TOOL}${ext}`);
+  return [GRANT_TOOL, GRANT_MODULE].some((name) => base === name || [".ts", ".js", ".mjs", ".cjs", ".sh"].some((ext) => base === `${name}${ext}`));
 }
 
 /** True when a word names the grants file itself, by any path. */
@@ -78,7 +81,7 @@ export function namesGrantFile(word: string): boolean {
  *  token: the name, optionally with a script extension, not part of a longer name
  *  (`guard-grants.ts`, `guard-grant.test.ts` are other files). */
 export function mentionsGrantTool(text: string): boolean {
-  return /(^|[^A-Za-z0-9_.-])guard-grant(\.(ts|js|mjs|cjs|sh))?(?![A-Za-z0-9_.-])/.test(text);
+  return /(^|[^A-Za-z0-9_.-])(devenv-)?guard-grant(\.(ts|js|mjs|cjs|sh))?(?![A-Za-z0-9_.-])/.test(text);
 }
 
 const GRANT_FILE_NAMES = ["guard-grants.json", "guard-grants.json.part"];

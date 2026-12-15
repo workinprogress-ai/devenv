@@ -440,11 +440,13 @@ example: the entry is `mutating`, and its `pipelines`, `repos`, `boards` and `de
 forms are `prohibited`, each routed to the wrapper family that covers it, so `az vm list` keeps
 the mutating judgment lane while `az pipelines runs list` is refused with the route.
 `read-only-forms` stays as shorthand for forms with the tier `read-only`; a form never
-inherits a route or `grantable` from its entry. `grantable` is opt-in and sits on a
+inherits a route or `grantable` from its entry. A `prohibited` form with no route may carry a
+`reason:` saying why no tool covers it; the refusal states it after the no-substitute text
+(`kubectl patch` does), and a form never has both a route and a reason. `grantable` is opt-in and sits on a
 `prohibited` entry or form: it records that a grant may open the command, and a
 prohibited command that does not say so is not grantable (`git` says
 `grantable: false` outright). Forms are validated like the rest of the entry: an unknown
-key, a form with no tier, a `route` or `grantable` on a form that is not `prohibited`, a
+key, a form with no tier, a `route`, `reason` or `grantable` on a form that is not `prohibited`, a
 form that does not parse, or any forms on a `restricted` or `destructive` entry (those
 never demote) make the entry invalid, so a lookup of it fails instead of answering.
 `command-tier` prints the refusing form and `grantable` or `not grantable` after a
@@ -455,7 +457,7 @@ A `prohibited` form may be **flag-only**: required flags and no subcommand word
 those flags anywhere, before or after the subcommand (`--flag=value` counts as
 `--flag`; words after `--` are not flags), and only a `prohibited` form may be
 flag-only. The refusing form names the unit, and a flag word is part of a unit
-(`guard-grant pr-merge --self-approve`, which reads every word after the first
+(`devenv-guard-grant pr-merge --self-approve`, which reads every word after the first
 non-option word as the unit). `pr-merge --self-approve` and `lint-skills
 --reset-always-on` are the shipped examples: the tools stay open for every other use, and
 the flag is refused unless the user grants it; a flag built at run time is not seen
@@ -487,7 +489,7 @@ tool to require an explicit verb is a separate change.
 
 Consumers: `command-tier NAME` (the universal tier oracle — resolves a command's tier wherever it is declared: devenv's own commands first, then the cloned repos' `.devenv/manifest.yaml` layer, subcommand-aware for multi-verb executables such as `srs`; `command-tier NAME -- ARGS` resolves the effective tier for a concrete invocation; `--list` prints every layer, and a builtin tool's row ends with its one-line `summary`, so it is also the roster of what each tool is for) and `lib/domain/command-descriptors.ts` (`resolveTier`, `commandTier`, `effectiveTier`, `allCommandDescriptors`; it reads and merges the descriptor layers and picks the answering layer) with `lib/domain/tier-resolve.ts` (the one resolver: given the answering entry, its layer and an invocation it returns the tier, route and license; it imports nothing and reads no file, so the command guard resolves through the same function over the tier snapshot, which carries the manifest layer too; in that layer a subcommand is a one-word form and may demote below a destructive or restricted executable) and `lib/domain/repo-manifests.ts` (the manifest reader). Precedence mirrors the devenvrc PATH rule: a repo tool never shadows a devenv tool of the same name. A tier answer changes with what is cloned — correct by construction, since only cloned tools can run. An unmanifested extension command is an explicit unknown (the pattern-judgment lane) and a census-gap signal. The operate skill consumes the oracle through `ops-orient`, which reads both layers and the `[ops]` config to emit the toolbox map. The operate skill's execution-plan lane also consumes the oracle through `tier-gate` (`check` / `delta` / `state` over `lib/domain/tier-gate.ts` + `lib/domain/run-ledger.ts`): its plan-approval gate classifies planned actions against the destructive/restricted/prohibited tiers — one danger vocabulary, no second definition — and diffs a proposed plan against a run ledger's approved set (the re-gate delta: benign edits never re-gate; new dangerous actions and changed args on gated commands do). `tier-gate` is read-only by design; the writing session owns the run-ledger file.
 
-**`guard-grant` output and exit codes.** `guard-grant UNIT [DURATION]` is the user's
+**`devenv-guard-grant` output and exit codes.** `devenv-guard-grant UNIT [DURATION]` is the user's
 tool for opening one prohibited, grantable command or form of the command guard
 for a bounded time (`30m`, `2h`, `90s`; default thirty minutes, at most four
 hours). It refuses without a terminal and writes only after the unit is typed
@@ -499,7 +501,7 @@ grantable); `2` usage (an unknown option, a missing unit, an unreadable duration
 or one over the ceiling). The unit is resolved through the same resolver the guard
 answers through, so a form grant is checked against the same `forms` data.
 
-**`guard-unlisted` output and exit codes.** `guard-unlisted allow|deny|status` is the
+**`devenv-guard-unlisted` output and exit codes.** `devenv-guard-unlisted allow|deny|status` is the
 user's tool for the command guard's unlisted-command setting: what happens to a
 program no command descriptor describes (`allow` runs it and logs it, the default;
 `deny` refuses it by name as a grantable unit). `allow` and `deny` refuse without a
@@ -510,7 +512,7 @@ the file is invalid (an invalid file counts as deny). A change prints `unlisted
 programs: WORD`. Exit codes: `0` done; `1` refused, nothing written (no terminal,
 not confirmed, or the file could not be written); `2` usage (no word, more than one
 word or an unknown word). The guard refuses every agent call to the tool and every
-write to its file, the same way it does for `guard-grant`.
+write to its file, the same way it does for `devenv-guard-grant`.
 
 **`command-tier` output and exit codes.** A resolved command prints
 `tier<TAB>source<TAB>matched`, followed by a `license` or `route` column when the

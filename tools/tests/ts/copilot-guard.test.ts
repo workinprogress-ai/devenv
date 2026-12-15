@@ -219,7 +219,7 @@ describe("copilot-guard: the setup step as a process", () => {
     expect(existsSync(w.hook)).toBe(false);
   });
 
-  it("a failed gate warns loudly, names the repair and the state it leaves, and fails guard-doctor", () => {
+  it("a failed gate warns loudly, names the repair and the state it leaves, and fails devenv-guard-doctor", () => {
     const w = world();
     const r = run(w.env);
     expect(r.status).toBe(1);
@@ -227,7 +227,7 @@ describe("copilot-guard: the setup step as a process", () => {
     expect(r.out).toContain("Agents run with NO command guard");
     expect(r.out).toContain("setup copilot-guard");
     expect(existsSync(w.hook)).toBe(false);
-    const doctor = spawnSync(process.execPath, [join(REPO, "tools", "ts", "guard-doctor.ts")], { encoding: "utf8", env: w.env });
+    const doctor = spawnSync(process.execPath, [join(REPO, "tools", "ts", "devenv-guard-doctor.ts")], { encoding: "utf8", env: w.env });
     expect(doctor.status).toBe(1);
     expect(`${doctor.stdout}${doctor.stderr}`).toContain("setup copilot-guard");
   });
@@ -270,7 +270,7 @@ describe("copilot-guard: the setup step as a process", () => {
     expect(r.status).toBe(1);
     expect(r.out).toContain("not the guard's file");
     optOut(w);
-    // With the opt-out file present the guard is off, so a file that is not the guard's is simply left alone (guard-doctor agrees).
+    // With the opt-out file present the guard is off, so a file that is not the guard's is simply left alone (devenv-guard-doctor agrees).
     expect(run(w.env).status).toBe(0);
     expect(readFileSync(w.hook, "utf8")).toBe('{"version":1,"hooks":{"preToolUse":[{"bash":"lint.sh"}]}}');
   });

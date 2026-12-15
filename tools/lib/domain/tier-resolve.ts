@@ -34,6 +34,8 @@ export interface ResolverForm {
   form: string;
   tier: CommandTier;
   route?: string;
+  /** Prohibited forms with no route: why no tool covers the form, stated on the refusal. */
+  reason?: string;
   grantable?: boolean;
   "restricted-to"?: string[];
 }
@@ -59,6 +61,8 @@ export interface ResolvedTier {
   license?: string[];
   /** Prohibited only, and only when not demoted: the sanctioned substitute for the job. */
   route?: string;
+  /** Prohibited only, when the answering form has no route: why no tool covers it. */
+  reason?: string;
   egress?: true;
   /** Prohibited only: whether a grant may open what was refused. */
   grantable?: boolean;
@@ -167,7 +171,7 @@ function allFlags(args: readonly string[]): string[] {
   return out;
 }
 
-const FORM_KEYS = ["form", "tier", "route", "grantable", "restricted-to"];
+const FORM_KEYS = ["form", "tier", "route", "reason", "grantable", "restricted-to"];
 const FORM_TIERS: readonly string[] = ["read-only", "mutating", "destructive", "restricted", "prohibited"];
 
 /** Why a declared `forms` list cannot be trusted, or null. The reader and the guard's
@@ -198,6 +202,9 @@ export function formsProblem(forms: unknown, entryTier: CommandTier, layer: Reso
     }
     if (o["route"] !== undefined && typeof o["route"] !== "string") return `${label} has a route that is not a string`;
     if (o["route"] !== undefined && o["tier"] !== "prohibited") return `${label} has a route, which belongs on prohibited forms only`;
+    if (o["reason"] !== undefined && (typeof o["reason"] !== "string" || o["reason"].trim() === "")) return `${label} has a reason that is not a non-blank string`;
+    if (o["reason"] !== undefined && o["tier"] !== "prohibited") return `${label} has a reason, which belongs on prohibited forms only`;
+    if (o["reason"] !== undefined && o["route"] !== undefined) return `${label} has both a route and a reason, and a reason explains why there is no route`;
     if (o["grantable"] !== undefined && typeof o["grantable"] !== "boolean") return `${label} has a grantable that is not true or false`;
     if (o["grantable"] !== undefined && o["tier"] !== "prohibited") return `${label} is grantable, which belongs on prohibited forms only`;
     const license = o["restricted-to"];
@@ -217,6 +224,7 @@ interface Candidate {
   parsed: ReadForm;
   tier: CommandTier;
   route: string | undefined;
+  reason: string | undefined;
   grantable: boolean;
   license: string[] | undefined;
 }
@@ -258,12 +266,13 @@ function candidate(
   form: string,
   tier: CommandTier,
   route: string | undefined,
+  reason: string | undefined,
   grantable: boolean,
   license: string[] | undefined,
   allowFlagOnly = false,
 ): Candidate | null {
   const parsed = parseReadForm(form, allowFlagOnly && tier === "prohibited");
-  return typeof parsed === "string" ? null : { form, parsed, tier, route, grantable, license };
+  return typeof parsed === "string" ? null : { form, parsed, tier, route, reason, grantable, license };
 }
 
 /** The answer for one invocation of a command declared by `entry` in `layer`. */
@@ -278,12 +287,12 @@ export function resolveEntry(
   const canDemote = layer === "manifest" || (entry.tier !== "restricted" && entry.tier !== "destructive");
   const candidates: Candidate[] = [];
   for (const f of canDemote ? (entry.forms ?? []) : []) {
-    const c = candidate(f.form, f.tier, f.route, f.grantable === true, f["restricted-to"], true);
+    const c = candidate(f.form, f.tier, f.route, f.reason, f.grantable === true, f["restricted-to"], true);
     if (c !== null) candidates.push(c);
   }
   if (layer !== "builtin" && entry.tier === "prohibited") {
     for (const f of forms) {
-      const c = candidate(f, "read-only", undefined, false, undefined);
+      const c = candidate(f, "read-only", undefined, undefined, false, undefined);
       if (c !== null) candidates.push(c);
     }
   }
@@ -296,6 +305,7 @@ export function resolveEntry(
   const license = tier === "restricted" ? (hit !== null ? hit.license : entry["restricted-to"]) : undefined;
   const refused = tier === "prohibited";
   const route = refused ? (hit !== null ? hit.route : entry.route) : undefined;
+  const reason = refused && route === undefined && hit !== null ? hit.reason : undefined;
   const grantable = refused ? (hit !== null ? hit.grantable : entry.grantable === true) : undefined;
   const matchedForm = hit !== null ? hit.form : flagMatched;
   return {
@@ -304,6 +314,7 @@ export function resolveEntry(
     matched: name,
     ...(license !== undefined ? { license } : {}),
     ...(route !== undefined ? { route } : {}),
+    ...(reason !== undefined ? { reason } : {}),
     ...(layer !== "builtin" && entry.egress === true ? { egress: true as const } : {}),
     ...(grantable !== undefined ? { grantable } : {}),
     ...(matchedForm !== undefined ? { matchedForm } : {}),

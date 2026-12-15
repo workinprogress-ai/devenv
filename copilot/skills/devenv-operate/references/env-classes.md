@@ -162,7 +162,7 @@ here: it rewrites the user's kubeconfig (declared mutating) and leaves
 
 - **Guard state.** The command guard counts as installed when the lane
   of the host this session runs on is wired (plain file reads; do not call
-  `guard-doctor`, which is declared mutating):
+  `devenv-guard-doctor`, which is declared mutating):
   - **Claude Code:** in `~/.claude/settings.json`, `hooks.PreToolUse` has
     exactly one entry with `matcher: "Bash"` whose `hooks[].command` is
     `node <workspace>/tools/guard/engine.ts || exit 2` (the path may be
@@ -179,7 +179,7 @@ here: it rewrites the user's kubeconfig (declared mutating) and leaves
   it: a host reads its hooks when it starts. The intake therefore states
   the result as "installed" and, before the first lower- or upper-class
   mutation of a session, asks the user to confirm the session started
-  after the install (or to run `guard-doctor`).
+  after the install (or to run `devenv-guard-doctor`).
 
   The guard is on by default: setup installs a lane unless the opt-out file
   `${XDG_CONFIG_HOME:-~/.config}/devenv/guard-disabled` exists, and that file
@@ -191,7 +191,7 @@ here: it rewrites the user's kubeconfig (declared mutating) and leaves
   plan-following runs that reach those classes; local-class work,
   gated runs included, proceeds with a stated ⚠️; diagnosis stays
   available in every class. The check does not read snapshot freshness
-  or grants — the intake tells the user to run `guard-doctor` for the
+  or grants — the intake tells the user to run `devenv-guard-doctor` for the
   full picture.
 
 ## The escalation ladder

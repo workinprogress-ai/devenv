@@ -136,6 +136,18 @@ commands:
         tier: prohibited
         route: "kube-set-image (confirm-guarded)"
         grantable: true
+      - form: apply
+        tier: prohibited
+        route: "kube-apply (confirm-guarded)"
+        grantable: true
+      - form: create
+        tier: prohibited
+        route: "kube-apply --create (confirm-guarded; manifest files only)"
+        grantable: true
+      - form: replace
+        tier: prohibited
+        route: "kube-apply --replace (confirm-guarded)"
+        grantable: true
       - form: rollout undo
         tier: prohibited
         route: "kube-rollout-undo (confirm-guarded)"
@@ -151,6 +163,66 @@ commands:
       - form: delete po
         tier: prohibited
         route: "kube-pod-delete (confirm-guarded)"
+        grantable: true
+      - form: delete job
+        tier: prohibited
+        route: "kube-delete (job, cronjob and configmap; confirm-guarded)"
+        grantable: true
+      - form: delete jobs
+        tier: prohibited
+        route: "kube-delete (job, cronjob and configmap; confirm-guarded)"
+        grantable: true
+      - form: delete cronjob
+        tier: prohibited
+        route: "kube-delete (job, cronjob and configmap; confirm-guarded)"
+        grantable: true
+      - form: delete cronjobs
+        tier: prohibited
+        route: "kube-delete (job, cronjob and configmap; confirm-guarded)"
+        grantable: true
+      - form: delete cj
+        tier: prohibited
+        route: "kube-delete (job, cronjob and configmap; confirm-guarded)"
+        grantable: true
+      - form: delete configmap
+        tier: prohibited
+        route: "kube-delete (job, cronjob and configmap; confirm-guarded)"
+        grantable: true
+      - form: delete configmaps
+        tier: prohibited
+        route: "kube-delete (job, cronjob and configmap; confirm-guarded)"
+        grantable: true
+      - form: delete cm
+        tier: prohibited
+        route: "kube-delete (job, cronjob and configmap; confirm-guarded)"
+        grantable: true
+      - form: label
+        tier: prohibited
+        route: "kube-pod-label (deployments, statefulsets and pods; confirm-guarded)"
+        grantable: true
+      - form: annotate
+        tier: prohibited
+        route: "kube-pod-annotate (deployments, statefulsets and pods; confirm-guarded)"
+        grantable: true
+      - form: patch
+        tier: prohibited
+        reason: "an arbitrary patch cannot be previewed in a way that sizes its effect, so no wrapper covers it; the common jobs have their own tools: kube-pod-tolerate adds a toleration, kube-pod-scale scales, kube-pod-label and kube-pod-annotate edit metadata, kube-set-image changes an image"
+        grantable: true
+      - form: cordon
+        tier: prohibited
+        route: "kube-node-cordon (confirm-guarded)"
+        grantable: true
+      - form: uncordon
+        tier: prohibited
+        route: "kube-node-uncordon (confirm-guarded)"
+        grantable: true
+      - form: drain
+        tier: prohibited
+        route: "kube-node-drain (confirm-guarded)"
+        grantable: true
+      - form: taint
+        tier: prohibited
+        route: "kube-node-taint (confirm-guarded)"
         grantable: true
       - form: exec
         tier: prohibited
@@ -569,18 +641,22 @@ commands:
     tier: mutating
     note: Kubernetes package manager — install, upgrade and uninstall change the cluster; the read subcommands are demoted
     forms:
-      # the four verbs that change a release have no wrapper: the refusal tells the agent to ask the user
+      # the four verbs that change a release are grant-only on purpose: the refusal states why and tells the agent to ask the user
       - form: install
         tier: prohibited
+        reason: "release changes normally go through the chart in git and its deploy pipeline, so a hand-run one is the exception and takes a grant; no wrapper covers it"
         grantable: true
       - form: upgrade
         tier: prohibited
+        reason: "release changes normally go through the chart in git and its deploy pipeline, so a hand-run one is the exception and takes a grant; no wrapper covers it"
         grantable: true
       - form: uninstall
         tier: prohibited
+        reason: "release changes normally go through the chart in git and its deploy pipeline, so a hand-run one is the exception and takes a grant; no wrapper covers it"
         grantable: true
       - form: rollback
         tier: prohibited
+        reason: "release changes normally go through the chart in git and its deploy pipeline, so a hand-run one is the exception and takes a grant; no wrapper covers it"
         grantable: true
       - form: list
         tier: read-only

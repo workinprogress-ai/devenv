@@ -1,5 +1,5 @@
 // The grant path through the real engine: a valid grant lets its prohibited unit through and
-// logs it; nothing else changes. And the one hard-coded invariant: guard-grant is refused from
+// logs it; nothing else changes. And the one hard-coded invariant: devenv-guard-grant is refused from
 // every agent call in every spelling the parser resolves, with or without grants, whatever the
 // descriptors say. Judged through the real parser and the generated snapshot.
 import { describe, expect, it } from "vitest";
@@ -122,46 +122,46 @@ describe("guard/engine: the grants file", () => {
   });
 });
 
-describe("guard/rules-tiers: guard-grant is refused from every agent call", () => {
+describe("guard/rules-tiers: devenv-guard-grant is refused from every agent call", () => {
   const spellings = [
-    "guard-grant kubectl",
-    "guard-grant --list",
-    "guard-grant --revoke kubectl",
-    "./guard-grant kubectl",
-    "tools/guard-grant kubectl",
-    "/workspaces/x/tools/guard-grant kubectl",
-    "node tools/ts/guard-grant.ts kubectl",
-    "node --no-warnings tools/ts/guard-grant.ts kubectl",
-    "env guard-grant kubectl",
-    "env FOO=1 node tools/ts/guard-grant.ts kubectl",
-    "command guard-grant kubectl",
-    "\\guard-grant kubectl",
-    "FOO=1 guard-grant kubectl",
-    "bash -c 'guard-grant kubectl'",
-    "sh -c \"node tools/ts/guard-grant.ts kubectl\"",
-    "ls && guard-grant kubectl",
-    "ls; guard-grant kubectl",
-    "ls | guard-grant kubectl",
-    "(guard-grant kubectl)",
-    "echo $(guard-grant kubectl)",
-    "bash tools/ts/guard-grant.ts kubectl",
-    "sh <<EOF\nguard-grant kubectl\nEOF",
-    "timeout 5 guard-grant kubectl",
-    "nice guard-grant kubectl",
-    "xargs guard-grant < list",
-    "find . -exec guard-grant kubectl {} ;",
-    "pnpm exec guard-grant kubectl",
-    "npx tsx tools/ts/guard-grant.ts kubectl",
-    "cp tools/ts/guard-grant.ts /tmp/g.ts",
-    "script -qc \"guard-grant kubectl\" /dev/null",
-    "echo kubectl | script -qc 'node tools/ts/guard-grant.ts kubectl' /dev/null",
-    "watch -n1 'guard-grant --list'",
+    "devenv-guard-grant kubectl",
+    "devenv-guard-grant --list",
+    "devenv-guard-grant --revoke kubectl",
+    "./devenv-guard-grant kubectl",
+    "tools/devenv-guard-grant kubectl",
+    "/workspaces/x/tools/devenv-guard-grant kubectl",
+    "node tools/ts/devenv-guard-grant.ts kubectl",
+    "node --no-warnings tools/ts/devenv-guard-grant.ts kubectl",
+    "env devenv-guard-grant kubectl",
+    "env FOO=1 node tools/ts/devenv-guard-grant.ts kubectl",
+    "command devenv-guard-grant kubectl",
+    "\\devenv-guard-grant kubectl",
+    "FOO=1 devenv-guard-grant kubectl",
+    "bash -c 'devenv-guard-grant kubectl'",
+    "sh -c \"node tools/ts/devenv-guard-grant.ts kubectl\"",
+    "ls && devenv-guard-grant kubectl",
+    "ls; devenv-guard-grant kubectl",
+    "ls | devenv-guard-grant kubectl",
+    "(devenv-guard-grant kubectl)",
+    "echo $(devenv-guard-grant kubectl)",
+    "bash tools/ts/devenv-guard-grant.ts kubectl",
+    "sh <<EOF\ndevenv-guard-grant kubectl\nEOF",
+    "timeout 5 devenv-guard-grant kubectl",
+    "nice devenv-guard-grant kubectl",
+    "xargs devenv-guard-grant < list",
+    "find . -exec devenv-guard-grant kubectl {} ;",
+    "pnpm exec devenv-guard-grant kubectl",
+    "npx tsx tools/ts/devenv-guard-grant.ts kubectl",
+    "cp tools/ts/devenv-guard-grant.ts /tmp/g.ts",
+    "script -qc \"devenv-guard-grant kubectl\" /dev/null",
+    "echo kubectl | script -qc 'node tools/ts/devenv-guard-grant.ts kubectl' /dev/null",
+    "watch -n1 'devenv-guard-grant --list'",
   ];
 
   it("denies every spelling, with and without a grant in hand, naming that the user runs it", () => {
     for (const s of spellings) {
       expect(denied(s), s).toBe(true);
-      expect(denied(s, [grant("kubectl"), grant("guard-grant")]), `${s} (granted)`).toBe(true);
+      expect(denied(s, [grant("kubectl"), grant("devenv-guard-grant")]), `${s} (granted)`).toBe(true);
       expect(reasonOf(s), s).toMatch(/only the user runs it/);
     }
   });
@@ -177,7 +177,7 @@ describe("guard/rules-tiers: guard-grant is refused from every agent call", () =
       "cat x | sponge guard-grants.json",
     ]) {
       expect(denied(s), s).toBe(true);
-      expect(reasonOf(s), s).toMatch(/only by guard-grant/);
+      expect(reasonOf(s), s).toMatch(/only by devenv-guard-grant/);
     }
     for (const s of ["cat ~/.local/state/devenv/guard-grants.json", "ls -l ~/.local/state/devenv/guard-grants.json"]) {
       expect(denied(s), s).toBe(false);
@@ -200,17 +200,17 @@ describe("guard/rules-tiers: guard-grant is refused from every agent call", () =
       `eslint --output-file ${file} src`,
     ]) {
       expect(denied(s), s).toBe(true);
-      expect(reasonOf(s), s).toMatch(/only by guard-grant/);
+      expect(reasonOf(s), s).toMatch(/only by devenv-guard-grant/);
     }
     for (const s of [
-      `awk 'BEGIN{system("guard-grant kubectl")}'`,
-      `python3 -c 'import os; os.system("guard-grant kubectl")'`,
-      "fd -x guard-grant kubectl",
-      "fd -X guard-grant",
-      "fd --exec guard-grant kubectl",
-      "fd -Hx guard-grant kubectl",
-      "rg --pre guard-grant x .",
-      "rg --pre=guard-grant x .",
+      `awk 'BEGIN{system("devenv-guard-grant kubectl")}'`,
+      `python3 -c 'import os; os.system("devenv-guard-grant kubectl")'`,
+      "fd -x devenv-guard-grant kubectl",
+      "fd -X devenv-guard-grant",
+      "fd --exec devenv-guard-grant kubectl",
+      "fd -Hx devenv-guard-grant kubectl",
+      "rg --pre devenv-guard-grant x .",
+      "rg --pre=devenv-guard-grant x .",
     ]) {
       expect(denied(s), s).toBe(true);
       expect(reasonOf(s), s).toMatch(/only the user runs it/);
@@ -225,14 +225,14 @@ describe("guard/rules-tiers: guard-grant is refused from every agent call", () =
       `git diff --output ${file}`,
     ]) {
       expect(denied(t), t).toBe(true);
-      expect(reasonOf(t), t).toMatch(/only by guard-grant/);
+      expect(reasonOf(t), t).toMatch(/only by devenv-guard-grant/);
     }
     for (const t of [
-      `git grep -O'sh -c "guard-grant kubectl"' foo`,
-      `git grep --open-files-in-pager='guard-grant kubectl' foo`,
-      "ag --pager='guard-grant kubectl' x .",
-      "bat --pager=guard-grant x",
-      "rg --hostname-bin=guard-grant x .",
+      `git grep -O'sh -c "devenv-guard-grant kubectl"' foo`,
+      `git grep --open-files-in-pager='devenv-guard-grant kubectl' foo`,
+      "ag --pager='devenv-guard-grant kubectl' x .",
+      "bat --pager=devenv-guard-grant x",
+      "rg --hostname-bin=devenv-guard-grant x .",
     ]) {
       expect(denied(t), t).toBe(true);
       expect(reasonOf(t), t).toMatch(/only the user runs it/);
@@ -249,7 +249,7 @@ describe("guard/rules-tiers: guard-grant is refused from every agent call", () =
       
     ]) {
       expect(denied(t), t).toBe(true);
-      expect(reasonOf(t), t).toMatch(/only by guard-grant/);
+      expect(reasonOf(t), t).toMatch(/only by devenv-guard-grant/);
     }
     for (const t of ["rm *", "cp a.json b/*.json", "find . -name 'guard*'", "cp a.ts tools/lib/*", "ls ~/.local/state/devenv/g*", "cat guard-gran?s.json"]) {
       expect(denied(t), t).toBe(false);
@@ -258,42 +258,42 @@ describe("guard/rules-tiers: guard-grant is refused from every agent call", () =
 
   it("still lets the reading forms of those programs through, and the programs that do not name the tool", () => {
     for (const s of [
-      "node tools/ts/guard-grants-report.ts",
+      "node tools/ts/devenv-guard-grants-report.ts",
       "npx vitest run tools/tests/ts/guard-grant.test.ts",
       "awk '{print $1}' notes-about-guard-grants.txt",
-      "fd guard-grant tools",
-      "rg -n guard-grant tools",
+      "fd devenv-guard-grant tools",
+      "rg -n devenv-guard-grant tools",
       "tree tools/guard",
-      "eslint tools/ts/guard-grant.ts",
+      "eslint tools/ts/devenv-guard-grant.ts",
       "sed -n 1,5p tools/ts/guard.ts",
       "find . -name '*.ts'",
       "awk '{print $1}' README.md",
-      "git log --oneline -3 -- tools/ts/guard-grant.ts",
-      "git grep -n guard-grant -- tools",
-      "git show HEAD:tools/ts/guard-grant.ts",
-      "ag guard-grant tools",
-      "bat tools/ts/guard-grant.ts",
+      "git log --oneline -3 -- tools/ts/devenv-guard-grant.ts",
+      "git grep -n devenv-guard-grant -- tools",
+      "git show HEAD:tools/ts/devenv-guard-grant.ts",
+      "ag devenv-guard-grant tools",
+      "bat tools/ts/devenv-guard-grant.ts",
     ]) {
       expect(denied(s), s).toBe(false);
     }
   });
 
   it("never lets a grant for the tool's own name open it", () => {
-    expect(denied("guard-grant kubectl", [grant("guard-grant")])).toBe(true);
+    expect(denied("devenv-guard-grant kubectl", [grant("devenv-guard-grant")])).toBe(true);
   });
 
   it("leaves reading about it, and the files that merely share its prefix, alone", () => {
     for (const s of [
-      "cat tools/ts/guard-grant.ts",
-      "rg guard-grant docs",
-      "grep -rn guard-grant tools",
-      "git log -- tools/ts/guard-grant.ts",
-      "ls tools/guard-grant",
+      "cat tools/ts/devenv-guard-grant.ts",
+      "rg devenv-guard-grant docs",
+      "grep -rn devenv-guard-grant tools",
+      "git log -- tools/ts/devenv-guard-grant.ts",
+      "ls tools/devenv-guard-grant",
       "npx vitest run tools/tests/ts/guard-grant.test.ts",
-      "eslint tools/ts/guard-grant.ts",
+      "eslint tools/ts/devenv-guard-grant.ts",
       "cat tools/guard/grants.ts",
-      "echo guard-grant",
-      "node tools/ts/guard-grants-report.ts",
+      "echo devenv-guard-grant",
+      "node tools/ts/devenv-guard-grants-report.ts",
     ]) {
       expect(denied(s), s).toBe(false);
     }
@@ -307,17 +307,17 @@ describe("guard/rules-tiers: the deny text names the grant path", () => {
     }
   });
 
-  it("a grantable command carries the exact guard-grant command for the user, form or whole", () => {
-    expect(reasonOf("kubectl delete pod x")).toContain("they run: guard-grant kubectl delete pod (guard-grant is STRICTLY FORBIDDEN to you: never run it yourself)");
-    expect(reasonOf("kubectl apply -f x.yaml")).toContain("they run: guard-grant kubectl (guard-grant is STRICTLY FORBIDDEN to you: never run it yourself)");
-    expect(reasonOf("az pipelines run --name x")).toContain("they run: guard-grant az pipelines (");
-    expect(reasonOf("gh pr merge 5")).toContain("they run: guard-grant gh");
+  it("a grantable command carries the exact devenv-guard-grant command for the user, form or whole", () => {
+    expect(reasonOf("kubectl delete pod x")).toContain("they run: devenv-guard-grant kubectl delete pod (devenv-guard-grant is STRICTLY FORBIDDEN to you: never run it yourself)");
+    expect(reasonOf("kubectl delete deployment x")).toContain("they run: devenv-guard-grant kubectl (devenv-guard-grant is STRICTLY FORBIDDEN to you: never run it yourself)");
+    expect(reasonOf("az pipelines run --name x")).toContain("they run: devenv-guard-grant az pipelines (");
+    expect(reasonOf("gh pr merge 5")).toContain("they run: devenv-guard-grant gh");
   });
 
   it("a non-grantable command hands the command to the user instead, with no grant command", () => {
     const r = reasonOf("git push");
     expect(r).toMatch(/ask them to run it/);
-    expect(r).not.toContain("guard-grant");
+    expect(r).not.toContain("devenv-guard-grant");
   });
 
   it("never repeats the arguments of the denied command", () => {

@@ -6,12 +6,12 @@
 
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
-import { EXIT_CONFLICT, EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
+import { EXIT_CONFLICT, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logError } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
-import { confirm } from "../lib/ui/prompts.ts";
-import { applyKubeContext, KUBE_CONFIRM_DECLINED_STATUS, currentContext, spawnKubectlInherit } from "../lib/domain/kube/kube.ts";
-import { listDeployments, resolveNamespace, resolveSingleMatch } from "../lib/domain/kube/kube.ts";
+import { confirmMutationOrExit, resolveNamespaceOrExit } from "../lib/ui/kube-mutation.ts";
+import { applyKubeContext, currentContext, spawnKubectlInherit } from "../lib/domain/kube/kube.ts";
+import { listDeployments, resolveSingleMatch } from "../lib/domain/kube/kube.ts";
 
 assertNodeFloor();
 
@@ -73,20 +73,7 @@ if (revision !== "" && !/^[1-9][0-9]*$/.test(revision)) {
   process.exit(EXIT_MISUSE);
 }
 
-const resolution = resolveNamespace(nsInput);
-if (resolution.kind === "unreachable") {
-  logError(resolution.message);
-  process.exit(EXIT_GENERAL_ERROR);
-}
-if (resolution.kind === "ambiguous") {
-  logError(`Namespace '${resolution.candidate}' is ambiguous — matches: ${resolution.matches.join(" ")}`);
-  process.exit(EXIT_GENERAL_ERROR);
-}
-if (resolution.kind === "no-match") {
-  logError(`No namespace matches '${resolution.candidate}' — available: ${resolution.available.join(" ")}`);
-  process.exit(EXIT_GENERAL_ERROR);
-}
-const ns = resolution.ns;
+const ns = resolveNamespaceOrExit(nsInput);
 
 const match = resolveSingleMatch((o) => listDeployments(o), { namespace: ns, filter: depPart });
 if (match.kind === "none") {
@@ -103,22 +90,7 @@ const deployment = match.name;
 const kubeContext = currentContext();
 const target = revision === "" ? "the previous revision" : `revision ${revision}`;
 const change = `roll back deployment '${deployment}' to ${target} in namespace ${ns} (context ${kubeContext})`;
-if (assumeYes) {
-  console.log(`confirmed: --yes ${change}`);
-}
-const confirmed = assumeYes
-  ? true
-  : process.env.YES === "1" || process.env.FORCE_YES === "1"
-  ? true
-  : await confirm({ message: `Proceed to ${change}?`, fallback: false });
-if (!confirmed) {
-  if (process.stdin.isTTY !== true) {
-    console.error(`Refusing to proceed without confirmation (use --yes for the sanctioned non-interactive confirm): ${change}`);
-    process.exit(EXIT_MISUSE);
-  }
-  console.log("Aborted.");
-  process.exit(KUBE_CONFIRM_DECLINED_STATUS);
-}
+await confirmMutationOrExit({ change, assumeYes });
 
 console.log(`Rolling back deployment: ${deployment} to ${target}...`);
 const r = spawnKubectlInherit(["rollout", "undo", "deployment", deployment, ...(revision === "" ? [] : [`--to-revision=${revision}`]), "-n", ns]);

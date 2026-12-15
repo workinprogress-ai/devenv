@@ -1,4 +1,4 @@
-// guard-grant.ts — the logic of `guard-grant`: the user opens one prohibited command or form
+// guard-grant.ts — the logic of `devenv-guard-grant`: the user opens one prohibited command or form
 // of the command guard for a bounded time. The tool body is a thin entry; everything here takes
 // its terminal, clock and grants file as inputs, so the refusal paths are tested without a
 // real terminal.
@@ -48,7 +48,7 @@ export const EXIT_REFUSED = 1;
 /** Bad usage: an unknown option, a missing unit, an unreadable duration or one over the ceiling. */
 export const EXIT_USAGE = 2;
 
-export const USAGE = `Usage: guard-grant UNIT [DURATION] | --list | --revoke UNIT
+export const USAGE = `Usage: devenv-guard-grant UNIT [DURATION] | --list | --revoke UNIT
 
 Open one prohibited command or form of the command guard, for a bounded time. Run it
 yourself, from a terminal: an agent cannot, and it refuses to run without one.
@@ -128,7 +128,7 @@ export function runGuardGrant(args: GrantArgs, io: GrantIo): number {
 
   if (list) {
     if (revoke || words.length > 0) {
-      io.err("guard-grant: --list takes no other arguments\n");
+      io.err("devenv-guard-grant: --list takes no other arguments\n");
       return EXIT_USAGE;
     }
     const now = io.now();
@@ -141,7 +141,7 @@ export function runGuardGrant(args: GrantArgs, io: GrantIo): number {
   if (revoke) {
     const unit = words.join(" ");
     if (!isUnit(unit)) {
-      io.err("guard-grant: --revoke needs one command or one form\n");
+      io.err("devenv-guard-grant: --revoke needs one command or one form\n");
       return EXIT_USAGE;
     }
     try {
@@ -149,7 +149,7 @@ export function runGuardGrant(args: GrantArgs, io: GrantIo): number {
       else io.out(`no grant for '${unit}'\n`);
       return EXIT_OK;
     } catch (e) {
-      io.err(`guard-grant: ${(e as Error).message}\n`);
+      io.err(`devenv-guard-grant: ${(e as Error).message}\n`);
       return EXIT_REFUSED;
     }
   }
@@ -163,32 +163,32 @@ export function runGuardGrant(args: GrantArgs, io: GrantIo): number {
   }
   const unit = words.join(" ");
   if (unit === "") {
-    io.err("guard-grant: missing UNIT\nUse --help for usage information\n");
+    io.err("devenv-guard-grant: missing UNIT\nUse --help for usage information\n");
     return EXIT_USAGE;
   }
   if (!isUnit(unit)) {
-    io.err(`guard-grant: '${unit}' is not one command or one form\n`);
+    io.err(`devenv-guard-grant: '${unit}' is not one command or one form\n`);
     return EXIT_USAGE;
   }
   if (ttl < 1 || ttl > MAX_TTL_SECONDS) {
-    io.err(`guard-grant: a duration must be between 1s and ${minutes(MAX_TTL_SECONDS)}\n`);
+    io.err(`devenv-guard-grant: a duration must be between 1s and ${minutes(MAX_TTL_SECONDS)}\n`);
     return EXIT_USAGE;
   }
 
   // The terminal comes before anything is looked up or shown: without one, nothing is offered.
   if (!io.hasTerminal()) {
-    io.err("guard-grant: refused: it needs a terminal where you can confirm the grant. Run it yourself, from a terminal.\n");
+    io.err("devenv-guard-grant: refused: it needs a terminal where you can confirm the grant. Run it yourself, from a terminal.\n");
     return EXIT_REFUSED;
   }
   let why: string | null;
   try {
     why = refusalFor(unit, io.unlistedMode());
   } catch (e) {
-    io.err(`guard-grant: cannot read the command descriptors: ${(e as Error).message}\n`);
+    io.err(`devenv-guard-grant: cannot read the command descriptors: ${(e as Error).message}\n`);
     return EXIT_REFUSED;
   }
   if (why !== null) {
-    io.err(`guard-grant: refused: ${why}\n`);
+    io.err(`devenv-guard-grant: refused: ${why}\n`);
     return EXIT_REFUSED;
   }
 
@@ -197,7 +197,7 @@ export function runGuardGrant(args: GrantArgs, io: GrantIo): number {
     `Open '${unit}' for ${minutes(ttl)} (until ${when(until)})?\nThe guard will allow every use of it by any session of this user until then.\nType the unit to confirm: `,
   );
   if (typed === null || typed.trim() !== unit) {
-    io.err("guard-grant: refused: not confirmed, nothing was written.\n");
+    io.err("devenv-guard-grant: refused: not confirmed, nothing was written.\n");
     return EXIT_REFUSED;
   }
   try {
@@ -205,7 +205,7 @@ export function runGuardGrant(args: GrantArgs, io: GrantIo): number {
     io.out(`granted: ${g.unit} until ${when(g.expiresAt)}\n`);
     return EXIT_OK;
   } catch (e) {
-    io.err(`guard-grant: ${e instanceof GrantError ? e.message : (e as Error).message}\n`);
+    io.err(`devenv-guard-grant: ${e instanceof GrantError ? e.message : (e as Error).message}\n`);
     return EXIT_REFUSED;
   }
 }

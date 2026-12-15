@@ -1,4 +1,4 @@
-// guard-doctor, run as the real tool under a temp home, config home, COPILOT_HOME and descriptors
+// devenv-guard-doctor, run as the real tool under a temp home, config home, COPILOT_HOME and descriptors
 // root. The live layer is driven with stub `claude` and `copilot` programs on PATH; a real host is
 // never started. The two lanes are checked alike, and these tests say so lane by lane.
 import { afterAll, describe, expect, it } from "vitest";
@@ -9,10 +9,10 @@ import { delimiter, join } from "node:path";
 import { addGrant, grantsPath } from "../../guard/grants.ts";
 
 const REPO = join(import.meta.dirname, "..", "..", "..");
-const TOOL = join(REPO, "tools", "ts", "guard-doctor.ts");
+const TOOL = join(REPO, "tools", "ts", "devenv-guard-doctor.ts");
 const STEPS = ["claude-guard.ts", "copilot-guard.ts"].map((f) => join(REPO, "tools", "ts", "setup-steps", f));
 const GENERATOR = join(REPO, "tools", "internal", "devenv-generate-descriptor-outputs.ts");
-const scratch = mkdtempSync(join(tmpdir(), "guard-doctor-"));
+const scratch = mkdtempSync(join(tmpdir(), "devenv-guard-doctor-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 function world(): { env: NodeJS.ProcessEnv; home: string; optOut: string; snapshot: string; state: string } {
@@ -208,7 +208,7 @@ describe("guard-doctor: the offline layers", () => {
     expect(doctor(w.env, ["x"]).status).toBe(2);
     const h = doctor(w.env, ["--help"]);
     expect(h.status).toBe(0);
-    expect(h.out).toContain("Usage: guard-doctor");
+    expect(h.out).toContain("Usage: devenv-guard-doctor");
   });
 });
 
@@ -219,7 +219,7 @@ function installedWorld(): ReturnType<typeof world> {
   return w;
 }
 
-describe("guard-doctor: --live, with stub hosts", () => {
+describe("devenv-guard-doctor: --live, with stub hosts", () => {
   /** A PATH with stub hosts that print `outputs[name]`, and no other host. */
   function withHosts(outputs: Record<string, string>, w: ReturnType<typeof world>): NodeJS.ProcessEnv {
     const bin = mkdtempSync(join(scratch, "bin-"));

@@ -139,7 +139,7 @@ describe("claude-guard: the offline canary", () => {
       for (const word of ["deny\n", "garbage\n"]) {
         const config = mkdtempSync(join(scratch, "config-"));
         mkdirSync(join(config, "devenv"), { recursive: true });
-        writeFileSync(join(config, "devenv", "guard-unlisted"), word);
+        writeFileSync(join(config, "devenv", "devenv-guard-unlisted"), word);
         process.env["XDG_CONFIG_HOME"] = config;
         expect(runOfflineCanary(ENGINE), word).toEqual({ ok: true, problems: [] });
       }
@@ -344,7 +344,7 @@ describe("claude-guard: the setup step as a process", () => {
     expect(readFileSync(w.settings, "utf8")).toBe(installed);
   });
 
-  it("a failed gate warns loudly, names the repair and the state it leaves, and fails guard-doctor", () => {
+  it("a failed gate warns loudly, names the repair and the state it leaves, and fails devenv-guard-doctor", () => {
     const w = world();
     const r = run(w.env);
     expect(r.status).toBe(1);
@@ -352,7 +352,7 @@ describe("claude-guard: the setup step as a process", () => {
     expect(r.out).toContain("Agents run with NO command guard");
     expect(r.out).toContain("setup claude-guard");
     expect(existsSync(w.settings)).toBe(false);
-    const doctor = spawnSync(process.execPath, [join(REPO, "tools", "ts", "guard-doctor.ts")], { encoding: "utf8", env: w.env });
+    const doctor = spawnSync(process.execPath, [join(REPO, "tools", "ts", "devenv-guard-doctor.ts")], { encoding: "utf8", env: w.env });
     expect(doctor.status).toBe(1);
     expect(`${doctor.stdout}${doctor.stderr}`).toContain("setup claude-guard");
   });

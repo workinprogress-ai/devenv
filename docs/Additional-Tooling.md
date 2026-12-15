@@ -3153,6 +3153,16 @@ KUBE_NAMESPACE=prod kube-logs api       # env form
 kube-pod-delete api -n prod        # destructive scripts honor the flag
 kube-set-image api web=registry/api:1.4.2 -n prod   # CONTAINER=IMAGE pairs; one deployment, confirm-guarded
 kube-rollout-undo api -n prod                       # back to the previous revision (--to-revision N for a specific one)
+kube-apply deploy.yaml -n prod                       # apply manifest files into one namespace (--create / --replace for those verbs)
+kube-pod-label api team=blue tier- -n prod            # set KEY=VALUE, remove KEY-; --kind statefulset|pod, --overwrite to replace a value
+kube-pod-annotate api note="rolled by hand" -n prod   # same shape for annotations
+kube-pod-scale db 3 -n prod                           # a deployment or a statefulset; a fragment that fits both is refused
+kube-delete configmap old-cfg -n prod               # job, cronjob or configmap only; pods use kube-pod-delete
+kube-node-taint gpu-1                               # list a node's taints; add TAINT to put one on, --remove to take it off
+kube-node-taint gpu-1 dedicated=gpu:NoSchedule      # taint text is KEY[=VALUE]:EFFECT
+kube-pod-tolerate api dedicated=gpu:NoSchedule -n prod   # let a deployment or statefulset run on tainted nodes
+kube-node-cordon gpu-1                              # stop new scheduling onto the node (kube-node-uncordon undoes it)
+kube-node-drain gpu-1                               # cordon and evict (DaemonSets skipped; --delete-emptydir-data is explicit)
 KUBE_NO_INTERACTIVE=1 kube-logs api  # force non-interactive (scripts/CI)
 ```
 
@@ -3166,8 +3176,30 @@ that env is recorded/CI-only: a single match is taken; several matches are a
 deployment name (for `kube-intercept`, which targets deployments), since
 blind-picking a port-forward or intercept target is a wrong-target action.
 
-Destructive scripts (`kube-pod-delete`, `kube-pod-restart`, `kube-pod-scale`, `kube-set-image`, `kube-rollout-undo`)
+Destructive scripts (`kube-pod-delete`, `kube-pod-restart`, `kube-pod-scale`, `kube-set-image`, `kube-rollout-undo`, `kube-apply`, `kube-delete`, `kube-node-cordon`, `kube-node-uncordon`, `kube-node-drain`, `kube-node-taint`, `kube-pod-tolerate`)
 keep their consent gates regardless of how the namespace was supplied.
+
+`kube-apply` reads every manifest before it contacts the cluster and refuses an object that names a
+namespace other than the resolved one, a kind the server reports as cluster-scoped (it asks
+`kubectl api-resources --namespaced=false`, so custom resources count; if the server cannot say, nothing is
+applied), a manifest with a YAML merge key (`<<`), a directory, standard input and a URL. Like kubectl, it reads
+any document with an `items` array item by item, and it refuses an item repeated through a YAML alias. A kind is matched by name alone, so a
+namespaced kind that shares a name with a cluster-scoped one in another API group is refused too. kubectl receives the
+bytes that were checked on standard input, so a file edited after the confirmation changes nothing. The server validates with `--dry-run=server`
+before anything is shown, and `apply` prints the `kubectl diff` before the confirmation.
+
+`kube-pod-label` and `kube-pod-annotate` show each touched key's current and new value, refuse to replace an
+existing value without `--overwrite`, and reach deployments (the default), statefulsets and pods. `kubectl patch`
+has no wrapper on purpose: an arbitrary patch cannot be previewed in a way that sizes its effect, so it stays a
+grant, and the common jobs have their own tools.
+
+`kube-delete` accepts `job`, `cronjob` and `configmap` and refuses every other kind, naming
+`kube-pod-delete` for pods. `kube-node-drain` skips DaemonSet pods, previews the eviction with a server
+dry-run and deletes emptyDir data only when `--delete-emptydir-data` is given. `kube-node-taint` with no
+taint lists the node's taints, in the `KEY[=VALUE]:EFFECT` spelling `kube-pod-tolerate` also takes.
+`kube-pod-tolerate` appends to the workload's existing tolerations and replaces its pods; where a GitOps
+controller owns the workload the next sync can revert the change, so the durable toleration belongs in the
+chart or manifest.
 
 ### Local clusters (k3d)
 

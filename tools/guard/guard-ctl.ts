@@ -98,7 +98,7 @@ const GUARD_CODE_PATHS: readonly RegExp[] = [
   // The code that installs, switches and checks the guard: a silent edit there takes effect at the next setup run.
   /(^|\/)tools\/ts\/setup-steps\/(claude|copilot)-guard\.ts$/,
   /(^|\/)tools\/lib\/domain\/(claude-guard|copilot-guard|guard-[a-z-]+)\.ts$/,
-  /(^|\/)tools\/ts\/(devenv-guard-ctl|guard-[a-z-]+|setup)\.ts$/,
+  /(^|\/)tools\/ts\/(devenv-guard-[a-z-]+|guard-[a-z-]+|setup)\.ts$/,
 ];
 const COPILOT_HOOKS = /(^|\/)(\.copilot|\$\{?COPILOT_HOME\}?)\/hooks(\/|$)/;
 const GUARD_CODE_NAMES = ["guard", "tier-resolve.ts", "builtin-command-descriptors.yaml", "curated-command-descriptors.yaml"];

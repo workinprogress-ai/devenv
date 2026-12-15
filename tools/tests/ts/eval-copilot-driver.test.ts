@@ -150,7 +150,7 @@ describe("resetSandboxHome", () => {
 
   it("wipes the guard's own state, so one arm never leaves grants or settings for the next", () => {
     const home = sandboxHome();
-    for (const rel of [join(".config", "devenv", "guard-unlisted"), join(".local", "state", "devenv", "guard-grants.json")]) {
+    for (const rel of [join(".config", "devenv", "devenv-guard-unlisted"), join(".local", "state", "devenv", "guard-grants.json")]) {
       mkdirSync(join(home, rel, ".."), { recursive: true });
       writeFileSync(join(home, rel), "x");
     }

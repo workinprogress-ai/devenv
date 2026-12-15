@@ -387,10 +387,27 @@ describe("guard/rules-tiers: kubectl routes per form", () => {
     ["kubectl scale deployment/x --replicas=2", "kube-pod-scale"],
     ["kubectl rollout restart deployment/x", "kube-pod-restart"],
     ["kubectl set image deployment/x web=img:2", "kube-set-image"],
+    ["kubectl apply -f x.yaml", "kube-apply"],
+    ["kubectl -n ns apply -f x.yaml", "kube-apply"],
+    ["kubectl create -f x.yaml", "kube-apply --create"],
+    ["kubectl create namespace ns", "kube-apply --create"],
+    ["kubectl replace -f x.yaml", "kube-apply --replace"],
     ["kubectl rollout undo deployment/x", "kube-rollout-undo"],
     ["kubectl delete pod x", "kube-pod-delete"],
     ["kubectl delete pods x", "kube-pod-delete"],
     ["kubectl delete po x", "kube-pod-delete"],
+    ["kubectl delete job x", "kube-delete"],
+    ["kubectl delete jobs x", "kube-delete"],
+    ["kubectl delete cronjob x", "kube-delete"],
+    ["kubectl delete cj x", "kube-delete"],
+    ["kubectl delete configmap x", "kube-delete"],
+    ["kubectl -n ns delete cm x", "kube-delete"],
+    ["kubectl label pod x a=b", "kube-pod-label"],
+    ["kubectl annotate pod x a=b", "kube-pod-annotate"],
+    ["kubectl cordon node-1", "kube-node-cordon"],
+    ["kubectl uncordon node-1", "kube-node-uncordon"],
+    ["kubectl drain node-1", "kube-node-drain"],
+    ["kubectl taint nodes node-1 k=v:NoSchedule", "kube-node-taint"],
     ["kubectl exec -it x -- sh", "kube-pod-exec"],
     ["kubectl port-forward x 8080:80", "kube-forward-ports"],
     ["kubectl config use-context c", "kube-set-context"],
@@ -402,13 +419,29 @@ describe("guard/rules-tiers: kubectl routes per form", () => {
     expect(v.reason).not.toContain("confirm-guarded family");
   });
 
-  it("names no route for a verb that has no wrapper", () => {
-    for (const c of ["kubectl apply -f x.yaml", "kubectl patch deployment/x -p {}", "kubectl drain node-1", "kubectl delete deployment x"]) {
-      const v = verdict(c);
-      expect(v.denied, c).toBe(true);
-      expect(v.reason, c).toContain("no sanctioned substitute");
-      expect(v.reason, c).not.toContain("Sanctioned route");
-    }
+  // Every kubectl write form that has no sanctioned wrapper. Routing a form moves its row to the
+  // routed table above, so a change to the descriptor touches exactly the rows of the forms it routes.
+  const unrouted: string[] = [
+    "kubectl delete deployment x",
+    "kubectl delete service x",
+    "kubectl delete -f x.yaml",
+  ];
+  it.each(unrouted)("%s is refused with no route and a grant line", (command) => {
+    const v = verdict(command);
+    expect(v.denied).toBe(true);
+    expect(v.reason).toContain("no sanctioned substitute");
+    expect(v.reason).not.toContain("Sanctioned route");
+    expect(v.reason).toContain("devenv-guard-grant kubectl");
+  });
+
+  it.each(["kubectl patch deployment/x -p {}", "kubectl -n ns patch pod x --type=json -p []"])("%s is refused with the reason there is no route, and a grant line", (command) => {
+    const v = verdict(command);
+    expect(v.denied).toBe(true);
+    expect(v.reason).toContain("no sanctioned substitute");
+    expect(v.reason).not.toContain("Sanctioned route");
+    expect(v.reason).toContain("Why there is no route: an arbitrary patch cannot be previewed");
+    expect(v.reason).toContain("kube-pod-tolerate");
+    expect(v.reason).toContain("devenv-guard-grant kubectl patch");
   });
 
   it("allows the read verbs, including the rollout, version and discovery reads", () => {
@@ -436,7 +469,7 @@ describe("guard/rules-tiers: terraform and helm", () => {
       expect(v.reason, c).toContain("no sanctioned substitute");
       expect(v.reason, c).not.toContain("Sanctioned route");
       expect(v.reason, c).not.toMatch(/phase|tf-apply/i);
-      expect(v.reason, c).toContain("guard-grant terraform (");
+      expect(v.reason, c).toContain("devenv-guard-grant terraform (");
     }
   });
 
@@ -446,7 +479,8 @@ describe("guard/rules-tiers: terraform and helm", () => {
         const v = verdict(c);
         expect(v.denied, c).toBe(true);
         expect(v.reason, c).toContain(`\`helm ${verb}\` is not available to agents in this workspace and has no sanctioned substitute`);
-        expect(v.reason, c).toContain(`guard-grant helm ${verb} (`);
+        expect(v.reason, c).toContain(`devenv-guard-grant helm ${verb} (`);
+        expect(v.reason, c).toContain("Why there is no route: release changes normally go through the chart in git");
       }
     }
   });

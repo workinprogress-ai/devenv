@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as grants from "../../guard/grants.ts";
 
-const scratch = mkdtempSync(join(tmpdir(), "guard-grants-"));
+const scratch = mkdtempSync(join(tmpdir(), "devenv-guard-grants-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const NOW = 1_800_000_000_000;

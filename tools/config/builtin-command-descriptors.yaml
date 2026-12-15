@@ -127,6 +127,42 @@ commands:
     tier: mutating
     summary: "Set container image(s) on the one deployment matching a name part."
     note: image change of one deployment (confirm-guard built in; --yes is the sanctioned channel)
+  - name: kube-apply
+    tier: mutating
+    summary: "Apply, create or replace objects from manifest files in one namespace."
+    note: manifest write into one namespace (server dry-run, diff preview and confirm-guard built in; --yes is the sanctioned channel)
+  - name: kube-pod-label
+    tier: mutating
+    summary: "Set or remove labels on the one deployment, statefulset or pod matching a name part."
+    note: label change on one workload (current-to-new preview and confirm-guard built in; --yes is the sanctioned channel)
+  - name: kube-pod-annotate
+    tier: mutating
+    summary: "Set or remove annotations on the one deployment, statefulset or pod matching a name part."
+    note: annotation change on one workload (current-to-new preview and confirm-guard built in; --yes is the sanctioned channel)
+  - name: kube-delete
+    tier: destructive
+    summary: "Delete the one job, cronjob or configmap whose name matches a name part."
+    note: deletion of one job, cronjob or configmap (kind allowlist; confirm-guard built in; --yes is the sanctioned channel)
+  - name: kube-node-cordon
+    tier: mutating
+    summary: "Mark the one node matching a name part unschedulable."
+    note: stops new scheduling onto one node (confirm-guard built in; --yes is the sanctioned channel)
+  - name: kube-node-uncordon
+    tier: mutating
+    summary: "Make the one node matching a name part schedulable again."
+    note: resumes scheduling onto one node (confirm-guard built in; --yes is the sanctioned channel)
+  - name: kube-node-drain
+    tier: mutating
+    summary: "Cordon the one node matching a name part and evict its pods."
+    note: evicts pods from one node (server dry-run preview and confirm-guard built in; --yes is the sanctioned channel)
+  - name: kube-node-taint
+    tier: mutating
+    summary: "List, add or remove a taint on the one node matching a name part."
+    note: lists a node's taints (a read) or adds or removes one (confirm-guard built in; --yes is the sanctioned channel)
+  - name: kube-pod-tolerate
+    tier: mutating
+    summary: "Let the one deployment or statefulset matching a name part run on nodes carrying a taint."
+    note: appends a toleration to a live workload, which replaces its pods (confirm-guard built in; --yes is the sanctioned channel)
   - name: kube-pod-delete
     tier: destructive
     summary: "Delete the one pod whose name matches a name part."
@@ -551,11 +587,11 @@ commands:
     tier: read-only
     summary: "Look up a command's caution tier, route and summary."
     note: resolve a command's tier from this file
-  - name: guard-grant
+  - name: devenv-guard-grant
     tier: prohibited
     summary: "STRICTLY FORBIDDEN to agents: the user's tool for opening one prohibited command for a bounded time."
     note: STRICTLY FORBIDDEN to agents — never run it, never ask for it to be run on your behalf in a way that bypasses the user, never write its grant file; only the user runs it, from a terminal, with a typed confirmation (the guard refuses every agent call to it)
-  - name: guard-unlisted
+  - name: devenv-guard-unlisted
     tier: prohibited
     summary: "STRICTLY FORBIDDEN to agents: the user's tool for choosing whether programs no descriptor describes run or are refused."
     note: STRICTLY FORBIDDEN to agents — never run it; only the user runs it, from a terminal, with a typed confirmation (the guard refuses every agent call to it)
@@ -563,7 +599,7 @@ commands:
     tier: prohibited
     summary: "STRICTLY FORBIDDEN to agents."
     note: STRICTLY FORBIDDEN to agents — never run it, with any flag
-  - name: guard-doctor
+  - name: devenv-guard-doctor
     tier: mutating
     summary: "Check that the command guard is standing and say what repairs it."
     note: check the command guard is standing (script canary, hook wiring, snapshot, grants); --live starts a real Claude call

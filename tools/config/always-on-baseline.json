@@ -8,7 +8,7 @@
     },
     "rules": {
       "path": "copilot/copilot-rules.md",
-      "ceiling": 27003
+      "ceiling": 26993
     },
     "agents": {
       "path": "AGENTS.md",

@@ -14,7 +14,7 @@
 // descriptors mark grantable can be opened, whatever the grant file says. Each granted use
 // is written to the observe log.
 //
-// The user's own control tools are the commands named here: guard-grant, guard-unlisted and
+// The user's own control tools are the commands named here: devenv-guard-grant, devenv-guard-unlisted and
 // devenv-guard-ctl are refused from every agent call in every spelling the parser resolves,
 // independent of the descriptors and of any grant, because they are what opens, loosens or
 // switches off the guard. The files they manage (the grants file, the unlisted-command setting
@@ -46,7 +46,7 @@ export const name = "tiers";
 const SCOPED_PROGRAMS = new Set(["git"]);
 
 // Programs that only read or inspect their arguments, so a path to the grant tool among them
-// (`cat tools/ts/guard-grant.ts`, `rg ... guard-grant.ts`) is not a way to run it. Anything else
+// (`cat tools/ts/devenv-guard-grant.ts`, `rg ... devenv-guard-grant.ts`) is not a way to run it. Anything else
 // that carries the tool's name as a word, a launcher or an interpreter in any form, is refused.
 // A program belongs here only if no argument makes it write a file or run another program, so
 // `sed` (`w`, `-i`), `awk` (`>`) and `find` (`-fprintf`, `-exec`) are not readers: each writes
@@ -98,10 +98,10 @@ const namesOptOut = spell(ctl.namesOptOutFile);
 const mentionsOptOut = spell(ctl.mentionsOptOutFile);
 
 const GRANT_TOOL_DENY =
-  "guard-grant opens a command the guard refuses, so it is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never run it, copy it, reproduce what it does or have another program run it. There is no sanctioned substitute: ask the user to run it.";
+  "devenv-guard-grant opens a command the guard refuses, so it is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never run it, copy it, reproduce what it does or have another program run it. There is no sanctioned substitute: ask the user to run it.";
 
 const GRANT_FILE_DENY =
-  "The guard's grant file is written only by guard-grant, which is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never write, create, copy, move or remove that file. There is no sanctioned substitute: ask the user to run the tool.";
+  "The guard's grant file is written only by devenv-guard-grant, which is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never write, create, copy, move or remove that file. There is no sanctioned substitute: ask the user to run the tool.";
 
 /** True when the invocation writes the grants file: a redirection onto it, or a word of a program that is not a reader. */
 function writesGrantFile(inv: Invocation): boolean {
@@ -110,7 +110,7 @@ function writesGrantFile(inv: Invocation): boolean {
 }
 
 // Programs that take a whole command as one string argument and run it, some of them on a
-// terminal of their own (`script -qc "guard-grant x" /dev/null` would give the tool a terminal).
+// terminal of their own (`script -qc "devenv-guard-grant x" /dev/null` would give the tool a terminal).
 // The words inside their arguments are read as words.
 const STRING_RUNNERS = new Set(["script", "watch", "su", "tmux", "screen", "expect", "flock", "unbuffer"]);
 
@@ -128,7 +128,7 @@ function carriesText(inv: Invocation): boolean {
 }
 
 const UNLISTED_TOOL_DENY =
-  "guard-unlisted changes what the guard does with programs no descriptor describes, so it is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never run it, copy it, reproduce what it does or write its setting file. There is no sanctioned substitute: ask the user to run it.";
+  "devenv-guard-unlisted changes what the guard does with programs no descriptor describes, so it is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never run it, copy it, reproduce what it does or write its setting file. There is no sanctioned substitute: ask the user to run it.";
 
 const CTL_TOOL_DENY =
   "devenv-guard-ctl is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal, and that includes its status report. Never run it, copy it, reproduce what it does or have another program run it. There is no sanctioned substitute.";
@@ -160,7 +160,7 @@ function writesOptOutFile(inv: Invocation): boolean {
 }
 
 const GUARD_STATE_DENY =
-  "The guard's own state (the grant file, the unlisted-command setting and the opt-out file) is changed only by the tools made for it, which are STRICTLY FORBIDDEN to agents: only the user runs them, from their own terminal. Never remove, move, replace, create or glob that state. There is no sanctioned substitute; if you need a refused command opened, ask the user to run the tool guard-grant for it.";
+  "The guard's own state (the grant file, the unlisted-command setting and the opt-out file) is changed only by the tools made for it, which are STRICTLY FORBIDDEN to agents: only the user runs them, from their own terminal. Never remove, move, replace, create or glob that state. There is no sanctioned substitute; if you need a refused command opened, ask the user to run the tool devenv-guard-grant for it.";
 
 const STATE_DIRECTORY_CWD = /(^|\/)(\.config|\.local\/state|\$\{?XDG_(CONFIG|STATE)_HOME\}?)\/devenv\/?$/;
 
@@ -200,7 +200,7 @@ const GUARD_STEP_DENY =
   "The setup steps that install or remove the guard's hooks, and setup.ts that runs them, are STRICTLY FORBIDDEN to agents: only the user runs setup, from their own terminal. Never run them, copy them or have another program run them. There is no sanctioned substitute.";
 
 const GUARD_CODE_DENY =
-  "The guard's own code, rules, tier snapshot and hook file are changed only by the user. Never write, create, copy, move, truncate or remove them, and never redirect onto them. There is no sanctioned substitute.";
+  "The guard's own code, rules, tier snapshot and hook file are changed only by the user. Never write, create, copy, move, truncate or remove them, and never redirect onto them. There is no sanctioned substitute: report the gap to the user and let them decide.";
 
 // Programs that run a script file or a program string; one given a guard step is running it.
 const RUNNERS: ReadonlySet<string> = new Set([...unlisted.STDIN_INTERPRETERS, "npx", "pnpm", "npm", "yarn", "tsx", "env", "xargs", ".", "source"]);
@@ -267,6 +267,27 @@ const WRITES_WITH: Record<string, RegExp> = {
   shuf: /^(--output(=|$)|-[A-Za-z]*o)/,
   iconv: /^(--output(=|$)|-[A-Za-z]*o)/,
 };
+// A program whose operands after the first can be the file it writes (`uniq IN OUT`, `xxd IN OUT`), with the flags that take the next word as a value.
+// A short cluster ending in one of the `valueLetters` (`uniq -cf 1`) takes the next word too.
+const WRITES_SECOND_OPERAND: Record<string, { readonly valueFlags: ReadonlySet<string>; readonly valueLetters: string }> = {
+  uniq: { valueFlags: new Set(["-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"]), valueLetters: "fsw" },
+  xxd: { valueFlags: new Set(["-c", "-g", "-l", "-s", "-o", "-n", "-cols", "-seek", "-len", "-groupsize", "-offset", "-name", "-R"]), valueLetters: "" },
+};
+
+/** The operands of an invocation after the first: a bare `-` (stdin) is an operand, `--` ends the flags, and a flag that takes the next word hides it.
+ *  A flag missing from the value lists leaves its value among the operands, which only widens what is refused. */
+function operandsAfterFirst(args: readonly string[], rule: { readonly valueFlags: ReadonlySet<string>; readonly valueLetters: string }): string[] {
+  const operands: string[] = [];
+  let flags = true;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (flags && arg === "--") flags = false;
+    else if (flags && rule.valueFlags.has(arg)) i++;
+    else if (flags && /^-[A-Za-z]+$/.test(arg) && rule.valueLetters.includes(arg[arg.length - 1] as string)) i++;
+    else if (!flags || arg === "-" || !arg.startsWith("-")) operands.push(arg);
+  }
+  return operands.slice(1);
+}
 const IN_PLACE = /^(--in-place(=|$)|-[A-Za-z]*i)/;
 const REDIRECT_OPERATOR = /^(\d*<>|\d*>+\|?&?|&>+)/;
 
@@ -322,6 +343,10 @@ function writesGuardCode(inv: Invocation): boolean {
     if (inv.args.some((a) => /^(-i|--inplace|inplace)$|^-i/.test(a))) return inv.args.some((a) => ctl.namesGuardCode(a, cwd));
     return inv.args.some((a) => /\s/.test(a) && />/.test(a) && /tools\/guard/.test(a));
   }
+  const secondOut = WRITES_SECOND_OPERAND[program];
+  if (secondOut !== undefined) {
+    return operandsAfterFirst(inv.args, secondOut).some((a) => ctl.namesGuardCode(a, cwd));
+  }
   if (program === "tar") return tarWrites(inv.args).some((a) => ctl.namesGuardCode(a, cwd));
   if (COPIERS.has(program)) return destinations(program, inv.args).some((a) => ctl.namesGuardCode(a, cwd));
   if (program === "find") return findWritesGuardCode(inv.args, cwd);
@@ -350,7 +375,7 @@ function findWritesGuardCode(args: readonly string[], cwd: string | null): boole
 
 // Programs that run the command they are given as an argument: it is judged as if it stood alone, in the directory they set.
 const WRAPPERS: ReadonlySet<string> = new Set(["xargs", "env", "nice", "nohup", "time", "timeout", "stdbuf", "command", "exec", "sudo", "setsid", "ionice", "flock", "busybox"]);
-const WRAPPED: ReadonlySet<string> = new Set([...FILE_WRITERS, ...COPIERS, ...unlisted.REMOVERS, "sed", "perl", "sort", "awk", "gawk", "find"]);
+const WRAPPED: ReadonlySet<string> = new Set([...FILE_WRITERS, ...COPIERS, ...Object.keys(WRITES_SECOND_OPERAND), ...unlisted.REMOVERS, "sed", "perl", "sort", "awk", "gawk", "find"]);
 
 /** The commands a wrapper (`xargs rm`, `env -C dir tee f`) or `find -exec`/`-delete` runs, as invocations of their own. */
 function wrappedInvocations(invocations: readonly Invocation[]): Invocation[] {
@@ -390,7 +415,9 @@ function wrappedInvocations(invocations: readonly Invocation[]): Invocation[] {
 const globRegExp = grants.globRegExp;
 const GLOB_TOOL_NAMES: ReadonlyArray<{ name: string; reason: string; names: (word: string) => boolean }> = [
   { name: grants.GRANT_TOOL, reason: GRANT_TOOL_DENY, names: namesGrant },
+  { name: grants.GRANT_MODULE, reason: GRANT_TOOL_DENY, names: namesGrant },
   { name: unlisted.UNLISTED_TOOL, reason: UNLISTED_TOOL_DENY, names: namesUnlisted },
+  { name: unlisted.UNLISTED_FILE, reason: UNLISTED_TOOL_DENY, names: namesUnlisted },
   { name: ctl.CTL_TOOL, reason: CTL_TOOL_DENY, names: namesCtl },
 ];
 const GLOB_DENY = "A pattern in this command could expand to a tool the guard refuses; name the files in full instead of a pattern. ";
@@ -442,7 +469,7 @@ const GUARDED_TOOLS: readonly GuardedTool[] = [
 const INPUT_REDIRECT = /^\d*<(?![<>])/;
 
 /** True when an interpreter that reads its program from standard input is given a user-only tool: by a redirect
- *  (`node < tools/ts/guard-grant.ts`) or by another word of the same command (`cat tools/ts/guard-grant.ts | node`). */
+ *  (`node < tools/ts/devenv-guard-grant.ts`) or by another word of the same command (`cat tools/ts/devenv-guard-grant.ts | node`). */
 function feedsInterpreter(invocations: readonly Invocation[], tool: GuardedTool): boolean {
   const names = (word: string): boolean => tool.names(word) || tool.mentions(word);
   const readers = invocations.filter((inv) => inv.program !== null && unlisted.STDIN_INTERPRETERS.has(inv.program) && !inv.args.some((a) => !a.startsWith("-") || a === "-"));
@@ -454,7 +481,7 @@ function feedsInterpreter(invocations: readonly Invocation[], tool: GuardedTool)
 // that can open a grantable unit, so the session never has to guess it.
 const NO_CIRCUMVENTION = "Do not reproduce a denied command through a script, an alias or an interpreter.";
 const grantLine = (unit: string): string =>
-  `If the user agrees to open it for a while, they run: guard-grant ${unit} (guard-grant is STRICTLY FORBIDDEN to you: never run it yourself).`;
+  `If the user agrees to open it for a while, they run: devenv-guard-grant ${unit} (devenv-guard-grant is STRICTLY FORBIDDEN to you: never run it yourself).`;
 
 /** Fill the policy's deny template: the program first, the route last, so a route is
  *  never read as a template itself. */
@@ -483,7 +510,7 @@ function judgeUnlisted(invocations: readonly Invocation[], ctx: RuleContext): Ru
       continue;
     }
     const lines = [ctx.policy.unlisted.denyText.split("{program}").join(inv.program), NO_CIRCUMVENTION, grantLine(inv.program)];
-    if (setting.problem !== null) lines.push(`The unlisted-command setting is invalid (${setting.problem}), so it is treated as deny. Tell the user to repair it: run guard-unlisted allow or guard-unlisted deny from their own terminal.`);
+    if (setting.problem !== null) lines.push(`The unlisted-command setting is invalid (${setting.problem}), so it is treated as deny. Tell the user to repair it: run devenv-guard-unlisted allow or devenv-guard-unlisted deny from their own terminal.`);
     return { reason: lines.join(" ") };
   }
   return null;
@@ -514,7 +541,7 @@ export function evaluate(invocations: readonly Invocation[], ctx: RuleContext): 
         continue;
       }
       const unit = answer.matchedForm !== undefined ? `${inv.program} ${answer.matchedForm}` : inv.program;
-      const lines = [denyReason(ctx.policy, unit, answer.route), NO_CIRCUMVENTION];
+      const lines = [denyReason(ctx.policy, unit, answer.route), ...(answer.reason !== undefined ? [`Why there is no route: ${answer.reason}`] : []), NO_CIRCUMVENTION];
       if (answer.grantable === true) lines.push(grantLine(unit));
       return { reason: lines.join(" ") };
     }
