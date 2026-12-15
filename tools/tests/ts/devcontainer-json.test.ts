@@ -126,7 +126,7 @@ describe("devcontainer.json", () => {
       return e === undefined ? undefined : new RegExp(e.slice(1, e.lastIndexOf("/")));
     };
     for (const c of allCommandDescriptors()) {
-      const user = ["devenv-guard-grant", "devenv-guard-unlisted", "devenv-guard-ctl"].includes(c.name);
+      const user = ["devenv-guard-grant", "devenv-guard-unlisted", "devenv-guard-ctl", "devenv-guard-lock"].includes(c.name);
       const r = re(c.name);
       if (user) expect(r, c.name).toBeUndefined();
       else expect(r?.test(`${c.name} --help`), c.name).toBe(true);

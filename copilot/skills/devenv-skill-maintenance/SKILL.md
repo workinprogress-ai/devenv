@@ -21,6 +21,7 @@ Location conventions for this skill:
 
 - Copilot knowledge source of truth location must be read from `devenv.config` under `[copilot]` (use `knowledge_repo` and `knowledge_subpath`) before making knowledge edits.
 - Skills, conventions, and custom-skill governance in this workspace are maintained under `copilot/`.
+- The toolbox's `copilot/skills/`, `copilot/knowledge/` and `copilot/engineering/` are locked read-only. Edit the clone under `repos/devenv.upstream/` or ask the user to unlock; never make them writable or run the lock tool.
 
 1. Read the current custom skills under `copilot/skills/`.
 2. Read `docs/Skills.md` so the catalog and the actual skills stay aligned.

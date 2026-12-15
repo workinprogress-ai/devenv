@@ -90,6 +90,8 @@ const PROVISION_STEPS: ProvisionStep[] = [
   { kind: "provision", name: "npmrc", description: "configure the user npmrc with provider credentials", module: "npmrc.ts" },
   { kind: "provision", name: "custom-bootstrap", description: "run fork/user custom bootstrap hooks if present", module: "custom-bootstrap.ts" },
   { kind: "provision", name: "cleanup", description: "clean up package caches from the install", module: "cleanup.ts" },
+  // Last, so no other step meets a locked tree.
+  { kind: "provision", name: "guard-lock", description: "make the toolbox's code and rule trees read-only (skips itself for a clone under repos/)", module: "guard-lock.ts" },
 ];
 
 // The install-stage steps, in the historical bootstrap order. Ordering

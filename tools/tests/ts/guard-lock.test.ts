@@ -1,0 +1,418 @@
+// The toolbox lock against a real temporary tree: which entries lose their write bit, that unlock gives back only
+// the owner bit, that writers take turns, nest and relock when their work fails, and how a stale lock is cleared.
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  HELD_ENV,
+  LockBusyError,
+  clearStaleLock,
+  finalLock,
+  forceLock,
+  lockStatus,
+  lockTrees,
+  releaseWriterLock,
+  stateDir,
+  takeWriterLock,
+  targetsToolbox,
+  treeStatus,
+  unlockTrees,
+  userLock,
+  userUnlock,
+  userUnlockTime,
+  withUnlocked,
+  withUnlockedSync,
+  writeToolbox,
+  writeToolboxSync,
+  type LockIo,
+} from "../../lib/domain/guard-lock.ts";
+
+let root: string;
+let outside: string;
+
+const mode = (p: string): number => statSync(p).mode & 0o7777;
+const writable = (p: string): boolean => (mode(p) & 0o222) !== 0;
+
+function put(path: string, body = "x", m = 0o644): void {
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, body);
+  chmodSync(path, m);
+}
+
+/** A fake process: its own environment and pid, no real waiting. */
+function io(pid: number, alive: number[] = [pid], env: Record<string, string | undefined> = {}, t = { now: 1000 }): LockIo {
+  return {
+    pid,
+    env,
+    now: () => t.now,
+    sleep: () => new Promise((resolve) => setImmediate(resolve)),
+    alive: (p) => alive.includes(p),
+  };
+}
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "guard-lock-")));
+  outside = realpathSync(mkdtempSync(join(tmpdir(), "guard-lock-out-")));
+  put(join(root, "tools", "ts", "tool.ts"), "code", 0o755);
+  put(join(root, "tools", "lib", "domain", "a.ts"));
+  put(join(root, "tools", "cache", "c.json"));
+  put(join(root, "tools", "custom", "mine.ts"));
+  put(join(root, "tools", "stub"));
+  put(join(root, "copilot", "skills", "s", "SKILL.md"));
+  put(join(root, "copilot", "knowledge", "k.md"));
+  put(join(root, "copilot", "knowledge", ".git", "HEAD"));
+  put(join(root, "copilot", "knowledge", "sub", ".git", "x"));
+  put(join(root, "copilot", "engineering", "e.md"));
+  put(join(root, "copilot", "copilot-rules.md"));
+  put(join(outside, "target.txt"));
+  symlinkSync(outside, join(root, "tools", "lib", "link"));
+});
+
+afterEach(() => {
+  for (const dir of [root, outside]) {
+    // The tree is locked in most tests; open it so the cleanup can remove it.
+    try {
+      unlockTrees(dir);
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* best effort */
+    }
+  }
+});
+
+describe("lock and unlock", () => {
+  it("removes every write bit in the set and keeps execute bits", () => {
+    const tally = lockTrees(root);
+    expect(tally.failed).toEqual([]);
+    expect(mode(join(root, "tools", "ts", "tool.ts"))).toBe(0o555);
+    expect(writable(join(root, "tools", "ts"))).toBe(false);
+    expect(writable(join(root, "copilot", "skills", "s", "SKILL.md"))).toBe(false);
+    expect(writable(join(root, "copilot", "engineering", "e.md"))).toBe(false);
+  });
+
+  it("leaves the unlocked directories, top-level stubs and rules files writable", () => {
+    lockTrees(root);
+    expect(writable(join(root, "tools", "cache", "c.json"))).toBe(true);
+    expect(writable(join(root, "tools", "custom", "mine.ts"))).toBe(true);
+    expect(writable(join(root, "tools", "stub"))).toBe(true);
+    expect(writable(join(root, "copilot", "copilot-rules.md"))).toBe(true);
+  });
+
+  it("skips .git directly under an import root and locks a .git anywhere else", () => {
+    lockTrees(root);
+    expect(writable(join(root, "copilot", "knowledge", ".git", "HEAD"))).toBe(true);
+    expect(writable(join(root, "copilot", "knowledge", "sub", ".git", "x"))).toBe(false);
+  });
+
+  it("never follows a symbolic link", () => {
+    lockTrees(root);
+    expect(writable(join(outside, "target.txt"))).toBe(true);
+    expect(writable(outside)).toBe(true);
+  });
+
+  it("is idempotent", () => {
+    lockTrees(root);
+    expect(lockTrees(root).changed).toBe(0);
+    unlockTrees(root);
+    expect(unlockTrees(root).changed).toBe(0);
+  });
+
+  it("restores the owner write bit only", () => {
+    const file = join(root, "tools", "ts", "tool.ts");
+    chmodSync(file, 0o775);
+    lockTrees(root);
+    unlockTrees(root);
+    expect(mode(file)).toBe(0o755);
+  });
+
+  it("keeps the sticky and setgid bits", () => {
+    const dir = join(root, "tools", "ts");
+    chmodSync(dir, 0o2755);
+    lockTrees(root);
+    expect(mode(dir) & 0o7000).toBe(0o2000);
+  });
+
+  it("follows a hardlink: both names share one mode", () => {
+    const linked = join(root, "linked.md");
+    linkSync(join(root, "copilot", "skills", "s", "SKILL.md"), linked);
+    lockTrees(root);
+    expect(writable(linked)).toBe(false);
+  });
+
+  it("does nothing for a tree root that is a symbolic link", () => {
+    const real = join(outside, "skills-real");
+    put(join(real, "s", "SKILL.md"));
+    const other = realpathSync(mkdtempSync(join(tmpdir(), "guard-lock-link-")));
+    mkdirSync(join(other, "copilot"), { recursive: true });
+    symlinkSync(real, join(other, "copilot", "skills"));
+    lockTrees(other);
+    expect(writable(join(real, "s", "SKILL.md"))).toBe(true);
+    rmSync(other, { recursive: true, force: true });
+  });
+});
+
+describe("status", () => {
+  it("reports locked, unlocked and mixed per tree", () => {
+    const state = (tree: string): string | undefined => treeStatus(root).find((t) => t.tree.endsWith(tree))?.state;
+    expect(state("tools/ts")).toBe("unlocked");
+    lockTrees(root);
+    expect(state("tools/ts")).toBe("locked");
+    chmodSync(join(root, "tools", "ts", "tool.ts"), 0o755);
+    expect(state("tools/ts")).toBe("mixed");
+  });
+
+  it("shows the marker and a lock directory with its holder", async () => {
+    const me = io(11);
+    await takeWriterLock(root, me, 0);
+    userUnlock(root, io(11, [11], {}, { now: 5 }));
+    const s = lockStatus(root, io(99, [11]));
+    expect(s.marker).toBe(5);
+    expect(s.lock).toEqual({ present: true, holder: { pid: 11, started: 1000 }, alive: true });
+    expect(lockStatus(root, io(99, [])).lock.alive).toBe(false);
+  });
+});
+
+describe("withUnlocked", () => {
+  it("opens the set for the work and relocks it afterwards, releasing the lock", async () => {
+    lockTrees(root);
+    const file = join(root, "tools", "ts", "tool.ts");
+    const run = await withUnlocked(root, () => writable(file), { io: io(1), signals: false });
+    expect(run.value).toBe(true);
+    expect(run.joined).toBe(false);
+    expect(writable(file)).toBe(false);
+    expect(lockStatus(root, io(1)).lock.present).toBe(false);
+  });
+
+  it("relocks and releases when the work throws", async () => {
+    lockTrees(root);
+    await expect(
+      withUnlocked(
+        root,
+        () => {
+          throw new Error("boom");
+        },
+        { io: io(1), signals: false },
+      ),
+    ).rejects.toThrow("boom");
+    expect(treeStatus(root).every((t) => t.state === "locked")).toBe(true);
+    expect(lockStatus(root, io(1)).lock.present).toBe(false);
+  });
+
+  it("restores the nesting token afterwards", async () => {
+    const env: Record<string, string | undefined> = {};
+    await withUnlocked(root, () => expect(env[HELD_ENV]).toBe("1:1000"), { io: io(1, [1], env), signals: false });
+    expect(env[HELD_ENV]).toBeUndefined();
+  });
+
+  it("joins a nested writer whose token matches the live holder, with no relock of its own", async () => {
+    lockTrees(root);
+    const env: Record<string, string | undefined> = {};
+    await withUnlocked(
+      root,
+      async () => {
+        const inner = await withUnlocked(root, () => treeStatus(root).every((t) => t.state === "unlocked"), { io: io(2, [1, 2], env), signals: false });
+        expect(inner.joined).toBe(true);
+        expect(inner.value).toBe(true);
+        // The inner writer left the set open: the outer one still owns the relock.
+        expect(treeStatus(root).every((t) => t.state === "unlocked")).toBe(true);
+      },
+      { io: io(1, [1, 2], env), signals: false },
+    );
+    expect(treeStatus(root).every((t) => t.state === "locked")).toBe(true);
+  });
+
+  it("does not join on a token whose holder is gone", async () => {
+    const stale: Record<string, string | undefined> = { [HELD_ENV]: "7:900" };
+    const run = await withUnlocked(root, () => 1, { io: io(2, [2], stale), signals: false });
+    expect(run.joined).toBe(false);
+  });
+
+  it("leaves the set open while the user's unlock marker exists", async () => {
+    lockTrees(root);
+    userUnlock(root, io(1));
+    await withUnlocked(root, () => undefined, { io: io(1), signals: false });
+    expect(treeStatus(root).every((t) => t.state === "unlocked")).toBe(true);
+    expect(userUnlockTime(root)).toBe(1000);
+  });
+
+  it("makes two writers take turns", async () => {
+    lockTrees(root);
+    const order: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const first = withUnlocked(
+      root,
+      async () => {
+        order.push("a:start");
+        await gate;
+        order.push("a:end");
+      },
+      { io: io(1, [1, 2]), signals: false },
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    const second = withUnlocked(root, () => order.push("b"), { io: io(2, [1, 2]), signals: false });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(order).toEqual(["a:start"]);
+    release();
+    await Promise.all([first, second]);
+    expect(order).toEqual(["a:start", "a:end", "b"]);
+    expect(treeStatus(root).every((t) => t.state === "locked")).toBe(true);
+  });
+
+  it("gives up at the bound, naming a holder that is gone and the command that clears it", async () => {
+    await takeWriterLock(root, io(5), 0);
+    await expect(withUnlocked(root, () => 1, { io: io(6, [6]), boundMs: 400, signals: false })).rejects.toThrow(/pid 5 \(not running\).*lock --force/);
+  });
+
+  it("names a live holder and offers no clearing command", async () => {
+    await takeWriterLock(root, io(5), 0);
+    const err = await withUnlocked(root, () => 1, { io: io(6, [5, 6]), boundMs: 400, signals: false }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LockBusyError);
+    expect((err as Error).message).toContain("held by pid 5");
+    expect((err as Error).message).not.toContain("--force");
+  });
+
+  it("reports a lock directory with no holder", async () => {
+    mkdirSync(join(stateDir(root), "writer.lock.d"), { recursive: true });
+    await expect(withUnlocked(root, () => 1, { io: io(6), boundMs: 200, signals: false })).rejects.toThrow(/no holder is recorded/);
+  });
+});
+
+describe("start-up and the user's commands", () => {
+  it("clears a stale lock directory", async () => {
+    await takeWriterLock(root, io(5), 0);
+    clearStaleLock(root);
+    expect(lockStatus(root, io(1)).lock.present).toBe(false);
+  });
+
+  it("final lock removes the user's marker first, then locks", async () => {
+    userUnlock(root, io(1));
+    const r = await finalLock(root, io(1), 0);
+    expect(r.locked).toBe(true);
+    expect(userUnlockTime(root)).toBeNull();
+    expect(treeStatus(root).every((t) => t.state === "locked")).toBe(true);
+  });
+
+  it("final lock leaves the closing to a running writer and names it", async () => {
+    await takeWriterLock(root, io(5, [5]), 0);
+    userUnlock(root, io(1));
+    const r = await finalLock(root, io(1, [5]), 200);
+    expect(r.locked).toBe(false);
+    expect(r.message).toContain("pid 5");
+    expect(userUnlockTime(root)).toBeNull();
+  });
+
+  it("lock --force clears a stuck lock and the marker, then locks", async () => {
+    await takeWriterLock(root, io(5, []), 0);
+    userUnlock(root, io(1));
+    await forceLock(root, io(1));
+    expect(lockStatus(root, io(1)).lock.present).toBe(false);
+    expect(userUnlockTime(root)).toBeNull();
+    expect(treeStatus(root).every((t) => t.state === "locked")).toBe(true);
+  });
+
+  it("plain lock removes the marker and waits for a live writer rather than closing under it", async () => {
+    userUnlock(root, io(1));
+    await userLock(root, io(1));
+    expect(userUnlockTime(root)).toBeNull();
+    expect(treeStatus(root).every((t) => t.state === "locked")).toBe(true);
+  });
+
+  it("user unlock opens the set without taking the writer lock", async () => {
+    lockTrees(root);
+    await takeWriterLock(root, io(5, [5]), 0);
+    userUnlock(root, io(1));
+    expect(treeStatus(root).every((t) => t.state === "unlocked")).toBe(true);
+    releaseWriterLock(root);
+  });
+});
+
+describe("withUnlockedSync", () => {
+  it("opens the set for the work, relocks it and releases the lock", () => {
+    lockTrees(root);
+    const file = join(root, "tools", "ts", "tool.ts");
+    const run = withUnlockedSync(root, () => writable(file), { io: io(1), signals: false });
+    expect(run.value).toBe(true);
+    expect(writable(file)).toBe(false);
+    expect(lockStatus(root, io(1)).lock.present).toBe(false);
+  });
+
+  it("relocks when the work throws", () => {
+    lockTrees(root);
+    expect(() =>
+      withUnlockedSync(
+        root,
+        () => {
+          throw new Error("boom");
+        },
+        { io: io(1), signals: false },
+      ),
+    ).toThrow("boom");
+    expect(treeStatus(root).every((t) => t.state === "locked")).toBe(true);
+  });
+
+  it("joins a nested writer", () => {
+    lockTrees(root);
+    const env: Record<string, string | undefined> = {};
+    withUnlockedSync(
+      root,
+      () => {
+        const inner = withUnlockedSync(root, () => 1, { io: io(2, [1, 2], env), signals: false });
+        expect(inner.joined).toBe(true);
+        expect(treeStatus(root).every((t) => t.state === "unlocked")).toBe(true);
+      },
+      { io: io(1, [1, 2], env), signals: false },
+    );
+    expect(treeStatus(root).every((t) => t.state === "locked")).toBe(true);
+  });
+
+  it("waits for a lock held until the bound, then refuses", () => {
+    void takeWriterLock(root, io(5, [5]), 0);
+    expect(() => withUnlockedSync(root, () => 1, { io: io(6, [5, 6]), boundMs: 400, signals: false })).toThrow(LockBusyError);
+  });
+});
+
+describe("writeToolbox", () => {
+  const accepted = (): { ok: true; root: string } => ({ ok: true, root });
+  const refused = { ok: false, reason: "clone" } as const;
+
+  it("opens the set around the work", async () => {
+    lockTrees(root);
+    const file = join(root, "tools", "ts", "tool.ts");
+    expect(await writeToolbox(accepted(), undefined, () => writable(file))).toBe(true);
+    expect(writable(file)).toBe(false);
+    expect(writeToolboxSync(accepted(), undefined, () => writable(file))).toBe(true);
+    expect(writable(file)).toBe(false);
+  });
+
+  it("just runs the work for a refused root, another repository, or a toolbox with no locked trees", async () => {
+    lockTrees(root);
+    const file = join(root, "tools", "ts", "tool.ts");
+    expect(await writeToolbox(refused, undefined, () => writable(file))).toBe(false);
+    expect(writeToolboxSync(accepted(), outside, () => writable(file))).toBe(false);
+    const empty = realpathSync(mkdtempSync(join(tmpdir(), "guard-lock-empty-")));
+    expect(writeToolboxSync({ ok: true, root: empty }, undefined, () => "ran")).toBe("ran");
+    expect(() => statSync(stateDir(empty))).toThrow();
+    rmSync(empty, { recursive: true, force: true });
+  });
+
+  it("warns and carries on without the lock when its state directory cannot be created", async () => {
+    writeFileSync(join(root, ".runtime"), "");
+    const warnings: string[] = [];
+    expect(await writeToolbox(accepted(), undefined, () => "ran", (m) => warnings.push(m))).toBe("ran");
+    expect(writeToolboxSync(accepted(), undefined, () => "ran", (m) => warnings.push(m))).toBe("ran");
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain("continuing without the lock");
+  });
+});
+
+describe("targetsToolbox", () => {
+  it("matches the root and a symlink to it, and nothing else", () => {
+    const link = join(outside, "alias");
+    symlinkSync(root, link);
+    expect(targetsToolbox(root, root)).toBe(true);
+    expect(targetsToolbox(root, link)).toBe(true);
+    expect(targetsToolbox(root, outside)).toBe(false);
+  });
+});

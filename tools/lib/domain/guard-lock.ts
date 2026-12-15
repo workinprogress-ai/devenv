@@ -1,0 +1,542 @@
+// guard-lock.ts — the toolbox read-only lock: remove the write bits from the locked trees, give them back
+// around a legitimate writer, and make writers take turns. The set itself is defined in guard-lock-set.ts;
+// the lock tool, the setup step and every updater wrapper go through this module.
+//
+// This is a speed bump against accidents, not a barrier: the agent has root in the container.
+//
+// State lives in <root>/.runtime/guard-lock/, outside every locked tree:
+//   writer.lock.d/   the writer lock, taken with an atomic mkdir; holder = "<pid> <started>"
+//   user-unlocked    the time of the user's own unlock (epoch seconds); while it exists, writers leave the set open
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { IMPORT_DIRS, lockSet, type LockRoot, type LockRootFs, type LockSetFs } from "./guard-lock-set.ts";
+
+/** Environment variable carrying the nesting token of the writer that holds the lock. */
+export const HELD_ENV = "DEVENV_GUARD_LOCK_HELD";
+/** Exit status for "the command succeeded but the relock was incomplete". */
+export const EXIT_RELOCK_INCOMPLETE = 70;
+
+export const POLL_MS = 200;
+export const WRITER_WAIT_MS = 130_000;
+export const STARTUP_WAIT_MS = 60_000;
+
+/** The real file system the set and the root resolution read. */
+export const realSetFs: LockSetFs & LockRootFs = {
+  listDirs(dir) {
+    try {
+      return readdirSync(dir, { withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name);
+    } catch {
+      return [];
+    }
+  },
+  exists: (path) => existsSync(path),
+  realpath(path) {
+    try {
+      return realpathSync(path);
+    } catch {
+      return path;
+    }
+  },
+};
+
+export function stateDir(root: string): string {
+  return join(root, ".runtime", "guard-lock");
+}
+const lockDir = (root: string): string => join(stateDir(root), "writer.lock.d");
+const holderFile = (root: string): string => join(lockDir(root), "holder");
+const markerFile = (root: string): string => join(stateDir(root), "user-unlocked");
+
+/** What was done to a set: how many entries changed, entries owned by someone else, and chmod failures. */
+export interface Tally {
+  changed: number;
+  /** Entries the caller does not own (made through sudo): reported, left as they are. */
+  foreign: string[];
+  /** Entries that could not be changed for any other reason. */
+  failed: string[];
+}
+
+type ModeFn = (mode: number) => number;
+const lockMode: ModeFn = (m) => m & 0o7777 & ~0o222;
+const unlockMode: ModeFn = (m) => (m & 0o7777) | 0o200;
+
+function ownsEntry(uid: number | null, entryUid: number): boolean {
+  return uid === null || uid === 0 || uid === entryUid;
+}
+
+/** Apply fn to the mode of every file and directory in every locked tree. Symbolic links are never followed or changed. */
+function walkSet(root: string, visit: (path: string, mode: number, uid: number) => void, failed: string[]): void {
+  const importRoots = IMPORT_DIRS.map((name) => join(root, "copilot", name));
+  const walk = (path: string, isImportRoot: boolean): void => {
+    let st;
+    try {
+      st = lstatSync(path);
+    } catch {
+      return;
+    }
+    if (st.isSymbolicLink()) return;
+    visit(path, st.mode, st.uid);
+    if (!st.isDirectory()) return;
+    let names: string[];
+    try {
+      names = readdirSync(path);
+    } catch (e) {
+      failed.push(`${path}: ${(e as Error).message}`);
+      return;
+    }
+    for (const name of names) {
+      // An import is its own git checkout and writes its own metadata, so its .git stays out of the set.
+      if (isImportRoot && name === ".git") continue;
+      walk(join(path, name), false);
+    }
+  };
+  for (const tree of lockSet(root, realSetFs)) walk(tree, importRoots.includes(tree));
+}
+
+function apply(root: string, mode: ModeFn): Tally {
+  const uid = typeof process.getuid === "function" ? process.getuid() : null;
+  const tally: Tally = { changed: 0, foreign: [], failed: [] };
+  walkSet(
+    root,
+    (path, current, entryUid) => {
+      if (!ownsEntry(uid, entryUid)) {
+        tally.foreign.push(path);
+        return;
+      }
+      const next = mode(current);
+      if (next === (current & 0o7777)) return;
+      try {
+        chmodSync(path, next);
+        tally.changed++;
+      } catch (e) {
+        tally.failed.push(`${path}: ${(e as Error).message}`);
+      }
+    },
+    tally.failed,
+  );
+  return tally;
+}
+
+/** Remove every write bit from the set. Idempotent. */
+export function lockTrees(root: string): Tally {
+  return apply(root, lockMode);
+}
+
+/** Give the owner write bit back across the set. Idempotent. */
+export function unlockTrees(root: string): Tally {
+  return apply(root, unlockMode);
+}
+
+/** Every entry the caller owns in the locked trees that has a write bit (a lock that is open or was reopened). */
+export function writablePaths(root: string): string[] {
+  const uid = typeof process.getuid === "function" ? process.getuid() : null;
+  const found: string[] = [];
+  walkSet(
+    root,
+    (path, mode, entryUid) => {
+      if (ownsEntry(uid, entryUid) && (mode & 0o222) !== 0) found.push(path);
+    },
+    [],
+  );
+  return found;
+}
+
+/** Entries in the locked trees that the caller does not own (made through sudo): the lock leaves them as they are. */
+export function foreignPaths(root: string): string[] {
+  const uid = typeof process.getuid === "function" ? process.getuid() : null;
+  const found: string[] = [];
+  walkSet(
+    root,
+    (path, _mode, entryUid) => {
+      if (!ownsEntry(uid, entryUid)) found.push(path);
+    },
+    [],
+  );
+  return found;
+}
+
+export type TreeState = "locked" | "unlocked" | "mixed";
+
+/** Per-tree state: locked when no entry has a write bit, unlocked when every owned entry has the owner write bit. */
+export function treeStatus(root: string): { tree: string; state: TreeState }[] {
+  const uid = typeof process.getuid === "function" ? process.getuid() : null;
+  return lockSet(root, realSetFs).map((tree) => {
+    let writable = 0;
+    let total = 0;
+    const importRoots = IMPORT_DIRS.map((name) => join(root, "copilot", name));
+    const walk = (path: string, isImportRoot: boolean): void => {
+      let st;
+      try {
+        st = lstatSync(path);
+      } catch {
+        return;
+      }
+      if (st.isSymbolicLink()) return;
+      if (ownsEntry(uid, st.uid)) {
+        total++;
+        if ((st.mode & 0o200) !== 0) writable++;
+      }
+      if (!st.isDirectory()) return;
+      let names: string[] = [];
+      try {
+        names = readdirSync(path);
+      } catch {
+        return;
+      }
+      for (const name of names) {
+        if (isImportRoot && name === ".git") continue;
+        walk(join(path, name), false);
+      }
+    };
+    walk(tree, importRoots.includes(tree));
+    return { tree, state: writable === 0 ? "locked" : writable === total ? "unlocked" : "mixed" };
+  });
+}
+
+/** What the lock operations need from the process and the clock; replaced in tests. */
+export interface LockIo {
+  pid: number;
+  env: Record<string, string | undefined>;
+  /** Epoch seconds. */
+  now(): number;
+  sleep(ms: number): Promise<void>;
+  alive(pid: number): boolean;
+}
+
+export function realLockIo(): LockIo {
+  return {
+    pid: process.pid,
+    env: process.env,
+    now: () => Math.floor(Date.now() / 1000),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    alive(pid) {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (e) {
+        return (e as NodeJS.ErrnoException).code === "EPERM";
+      }
+    },
+  };
+}
+
+export interface Holder {
+  pid: number;
+  started: number;
+}
+
+function readHolder(root: string): Holder | null {
+  try {
+    const m = /^(\d+) (\d+)\s*$/.exec(readFileSync(holderFile(root), "utf8"));
+    return m ? { pid: Number(m[1]), started: Number(m[2]) } : null;
+  } catch {
+    return null;
+  }
+}
+
+const tokenOf = (h: Holder): string => `${h.pid}:${h.started}`;
+
+/** busy: another writer holds the lock past the bound; unavailable: the state directory cannot be used at all. */
+export type Take = { kind: "took"; token: string } | { kind: "joined" } | { kind: "busy"; message: string; unavailable?: true };
+
+/**
+ * Take the writer lock, or join the writer that holds it (the nesting token matches the live holder), or give up
+ * after boundMs. There is no takeover of a stale lock: the container start and `lock --force` clear it.
+ */
+export async function takeWriterLock(root: string, io: LockIo, boundMs: number): Promise<Take> {
+  let waited = 0;
+  for (;;) {
+    const attempt = attemptTake(root, io);
+    if (attempt.kind !== "held") return attempt;
+    if (waited >= boundMs) return { kind: "busy", message: heldMessage(root, io, boundMs) };
+    await io.sleep(POLL_MS);
+    waited += POLL_MS;
+  }
+}
+
+/** takeWriterLock for a synchronous writer: the poll blocks the thread. */
+export function takeWriterLockSync(root: string, io: LockIo, boundMs: number): Take {
+  let waited = 0;
+  for (;;) {
+    const attempt = attemptTake(root, io);
+    if (attempt.kind !== "held") return attempt;
+    if (waited >= boundMs) return { kind: "busy", message: heldMessage(root, io, boundMs) };
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, POLL_MS);
+    waited += POLL_MS;
+  }
+}
+
+/** One try: join the holder that the nesting token names, take the lock, or report that it is held. */
+function attemptTake(root: string, io: LockIo): Take | { kind: "held" } {
+  const token = io.env[HELD_ENV];
+  if (token !== undefined && token !== "") {
+    const held = readHolder(root);
+    if (held !== null && tokenOf(held) === token && io.alive(held.pid)) return { kind: "joined" };
+  }
+  try {
+    mkdirSync(stateDir(root), { recursive: true, mode: 0o755 });
+    mkdirSync(lockDir(root));
+    const started = io.now();
+    writeFileSync(holderFile(root), `${io.pid} ${started}\n`);
+    return { kind: "took", token: `${io.pid}:${started}` };
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") return { kind: "busy", unavailable: true, message: `cannot use ${stateDir(root)}: ${(e as Error).message}` };
+    return { kind: "held" };
+  }
+}
+
+function heldMessage(root: string, io: LockIo, boundMs: number): string {
+  const held = readHolder(root);
+  const who = held === null ? "no holder is recorded" : `held by pid ${held.pid}${io.alive(held.pid) ? "" : " (not running)"}`;
+  const hint = held !== null && !io.alive(held.pid) ? "; its holder is gone: run devenv-guard-lock lock --force yourself" : "";
+  return `another writer holds the toolbox lock (${who}) after ${Math.round(boundMs / 1000)} s${hint}`;
+}
+
+export function releaseWriterLock(root: string): void {
+  rmSync(lockDir(root), { recursive: true, force: true });
+}
+
+export function userUnlockTime(root: string): number | null {
+  try {
+    const n = Number(readFileSync(markerFile(root), "utf8").trim());
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Record the user's own unlock and open the set. Does not take the writer lock, so it never waits behind a pull. */
+export function userUnlock(root: string, io: LockIo): Tally {
+  mkdirSync(stateDir(root), { recursive: true, mode: 0o755 });
+  writeFileSync(markerFile(root), `${io.now()}\n`);
+  return unlockTrees(root);
+}
+
+/** Container start: a restart ends every writer of the previous run, so a lock directory left behind is stale. */
+export function clearStaleLock(root: string): void {
+  releaseWriterLock(root);
+}
+
+export class LockBusyError extends Error {}
+/** The lock's state directory cannot be used (not writable): a writer reports it and carries on without the lock. */
+export class LockUnavailableError extends LockBusyError {}
+
+function busyError(took: { message: string; unavailable?: true }): LockBusyError {
+  return took.unavailable === true ? new LockUnavailableError(took.message) : new LockBusyError(took.message);
+}
+
+export interface UnlockedRun<T> {
+  value: T;
+  /** Relock trouble the caller reports (TS writers log it; exec-unlocked turns it into exit 70). */
+  warnings: string[];
+  /** Entries the caller does not own: a doctor note, never a failure. */
+  foreign: string[];
+  /** True when the writer ran inside another writer's lock, so it neither unlocked nor relocked. */
+  joined: boolean;
+}
+
+export interface WithUnlockedOptions {
+  io?: LockIo;
+  boundMs?: number;
+  /** Relock and release on SIGTERM and SIGINT before exiting. Default true; a caller that forwards signals itself passes false. */
+  signals?: boolean;
+}
+
+/**
+ * Run fn with the toolbox set writable and everything else waiting its turn. The set is relocked and the lock
+ * released afterwards, also when fn throws, unless the user unlocked it themselves meanwhile.
+ */
+export async function withUnlocked<T>(root: string, fn: () => T | Promise<T>, options: WithUnlockedOptions = {}): Promise<UnlockedRun<T>> {
+  const io = options.io ?? realLockIo();
+  const took = await takeWriterLock(root, io, options.boundMs ?? WRITER_WAIT_MS);
+  if (took.kind === "busy") throw busyError(took);
+  if (took.kind === "joined") return { value: await fn(), warnings: [], foreign: [], joined: true };
+
+  const section = beginUnlocked(root, io, took.token);
+  const handle = options.signals !== false;
+  const onSignal = (signal: NodeJS.Signals): void => {
+    section.finish();
+    process.exit(128 + (signal === "SIGINT" ? 2 : 15));
+  };
+  if (handle) {
+    process.once("SIGTERM", onSignal);
+    process.once("SIGINT", onSignal);
+  }
+  try {
+    const value = await fn();
+    const tally = section.finish();
+    return { value, warnings: tally.failed, foreign: tally.foreign, joined: false };
+  } finally {
+    section.finish();
+    if (handle) {
+      process.removeListener("SIGTERM", onSignal);
+      process.removeListener("SIGINT", onSignal);
+    }
+  }
+}
+
+/** withUnlocked for a synchronous writer (git-update, lint-skills): the lock wait blocks the thread. */
+export function withUnlockedSync<T>(root: string, fn: () => T, options: WithUnlockedOptions = {}): UnlockedRun<T> {
+  const io = options.io ?? realLockIo();
+  const took = takeWriterLockSync(root, io, options.boundMs ?? WRITER_WAIT_MS);
+  if (took.kind === "busy") throw busyError(took);
+  if (took.kind === "joined") return { value: fn(), warnings: [], foreign: [], joined: true };
+
+  const section = beginUnlocked(root, io, took.token);
+  const handle = options.signals !== false;
+  const onSignal = (signal: NodeJS.Signals): void => {
+    section.finish();
+    process.exit(128 + (signal === "SIGINT" ? 2 : 15));
+  };
+  if (handle) {
+    process.once("SIGTERM", onSignal);
+    process.once("SIGINT", onSignal);
+  }
+  try {
+    const value = fn();
+    const tally = section.finish();
+    return { value, warnings: tally.failed, foreign: tally.foreign, joined: false };
+  } finally {
+    section.finish();
+    if (handle) {
+      process.removeListener("SIGTERM", onSignal);
+      process.removeListener("SIGINT", onSignal);
+    }
+  }
+}
+
+/** Open the set, publish the nesting token, and hand back the closer: relock unless the user opened the set, release the lock. */
+function beginUnlocked(root: string, io: LockIo, token: string): { finish(): Tally } {
+  unlockTrees(root);
+  const previous = io.env[HELD_ENV];
+  io.env[HELD_ENV] = token;
+  let tally: Tally = { changed: 0, foreign: [], failed: [] };
+  let done = false;
+  return {
+    finish() {
+      if (done) return tally;
+      done = true;
+      if (previous === undefined) delete io.env[HELD_ENV];
+      else io.env[HELD_ENV] = previous;
+      if (userUnlockTime(root) === null) tally = lockTrees(root);
+      releaseWriterLock(root);
+      return tally;
+    },
+  };
+}
+
+/**
+ * The final lock of a container start: the user's unlock marker goes first (a forgotten unlock must not persist),
+ * then the set is locked under the writer lock. When a writer is still running after waitMs it is named and left to
+ * relock, which it does because the marker is gone.
+ */
+export async function finalLock(root: string, io: LockIo, waitMs: number = STARTUP_WAIT_MS): Promise<{ locked: boolean; tally: Tally; message?: string }> {
+  rmSync(markerFile(root), { force: true });
+  const took = await takeWriterLock(root, io, waitMs);
+  if (took.kind !== "took") {
+    const held = readHolder(root);
+    return { locked: false, tally: { changed: 0, foreign: [], failed: [] }, message: held === null ? "a writer is still running; it will relock the set when it finishes" : `a writer (pid ${held.pid}) is still running; it will relock the set when it finishes` };
+  }
+  try {
+    return { locked: true, tally: lockTrees(root) };
+  } finally {
+    releaseWriterLock(root);
+  }
+}
+
+/**
+ * The setup step: converge to locked under the writer lock, unless the user opened the set themselves (their
+ * marker means "leave it open"; the container start removes the marker and locks).
+ */
+export async function lockUnlessUserUnlocked(root: string, io: LockIo): Promise<{ locked: boolean; tally: Tally }> {
+  if (userUnlockTime(root) !== null) return { locked: false, tally: { changed: 0, foreign: [], failed: [] } };
+  return { locked: true, tally: await withUnlockedLock(root, io) };
+}
+
+/** The user's `lock --force`: clear a stuck lock directory and the marker, then lock under the writer lock. */
+export async function forceLock(root: string, io: LockIo): Promise<Tally> {
+  releaseWriterLock(root);
+  rmSync(markerFile(root), { force: true });
+  return withUnlockedLock(root, io);
+}
+
+async function withUnlockedLock(root: string, io: LockIo): Promise<Tally> {
+  const took = await takeWriterLock(root, io, WRITER_WAIT_MS);
+  if (took.kind === "busy") throw busyError(took);
+  try {
+    return lockTrees(root);
+  } finally {
+    if (took.kind === "took") releaseWriterLock(root);
+  }
+}
+
+/** The user's plain `lock`: take the writer lock like any writer, remove the marker, lock. */
+export async function userLock(root: string, io: LockIo): Promise<Tally> {
+  rmSync(markerFile(root), { force: true });
+  return withUnlockedLock(root, io);
+}
+
+export interface LockStatus {
+  trees: { tree: string; state: TreeState }[];
+  marker: number | null;
+  lock: { present: boolean; holder: Holder | null; alive: boolean };
+}
+
+export function lockStatus(root: string, io: LockIo): LockStatus {
+  const holder = readHolder(root);
+  return {
+    trees: treeStatus(root),
+    marker: userUnlockTime(root),
+    lock: { present: existsSync(lockDir(root)), holder, alive: holder !== null && io.alive(holder.pid) },
+  };
+}
+
+/**
+ * For a TS writer: run fn with the toolbox set open when the root is acceptable and, if a repository is named, that
+ * repository is the toolbox; otherwise just run fn. Relock trouble is reported through warn and never fails the writer.
+ */
+export async function writeToolbox<T>(
+  root: LockRoot,
+  repo: string | undefined,
+  fn: () => T | Promise<T>,
+  warn: (message: string) => void = (m) => console.error(m),
+): Promise<T> {
+  if (!actsOn(root, repo)) return fn();
+  let run: UnlockedRun<T>;
+  try {
+    run = await withUnlocked(root.root, fn);
+  } catch (e) {
+    if (!(e instanceof LockUnavailableError)) throw e;
+    // The lock's state directory cannot be used: say so and write without it (a locked tree then refuses the write).
+    warn(`guard-lock: ${e.message}; continuing without the lock`);
+    return fn();
+  }
+  for (const w of run.warnings) warn(`guard-lock: relock incomplete: ${w}`);
+  return run.value;
+}
+
+/** A writer acts only on an accepted toolbox root that has trees to open, and, when it names a repository, only when that is the toolbox. */
+function actsOn(root: LockRoot, repo: string | undefined): root is { ok: true; root: string } {
+  return root.ok && (repo === undefined || targetsToolbox(root.root, repo)) && lockSet(root.root, realSetFs).length > 0;
+}
+
+/** writeToolbox for a synchronous writer. */
+export function writeToolboxSync<T>(root: LockRoot, repo: string | undefined, fn: () => T, warn: (message: string) => void = (m) => console.error(m)): T {
+  if (!actsOn(root, repo)) return fn();
+  let run: UnlockedRun<T>;
+  try {
+    run = withUnlockedSync(root.root, fn);
+  } catch (e) {
+    if (!(e instanceof LockUnavailableError)) throw e;
+    warn(`guard-lock: ${e.message}; continuing without the lock`);
+    return fn();
+  }
+  for (const w of run.warnings) warn(`guard-lock: relock incomplete: ${w}`);
+  return run.value;
+}
+
+/** True when repo (a repository's top level) is the toolbox root, so a writer acts only on the toolbox itself. */
+export function targetsToolbox(root: string, repo: string): boolean {
+  return realSetFs.realpath(repo) === root;
+}

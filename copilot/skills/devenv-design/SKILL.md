@@ -107,6 +107,8 @@ Track:
 
 ## Preparing engineering-repo changes (patterns, practices, standards)
 
+The toolbox's `copilot/engineering/` copy is locked read-only: prepare changes in `repos/docs.engineering/`, never in the toolbox copy.
+
 This skill is the **only** skill empowered to prepare changes to the engineering patterns repo — whether vetting a pattern-proposal issue, applying a settled session discovery, or correcting an existing entry. Whatever the source, the change is prepared as a **full design discussion** — not a pass/fail checklist. Preparing means taking the suggestion and turning it, together with the user, into *real* content:
 
 1. **Load the context.** For a proposal issue: `issue-get <N>` from the engineering repo (repo name via `config-read copilot engineering_repo_name`). For a session discovery or an existing-entry fix: read the relevant entry from the repo clone.

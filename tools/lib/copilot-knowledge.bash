@@ -38,6 +38,12 @@ pull_copilot_side_repo_on_container_start() {
     [ -n "$branch" ] || branch=$(git -C "$repo_dir" symbolic-ref --short HEAD 2>/dev/null)
     [ -n "$branch" ] || branch="main"
 
+    # The toolbox root is two levels above the clone (copilot/knowledge, copilot/engineering); a toolbox that
+    # predates the lock tool just pulls.
+    local toolbox_root lock_tool=""
+    toolbox_root=$(dirname "$(dirname "$repo_dir")")
+    [ -f "$toolbox_root/tools/ts/devenv-guard-lock.ts" ] && lock_tool="$toolbox_root/tools/ts/devenv-guard-lock.ts"
+
     # Resolve the token through the provider auth seam — never from env,
     # never via raw gh. Same resolution as provider_secret_get (keychain
     # first; falls back to env only when the env token predates the seam
@@ -52,14 +58,24 @@ pull_copilot_side_repo_on_container_start() {
         # container-local mitigations as the bootstrap sync site.
         local header
         header=$(build_provider_git_auth_header "$token")
-        nohup env REPO_DIR="$repo_dir" BRANCH="$branch" HEADER="$header" bash -c '
+        nohup env REPO_DIR="$repo_dir" BRANCH="$branch" HEADER="$header" LOCK_TOOL="$lock_tool" TOOLBOX="$toolbox_root" bash -c '
             git -C "$REPO_DIR" -c http.extraheader="$HEADER" fetch --prune origin >/dev/null 2>&1 || exit 0
-            git -C "$REPO_DIR" -c http.extraheader="$HEADER" pull --ff-only origin "$BRANCH" >/dev/null 2>&1 || true
+            # The pull changes the toolbox'\''s read-only trees: it runs with them open. This process is detached, so it
+            # never inherits a nesting token that could outlive its holder.
+            if [ -n "$LOCK_TOOL" ]; then
+                env -u DEVENV_GUARD_LOCK_HELD DEVENV_TOOLBOX_ROOT="$TOOLBOX" node "$LOCK_TOOL" exec-unlocked -- git -C "$REPO_DIR" -c http.extraheader="$HEADER" pull --ff-only origin "$BRANCH" >/dev/null 2>&1 || true
+            else
+                git -C "$REPO_DIR" -c http.extraheader="$HEADER" pull --ff-only origin "$BRANCH" >/dev/null 2>&1 || true
+            fi
         ' >/dev/null 2>&1 &
     else
-        nohup env REPO_DIR="$repo_dir" BRANCH="$branch" bash -c '
+        nohup env REPO_DIR="$repo_dir" BRANCH="$branch" LOCK_TOOL="$lock_tool" TOOLBOX="$toolbox_root" bash -c '
             git -C "$REPO_DIR" fetch --prune origin >/dev/null 2>&1 || exit 0
-            git -C "$REPO_DIR" pull --ff-only origin "$BRANCH" >/dev/null 2>&1 || true
+            if [ -n "$LOCK_TOOL" ]; then
+                env -u DEVENV_GUARD_LOCK_HELD DEVENV_TOOLBOX_ROOT="$TOOLBOX" node "$LOCK_TOOL" exec-unlocked -- git -C "$REPO_DIR" pull --ff-only origin "$BRANCH" >/dev/null 2>&1 || true
+            else
+                git -C "$REPO_DIR" pull --ff-only origin "$BRANCH" >/dev/null 2>&1 || true
+            fi
         ' >/dev/null 2>&1 &
     fi
 }

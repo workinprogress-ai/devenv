@@ -27,6 +27,8 @@ import { existsSync, lstatSync, readdirSync, mkdirSync, renameSync, rmSync, rmdi
 import { dirname, join } from "node:path";
 import { configGetRaw } from "../../lib/core/config.ts";
 import { toolbox, home } from "./lib.ts";
+import { realSetFs, writeToolboxSync } from "../../lib/domain/guard-lock.ts";
+import { resolveToolboxLockRoot } from "../../lib/domain/guard-lock-set.ts";
 import { providerSecretToken, gitAuthHeader } from "./provider-seam.ts";
 import { providerDetect } from "../../lib/providers/provider-core.ts";
 /** The child environment for git, carrying the auth header as an extra config entry when given. */
@@ -41,12 +43,20 @@ function gitEnv(header?: string): NodeJS.ProcessEnv {
   return env;
 }
 
+// The clones live in the toolbox's read-only trees: a step that changes one runs with the trees open and closes
+// them again as soon as it ends. Fetches and reads need no unlock.
+const TREE_CHANGING = new Set(["checkout", "pull", "stash", "apply", "reset"]);
+const inToolbox = <T>(fn: () => T): T => writeToolboxSync(resolveToolboxLockRoot(process.env, toolbox(), realSetFs), undefined, fn);
+
 function git(dir: string, args: string[], header?: string): { status: number; out: string } {
-  const r = spawnSync("git", ["-C", dir, ...args], {
-    encoding: "utf8",
-    env: gitEnv(header),
-  });
-  return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
+  const step = (): { status: number; out: string } => {
+    const r = spawnSync("git", ["-C", dir, ...args], {
+      encoding: "utf8",
+      env: gitEnv(header),
+    });
+    return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
+  };
+  return TREE_CHANGING.has(args[0] ?? "") ? inToolbox(step) : step();
 }
 
 function gitArgs(args: string[], header?: string): { status: number; out: string } {
@@ -186,16 +196,18 @@ function cloneFresh(repoDir: string, repoUrl: string, label: string, header: str
     console.error(`ERROR: ${label} clone failed; local data left untouched.\n${clone.out}`);
     return false;
   }
-  if (existsSync(repoDir)) {
-    if (readdirSync(repoDir).length > 0) {
-      const backupDir = uniqueBackupPath(backupParent, `pre-sync.${stamp()}`);
-      execFileSync("mv", [repoDir, backupDir]);
-      console.log(`Existing non-git ${label} folder moved to ${backupDir}`);
-    } else {
-      rmdirSync(repoDir);
+  inToolbox(() => {
+    if (existsSync(repoDir)) {
+      if (readdirSync(repoDir).length > 0) {
+        const backupDir = uniqueBackupPath(backupParent, `pre-sync.${stamp()}`);
+        execFileSync("mv", [repoDir, backupDir]);
+        console.log(`Existing non-git ${label} folder moved to ${backupDir}`);
+      } else {
+        rmdirSync(repoDir);
+      }
     }
-  }
-  renameSync(staging, repoDir);
+    renameSync(staging, repoDir);
+  });
   return true;
 }
 

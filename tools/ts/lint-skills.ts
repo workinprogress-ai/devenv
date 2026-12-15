@@ -21,6 +21,8 @@ import {
   type ComponentId,
 } from "../lib/core/always-on-baseline.ts";
 import { selfRoot } from "../lib/core/self-root.ts";
+import { realSetFs, writeToolboxSync } from "../lib/domain/guard-lock.ts";
+import { resolveToolboxLockRoot } from "../lib/domain/guard-lock-set.ts";
 import { composeInstructions, formatComposeError } from "../lib/core/instruction-compose.ts";
 import { FORK_RULES_FILE, PROVIDED_RULES_FILE, readComposeInput } from "../lib/core/instruction-layers.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
@@ -268,8 +270,12 @@ function resetAlwaysOnBaseline(): never {
   const reasonGiven = (resetReason ?? "").trim() !== "";
   const created = !existsSync(baselineFile);
   if (result.raised.length + result.lowered.length > 0 || reasonGiven || created) {
-    mkdirSync(dirname(baselineFile), { recursive: true });
-    writeBaseline(baselineFile, result.baseline);
+    // The baseline lives in tools/config, one of the toolbox's read-only trees: when this repository is the toolbox it is
+    // written with the trees open.
+    writeToolboxSync(resolveToolboxLockRoot(process.env, selfRoot(import.meta.url), realSetFs), repoRoot, () => {
+      mkdirSync(dirname(baselineFile), { recursive: true });
+      writeBaseline(baselineFile, result.baseline);
+    });
   }
   for (const id of COMPONENT_IDS) {
     const was = current.components[id].ceiling;

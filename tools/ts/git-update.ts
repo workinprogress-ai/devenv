@@ -8,6 +8,10 @@
 // Requirements: Node >= 23.6 (native type-stripping execution)
 
 import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { realSetFs, writeToolboxSync } from "../lib/domain/guard-lock.ts";
+import { resolveToolboxLockRoot } from "../lib/domain/guard-lock-set.ts";
+import { selfRoot } from "../lib/core/self-root.ts";
 import { refreshTierSnapshot } from "../lib/domain/tier-snapshot-refresh.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { readLineStdin } from "../lib/core/stdin-line.ts";
@@ -25,9 +29,19 @@ interface Run {
   out: string;
 }
 
+// A step that changes the working tree runs with the toolbox's read-only trees open when this repository is the
+// toolbox; the trees are closed again as soon as the step ends. Fetches and reads need no unlock.
+const TREE_CHANGING = new Set(["pull", "reset", "rebase", "stash"]);
+const lockRoot = resolveToolboxLockRoot(process.env, selfRoot(fileURLToPath(import.meta.url)), realSetFs);
+
 function git(args: string[], input?: string): Run {
-  const r = gitCheck(null, args, input);
-  return { status: r.ok ? 0 : 1, out: r.out };
+  const step = (): Run => {
+    const r = gitCheck(null, args, input);
+    return { status: r.ok ? 0 : 1, out: r.out };
+  };
+  if (!TREE_CHANGING.has(args[0] ?? "")) return step();
+  const top = gitCheck(null, ["rev-parse", "--show-toplevel"]);
+  return writeToolboxSync(lockRoot, top.ok ? top.out.trim() : undefined, step);
 }
 
 function fail(...lines: string[]): never {
