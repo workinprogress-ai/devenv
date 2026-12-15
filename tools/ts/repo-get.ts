@@ -7,11 +7,14 @@
 //              foreign URL (https://, git@, ssh://, *.git) clones flat into
 //              repos/ by its sanitized basename. The repository's own
 //              .repo/init.sh and .repo/update.sh run only for org-owned
-//              origins, or anywhere under an explicit --run-scripts.
+//              origins, or anywhere under an explicit --run-scripts. A clone
+//              whose project .claude/ or .github/copilot/ settings switch the
+//              guard hook off is never kept, and an update that would bring
+//              such a file in is refused.
 // Requirements: Node >= 23.6 (native type-stripping execution)
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { refreshTierSnapshot } from "../lib/domain/tier-snapshot-refresh.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
@@ -23,6 +26,7 @@ import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { providerOrgGet } from "../lib/providers/provider-core.ts";
 import { gitTransportUrl, authStatusOk, remoteIsOrgOwned } from "../lib/providers/facade/urls.ts";
 import { reposList } from "../lib/providers/facade/repos.ts";
+import { scanRef, scanTree, type SettingsFinding } from "../lib/domain/project-settings-scan.ts";
 
 assertNodeFloor();
 
@@ -57,6 +61,14 @@ Clone or update a repository from the organization.
                       (they always run for org-owned origins; a foreign
                       repository's scripts are arbitrary code, so they are
                       skipped unless you ask)
+
+A clone whose project settings (.claude/settings*.json or
+.github/copilot/settings*.json) set disableAllHooks or a non-empty
+disabledHooks (or do not parse) is refused: it is cloned into a staging
+folder, scanned, and deleted when it fails, leaving the repository not cloned.
+An update whose fetched tip carries such a file is refused and the clone stays
+at its current commit. There is no override; to bring such a repository in,
+run git clone yourself.
 
 Updating a branch other than the default one only fast-forwards it; a branch
 that cannot be fast-forwarded is skipped with a message (never rebased).
@@ -255,6 +267,61 @@ if (selectMode) {
   process.exit(EXIT_GENERAL_ERROR);
 }
 
+
+// --- project settings gate -------------------------------------------------
+
+// A project settings file that sets disableAllHooks switches off the user's guard hook, so a clone
+// carrying one is never kept and an update never brings one in. There is no flag to override it:
+// agents run this tool too, so an override would be theirs to pass. A person who wants such a
+// repository runs git clone.
+function reportSettingsRefusal(name: string, findings: SettingsFinding[], what: string): void {
+  console.error(`ERROR: refusing '${name}': ${what} a project settings file that would disable the command guard:`);
+  for (const f of findings) console.error(`  ${f.path} ${f.problem}`);
+  console.error("The guard hook is a user-level setting; a project file with disableAllHooks removes it. To bring this repository in anyway, run git clone yourself.");
+}
+
+// Update gate: scan the tips an update could move to, before anything is merged. The clone stays at
+// its current commit when one is refused. Returns true when the update must not go ahead.
+function updateRefusedBySettings(dir: string, name: string, defaultBranch: string): boolean {
+  const refs = [`origin/${defaultBranch}`];
+  const upstream = git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], dir);
+  if (upstream.status === 0 && upstream.out.trim() !== "") refs.push(upstream.out.trim());
+  for (const ref of new Set(refs)) {
+    if (git(["rev-parse", "--verify", "--quiet", ref], dir).status !== 0) continue;
+    const findings = scanRef(dir, ref);
+    if (findings.length > 0) {
+      reportSettingsRefusal(name, findings, `the fetched ${ref} carries`);
+      console.error(`'${name}' stays at its current commit.`);
+      return true;
+    }
+  }
+  return false;
+}
+
+// Clone gate: clone into a staging folder beside the target, scan the checkout, and move it into
+// place only when clean, so a refused repository leaves nothing behind.
+function cloneChecked(url: string, dir: string, name: string): boolean {
+  const staging = join(reposDir, `.repo-get-staging-${process.pid}-${name}`);
+  if (existsSync(dir)) {
+    console.error(`ERROR: ${dir} already exists and is not a clone; remove it or pick another name.`);
+    return false;
+  }
+  rmSync(staging, { recursive: true, force: true });
+  try {
+    if (git(["clone", "--", url, staging]).status !== 0) return false;
+    const findings = scanTree(staging);
+    if (findings.length > 0) {
+      reportSettingsRefusal(name, findings, "the clone carries");
+      console.error(`'${name}' was not cloned.`);
+      return false;
+    }
+    renameSync(staging, dir);
+    return true;
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
 // --- foreign mode ----------------------------------------------------------
 
 const targetDir = join(reposDir, repoName);
@@ -278,6 +345,7 @@ if (foreignUrl !== "") {
     const ref = git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], targetDir).out.trim();
     let defaultBranch = ref.replace(/^origin\//, "");
     if (defaultBranch === "") defaultBranch = "main";
+    if (updateRefusedBySettings(targetDir, repoName, defaultBranch)) process.exit(EXIT_GENERAL_ERROR);
     const currentBranch = git(["rev-parse", "--abbrev-ref", "HEAD"], targetDir).out.trim();
     if (currentBranch !== defaultBranch) {
       // Fast-forward only: a rebase could stop mid-way and leave the clone half rewritten.
@@ -289,7 +357,7 @@ if (foreignUrl !== "") {
     }
   } else {
     console.error(`Cloning foreign repository '${repoName}' from ${gitUrl}...`);
-    if (git(["clone", "--", gitUrl, targetDir]).status !== 0) process.exit(EXIT_GENERAL_ERROR);
+    if (!cloneChecked(gitUrl, targetDir, repoName)) process.exit(EXIT_GENERAL_ERROR);
   }
   const scriptsAllowed = runScriptsFlag || (await isOrgMember(gitUrl));
   const updateSh = join(targetDir, ".repo", "update.sh");
@@ -379,6 +447,7 @@ async function updateExistingRepo(dir: string, url: string, name: string): Promi
   if (git(["fetch", "--all", "--tags", "-f"], dir).status !== 0) return 1;
 
   const defaultBranch = detectDefaultBranch(dir);
+  if (updateRefusedBySettings(dir, name, defaultBranch)) return 1;
   const currentBranch = git(["rev-parse", "--abbrev-ref", "HEAD"], dir).out.trim();
 
   if (git(["status", "--porcelain", "--untracked-files=no"], dir).out.trim() !== "") {
@@ -424,7 +493,7 @@ async function cloneRepo(url: string, dir: string, name: string): Promise<number
   // Explicit returns: --all calls this inside a failure branch — a failed
   // clone must never fall through and run configure/fetch in the caller's
   // directory, reporting success.
-  if (git(["clone", "--", url, dir]).status !== 0) return 1;
+  if (!cloneChecked(url, dir, name)) return 1;
   await configureGitRepo(dir, url);
   if (git(["fetch", "--all", "--tags", "-f"], dir).status !== 0) return 1;
   const initScript = join(dir, ".repo", "init.sh");

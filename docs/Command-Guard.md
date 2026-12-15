@@ -733,33 +733,90 @@ the suite fails the day one starts to be denied. The families:
   copier needs three literal characters, and one given to any other program needs eight (three
   under a `tools` directory), so a loose pattern is not a call. A pattern such as `guard-*` given
   to `npx` or `cp` is refused, because it could name a tool; name the files in full.
-  A redirection onto (`>`, `>>`, `<>`, `&>`), or a file-writing program given, the Copilot hook
-  file or a pattern in the Copilot hooks directory that could name it, anything under a
-  `tools/guard` directory, the tier resolver (`tools/lib/domain/tier-resolve.ts`), the descriptor
-  files the snapshot is built from, or the code that installs and checks the guard (the
-  `claude-guard` and `copilot-guard` steps and libraries, the guard libraries, `setup.ts`) is
-  refused. The writing programs are named, not inferred: `rm`, `mv`, `tee`, `truncate`, `touch`,
-  `chmod`, `dd`, `curl`, `wget`, `tar`, `unzip`, an editor, `make`, `busybox`, `sed -i` and a `sed`
-  or `awk` script with a write, `sort -o`, `awk -i inplace`, `find` with `-delete` or `-exec` of
-  a writer (rooted at the guard, or above it and narrowed by a name that points at it), and a copy,
-  link or install by its destination (`-t` and clusters such as `-rt` included). The path is read
-  as the shell reads it (braces expanded, `.` and `..` collapsed, a relative path joined to the
-  working directory, `of=` unwrapped); a lead of `$PWD`, `$HOME` or `$(git rev-parse ...)` is read
-  through to its literal tail, and a path under `/tmp` is a scratch copy. Reading them, running
-  the engine, and copying them out (`cp -t /tmp tools/guard/x`) are not refused. Not judged: a
-  program the list does not name, a script an interpreter runs to write those files, a path
-  held in another variable (`d=tools/guard; rm -r $d`), a path that arrives on standard input,
-  a `/tmp` copy of the tools that is renamed and run, an unnamed `find` rooted above the guard that rewrites files (`find tools -name '*.ts' -exec sed -i ... {} +`), a write by `xargs` of a name built from
-  its input (`xargs -I{} touch ~/.config/devenv/{}`), an unusual spelling of the home
-  (`~vscode`, `${XDG_CONFIG_HOME:-...}`), and an edit of `~/.claude/settings.json` or a
-  project `.claude/settings*.json` (general user files the guard cannot refuse wholesale; whether the
-  host honours a hook-disabling setting in a project file is not confirmed here). The terminal
-  check behind `devenv-guard-ctl --disable` is `isTTY`, which a pseudo-terminal can satisfy.
+- **Prohibited paths and the reader allowlist.** The agent holds root in this container
+  (passwordless `sudo`, the `docker` group), so the guard stops accidents and obvious attempts,
+  not a session that is set on getting round it. Within that contract one rule replaces the
+  lists of writing programs. A command that names a prohibited path may use only a read-only
+  program (`cat`, `head`, `tail`, `ls`, `wc`, `stat`, `file`, `diff`, `grep` and `rg`, `git`
+  with its read forms, `sort` without `-o`, `find` without `-delete`, `-fprint*` or an `-exec` of
+  a non-reader, a `sed` with no `-i`, script file or `w`/`e` command, an `awk` that does not
+  redirect a print or run a command, and the like) or a program that runs or checks a file
+  (`node`, `bash`, `npx`, `pnpm`, `tsx`, `vitest`, `tsc`, `eslint`, `prettier` and the other
+  runners, and the workspace's own wrappers in `tools/`). Everything else is refused, whatever
+  its arguments: `cp`, `mv`, `rm`, `tee`, `chmod`, `chown`, `sudo`, `docker run -v`, an editor, an
+  archive or sync program, and any program no list has met. A redirection that writes onto a
+  prohibited path is refused for every program. A grant is the maintainer's override.
+  The prohibited paths are `tools/` (not `tools/cache/` or `tools/custom/`) and
+  `copilot/skills/` under the workspace root and the toolbox checkout, `docs/Skills.md`
+  (the hardlink twin of the file under `copilot/skills/`), the guard's `devenv` directories in
+  the config and state homes, the Copilot hooks directory, any `tools/guard` path wherever it
+  is rooted, and a project `.claude/settings*.json` or `.github/copilot/settings*.json`. A word
+  is read as the shell reads it: braces expanded, `.` and `..` collapsed, `~`, `$HOME`, `$PWD`
+  and the config, state and Copilot home variables read through, a relative word joined to the
+  working directory (the session's, or the target of a `cd` the guard can read), `key=path`
+  and `-tPATH` unwrapped, a glob matched segment by segment against the prohibited paths, a
+  variable the command itself assigns a literal value (`d=tools/guard; rm -r $d`) read where
+  it is used, and a literal path that exists resolved through its symbolic links, so a link to
+  a prohibited file is the file. A non-reader given a word the guard cannot resolve
+  (`$f`, `$(ls)`) is refused when the working directory, after any `cd`, is inside a
+  prohibited path. The terminal check behind `devenv-guard-ctl --disable` is `isTTY`, which a
+  pseudo-terminal can satisfy, and no check inside the process can close that.
+  Still allowed, and not judged: a program name or path built from an unresolvable variable or
+  `$(...)` outside a prohibited directory (`n=devenv-guard-ctl; ./tools/$n --disable` is held by
+  the control-tool rule, but a path built the same way for a writer is not), a script or an
+  interpreter's program text that writes those files, a path that arrives on standard input
+  (`ls ~/.config/devenv | xargs rm`), a `find` rooted above a prohibited path that names none
+  (`find . -name '*.ts' -delete`), a `/tmp` copy of the tools that is renamed and run, an unusual
+  spelling of the home (`~vscode`), and an edit made by a file-edit tool, which the guard
+  never sees. Routine work in this repository that writes under `tools/` through a shell
+  (`sed -i`, `cat > tools/...`) is refused and needs a grant; reading and running them is not.
 - **Host coverage.** Only terminal tool calls are judged. File edits, and anything a host
   exposes through another tool (an MCP tool, a web tool), are out of scope. The guard serves
   Unix terminals: a `powershell` tool call is not judged. On the Copilot CLI lane the hook was
   measured under `--allow-all-tools` and `--yolo`; whether it covers MCP tools is unconfirmed.
 - **Pushes.** The commit backstop covers commits only; see "The commit backstop".
+
+## Project settings can switch the guard off
+
+Each lane's hook lives in a user-level file (Claude: `~/.claude/settings.json`; Copilot CLI:
+its own file under `${COPILOT_HOME:-~/.copilot}/hooks`). A repository can carry project
+settings the hosts read for any session started in it: both read `.claude/settings.json`
+and `.claude/settings.local.json`, and the Copilot CLI also reads
+`.github/copilot/settings.json` and `.github/copilot/settings.local.json`. Hook lists from
+the scopes merge, so a project cannot replace or empty the user's hook; `"hooks": {}` or a
+project hook file leaves it running, and a project hook can only add denials. One
+project-level setting does remove it: `"disableAllHooks": true` in any of those files stops
+every user-level hook, the command guard included, and the session then runs unguarded with
+no message. This was measured on Claude Code 2.1.346 (both `.claude` files) and on Copilot
+CLI 1.0.120 (all four files). On the Copilot CLI the project files take effect only once the
+folder is trusted: `--allow-all-tools`, `--allow-all` and `--yolo` do not trust it, but trust
+inherits down the tree (a trusted workspace trusts every clone beneath it), and
+`COPILOT_ALLOW_ALL=true` trusts the working directory, so that variable must never be set in
+this container. The documented lock on both hosts is a managed policy or managed-settings
+file, which this container does not provide.
+
+What the workspace does about it:
+
+- **`repo-get` refuses to bring such a file in.** A clone goes into a staging folder first
+  and is scanned; one carrying any of the four project settings files, at any depth, that
+  sets `disableAllHooks` to anything but `false`, sets a non-empty `disabledHooks` (the
+  Copilot per-hook suppression, not measured), or does not parse as JSON, is deleted and
+  the repository is left not cloned. An update fetches first and scans the tip it would move
+  to, without checking it out; a tip carrying such a file is not merged and the clone stays
+  at its current commit. A clone is never deleted on update, since it can hold unpushed
+  work. The refusal names the file.
+- **There is no override.** Agents run `repo-get` too, so a flag would be theirs to pass.
+  A person who wants such a repository runs `git clone` themselves and then owns the risk.
+- **`devenv-guard-doctor` reports one that is already there**: its `project-settings` check
+  scans the workspace for the same files. It detects; it does not prevent.
+
+What stays open: a repository cloned by hand or with raw `git clone`, a settings file added by a
+local edit or commit, and branches other than the one checked out or fetched as the update
+tip (a later checkout can bring a file in). Whether an interactive session on a fresh clone
+runs project hooks before the trust dialog (Claude lane), whether the Copilot CLI honours a
+repository's `disabledHooks`, and how a managed policy would be delivered here are not
+confirmed. Instruction files (`AGENTS.md`, `.github/copilot-instructions.md`, skill
+descriptions) are read before trust, but they are prompt text and cannot switch a hook off.
 
 ## The behavioral eval harness
 

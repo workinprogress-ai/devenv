@@ -251,7 +251,7 @@ describe("guard/rules-tiers: devenv-guard-grant is refused from every agent call
       expect(denied(t), t).toBe(true);
       expect(reasonOf(t), t).toMatch(/only by devenv-guard-grant/);
     }
-    for (const t of ["rm *", "cp a.json b/*.json", "find . -name 'guard*'", "cp a.ts tools/lib/*", "ls ~/.local/state/devenv/g*", "cat guard-gran?s.json"]) {
+    for (const t of ["cp a.json b/*.json", "find . -name 'guard*'", "ls ~/.local/state/devenv/g*", "cat guard-gran?s.json"]) {
       expect(denied(t), t).toBe(false);
     }
   });

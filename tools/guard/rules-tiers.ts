@@ -34,6 +34,7 @@ import * as ctl from "./guard-ctl.ts";
 import type { Invocation } from "./parse.ts";
 import type { Policy } from "./policy-schema.ts";
 import type { RuleContext, RuleVerdict } from "./rule.ts";
+import { literalAssignments, touchesProhibitedPath, type PathWorld } from "./prohibited-paths.ts";
 import * as scope from "./scope.ts";
 import * as tiers from "./tiers.ts";
 import * as unlisted from "./unlisted.ts";
@@ -199,8 +200,8 @@ function disturbsGuardState(inv: Invocation): boolean {
 const GUARD_STEP_DENY =
   "The setup steps that install or remove the guard's hooks, and setup.ts that runs them, are STRICTLY FORBIDDEN to agents: only the user runs setup, from their own terminal. Never run them, copy them or have another program run them. There is no sanctioned substitute.";
 
-const GUARD_CODE_DENY =
-  "The guard's own code, rules, tier snapshot and hook file are changed only by the user. Never write, create, copy, move, truncate or remove them, and never redirect onto them. There is no sanctioned substitute: report the gap to the user and let them decide.";
+const GUARD_PATH_DENY =
+  "The guard's own code, rules, tier snapshot, state, hook files and the project settings files that can switch it off (tools/, copilot/skills/, the guard's state directory, the Copilot hooks directory, .claude/settings*.json, .github/copilot/settings*.json) are changed only by the user. A command that names one may only read it (cat, ls, grep, head, tail, git diff) or run or check it (node, bash, a test or check runner); never write, create, copy, move, truncate, chmod or remove it, and never redirect onto it. There is no sanctioned substitute: report the gap to the user and let them decide.";
 
 // Programs that run a script file or a program string; one given a guard step is running it.
 const RUNNERS: ReadonlySet<string> = new Set([...unlisted.STDIN_INTERPRETERS, "npx", "pnpm", "npm", "yarn", "tsx", "env", "xargs", ".", "source"]);
@@ -261,34 +262,6 @@ const FILE_WRITERS: ReadonlySet<string> = new Set([
 ]);
 // A copy, link or install writes only its destination; its sources are read.
 const COPIERS: ReadonlySet<string> = new Set(["cp", "rsync", "install", "ln"]);
-// A program that writes only with one of these arguments.
-const WRITES_WITH: Record<string, RegExp> = {
-  sort: /^(--output(=|$)|-[A-Za-z]*o)/,
-  shuf: /^(--output(=|$)|-[A-Za-z]*o)/,
-  iconv: /^(--output(=|$)|-[A-Za-z]*o)/,
-};
-// A program whose operands after the first can be the file it writes (`uniq IN OUT`, `xxd IN OUT`), with the flags that take the next word as a value.
-// A short cluster ending in one of the `valueLetters` (`uniq -cf 1`) takes the next word too.
-const WRITES_SECOND_OPERAND: Record<string, { readonly valueFlags: ReadonlySet<string>; readonly valueLetters: string }> = {
-  uniq: { valueFlags: new Set(["-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"]), valueLetters: "fsw" },
-  xxd: { valueFlags: new Set(["-c", "-g", "-l", "-s", "-o", "-n", "-cols", "-seek", "-len", "-groupsize", "-offset", "-name", "-R"]), valueLetters: "" },
-};
-
-/** The operands of an invocation after the first: a bare `-` (stdin) is an operand, `--` ends the flags, and a flag that takes the next word hides it.
- *  A flag missing from the value lists leaves its value among the operands, which only widens what is refused. */
-function operandsAfterFirst(args: readonly string[], rule: { readonly valueFlags: ReadonlySet<string>; readonly valueLetters: string }): string[] {
-  const operands: string[] = [];
-  let flags = true;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i] as string;
-    if (flags && arg === "--") flags = false;
-    else if (flags && rule.valueFlags.has(arg)) i++;
-    else if (flags && /^-[A-Za-z]+$/.test(arg) && rule.valueLetters.includes(arg[arg.length - 1] as string)) i++;
-    else if (!flags || arg === "-" || !arg.startsWith("-")) operands.push(arg);
-  }
-  return operands.slice(1);
-}
-const IN_PLACE = /^(--in-place(=|$)|-[A-Za-z]*i)/;
 const REDIRECT_OPERATOR = /^(\d*<>|\d*>+\|?&?|&>+)/;
 
 /** The words a copy, link or install writes: the argument of `-t`/`--target-directory`, else the last word that is not a flag. */
@@ -309,73 +282,9 @@ function destinations(program: string, args: readonly string[]): string[] {
   return last === undefined ? [] : [last];
 }
 
-/** The words a `tar` writes: its archive and its `-C` directory; the files it archives are only read. */
-function tarWrites(args: readonly string[]): string[] {
-  const out: string[] = [];
-  const cluster = args[0] !== undefined && !args[0].startsWith("-") ? args[0] : undefined;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i] as string;
-    if (arg === "-C" || arg === "--directory" || arg === "-f" || arg === "--file") out.push(args[i + 1] ?? "");
-    else if (arg.startsWith("--directory=") || arg.startsWith("--file=")) out.push(arg.slice(arg.indexOf("=") + 1));
-    else if (/^-[A-Za-z]*f$/.test(arg)) out.push(args[i + 1] ?? "");
-  }
-  if (cluster !== undefined && cluster.includes("f")) out.push(args[1] ?? "");
-  return out;
-}
-
-/** True when the invocation writes a file that holds the guard's own code, tier resolver, descriptors or hook: a redirection onto
- *  one, or a program that writes files given its path. Reading it, and running the engine to test it, are not writes. */
-function writesGuardCode(inv: Invocation): boolean {
-  const known = inv.cwd === null ? undefined : (inv.cwd.path ?? inv.cwd.text);
-  const cwd = known !== undefined && !/[$`]/.test(known) ? known : null;
-  if (inv.redirects.some((r) => !INPUT_REDIRECT.test(r) && ctl.namesGuardCode(r.replace(REDIRECT_OPERATOR, ""), cwd))) return true;
-  const program = inv.program;
-  if (program === null) return false;
-  if (program === "sed" || program === "perl") {
-    if (inv.args.some((a) => IN_PLACE.test(a))) return inv.args.some((a) => ctl.namesGuardCode(a, cwd));
-    // A script that writes (`w file`, `print > "file"`) names the file inside a string with spaces.
-    return inv.args.some((a) => /\s/.test(a) && /tools\/guard/.test(a));
-  }
-  const flag = WRITES_WITH[program];
-  if (flag !== undefined) return inv.args.some((a) => flag.test(a)) && inv.args.some((a) => ctl.namesGuardCode(a, cwd) || (/\s/.test(a) && /tools\/guard/.test(a)));
-  if (program === "awk" || program === "gawk") {
-    // In place, or a program that redirects into a guard file (`print "x" > "tools/guard/engine.ts"`).
-    if (inv.args.some((a) => /^(-i|--inplace|inplace)$|^-i/.test(a))) return inv.args.some((a) => ctl.namesGuardCode(a, cwd));
-    return inv.args.some((a) => /\s/.test(a) && />/.test(a) && /tools\/guard/.test(a));
-  }
-  const secondOut = WRITES_SECOND_OPERAND[program];
-  if (secondOut !== undefined) {
-    return operandsAfterFirst(inv.args, secondOut).some((a) => ctl.namesGuardCode(a, cwd));
-  }
-  if (program === "tar") return tarWrites(inv.args).some((a) => ctl.namesGuardCode(a, cwd));
-  if (COPIERS.has(program)) return destinations(program, inv.args).some((a) => ctl.namesGuardCode(a, cwd));
-  if (program === "find") return findWritesGuardCode(inv.args, cwd);
-  return FILE_WRITERS.has(program) && inv.args.some((a) => ctl.namesGuardCode(a, cwd));
-}
-
-const FIND_DELETES = /^-(delete|fprint0?|fprintf|fls)$/;
-// A name that points at guard code: a find rooted above the guard, restricted to one, still reaches it.
-const GUARDISH = /guard|adapter-|engine\.|grants\.|heredoc\.|observe\.|parse\.|policy|replay-corpus|rule\.|rules-tiers|scope\.|tier|unlisted\.|command-descriptors/;
-
-/** True when a `find` deletes or runs a writer (`-exec rm`) and reaches guard code: a start path names it, or a start path above
- *  it (`.`, `..`, `tools`, an absolute root) is narrowed by a name that points at it. A read-only `-exec` is not a write. */
-function findWritesGuardCode(args: readonly string[], cwd: string | null): boolean {
-  const at = args.findIndex((a) => /^-(exec|execdir|ok|okdir)$/.test(a));
-  const execWrites = at !== -1 && WRAPPED.has(args[at + 1] ?? "");
-  if (!args.some((a) => FIND_DELETES.test(a)) && !execWrites) return false;
-  const paths: string[] = [];
-  for (const a of args) {
-    if (a.startsWith("-") || a === "(" || a === "!") break;
-    paths.push(a);
-  }
-  if (paths.some((a) => ctl.namesGuardCode(a, cwd))) return true;
-  const above = paths.some((a) => /^(\.|\.\.|\/|~)$/.test(a) || /(^|\/)tools\/?$/.test(a) || (/^(\/|~\/)[^*?[]*$/.test(a) && !a.startsWith("/tmp")));
-  return above && args.some((a) => !paths.includes(a) && !a.startsWith("-") && GUARDISH.test(a));
-}
-
 // Programs that run the command they are given as an argument: it is judged as if it stood alone, in the directory they set.
 const WRAPPERS: ReadonlySet<string> = new Set(["xargs", "env", "nice", "nohup", "time", "timeout", "stdbuf", "command", "exec", "sudo", "setsid", "ionice", "flock", "busybox"]);
-const WRAPPED: ReadonlySet<string> = new Set([...FILE_WRITERS, ...COPIERS, ...Object.keys(WRITES_SECOND_OPERAND), ...unlisted.REMOVERS, "sed", "perl", "sort", "awk", "gawk", "find"]);
+const WRAPPED: ReadonlySet<string> = new Set([...FILE_WRITERS, ...COPIERS, ...unlisted.REMOVERS, "sed", "perl", "sort", "awk", "gawk", "find"]);
 
 /** The commands a wrapper (`xargs rm`, `env -C dir tee f`) or `find -exec`/`-delete` runs, as invocations of their own. */
 function wrappedInvocations(invocations: readonly Invocation[]): Invocation[] {
@@ -524,9 +433,16 @@ export function evaluate(invocations: readonly Invocation[], ctx: RuleContext): 
   if (all.some(runsCtlTool)) return { reason: CTL_TOOL_DENY };
   if (all.some(writesOptOutFile)) return { reason: OPT_OUT_FILE_DENY };
   if (all.some(runsGuardStep)) return { reason: GUARD_STEP_DENY };
-  if (all.some(writesGuardCode)) return { reason: GUARD_CODE_DENY };
   for (const tool of GUARDED_TOOLS) if (feedsInterpreter(invocations, tool)) return { reason: tool.reason };
   if (all.some(disturbsGuardState)) return { reason: GUARD_STATE_DENY };
+  const world: PathWorld = {
+    startDir: ctx.scope.startDir ?? process.cwd(),
+    realpath: (p) => (ctx.scope.realpath as (p: string) => string)(p),
+    env: process.env,
+    workspaceRoot: ctx.scope.workspace?.root,
+    vars: literalAssignments(ctx.command),
+  };
+  if (all.some((inv) => touchesProhibitedPath(inv, world))) return { reason: GUARD_PATH_DENY };
   for (const inv of all) {
     const globbed = globbedGuardTool(inv);
     if (globbed !== null) return { reason: globbed };

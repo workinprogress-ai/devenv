@@ -3,8 +3,8 @@
 //   1. the script contract, offline: the real engine answers a canary as a hook must, in each lane's
 //      dialect (guard-canary.ts);
 //   2. the static wiring, per lane: Claude's settings entry and the Copilot CLI's owned hook file
-//      against the opt-out file, the snapshot (and whether it is stale against the descriptors), and
-//      the grants in force with their expiry;
+//      against the opt-out file, the snapshot (and whether it is stale against the descriptors), the
+//      grants in force with their expiry, and project settings files that switch hooks off;
 //   3. live (`--live`, run by the user): one real host call per lane that the guard must refuse.
 // Layers 1 and 2 need no host and run at once; layer 3 starts the real Claude Code and Copilot CLI,
 // so it is only ever run when asked for. The two lanes are checked alike: a check that exists for
@@ -17,6 +17,7 @@ import { resolveTier } from "./command-descriptors.ts";
 import { SettingsError, guardCommands, guardMatchers, hookCommand, optOutPath, parseSettings, settingsPath } from "./claude-guard.ts";
 import { copilotHome, hookFilePath, ownershipOf } from "./copilot-guard.ts";
 import { runOfflineCanary, type Lane } from "./guard-canary.ts";
+import { scanTree } from "./project-settings-scan.ts";
 import { grantsPath, readGrants } from "../../guard/grants.ts";
 import { TierSnapshotError, loadSnapshot } from "../../guard/tiers.ts";
 
@@ -125,6 +126,22 @@ export function grantsCheck(ctx: DoctorContext): Check {
   return { id: "grants", ok: true, detail: grants.map((g) => `${g.unit} (${minutesLeft(g.expiresAt - ctx.now)} left)`).join(", ") + " in force" };
 }
 
+/** A project settings file under the workspace that sets disableAllHooks switches the user-level guard hook off for
+ *  any session started in that project. repo-get refuses to bring such a file in; this finds one that arrived
+ *  another way (a hand clone, a local edit). It detects; it cannot prevent. */
+export function projectSettingsCheck(ctx: DoctorContext): Check {
+  const workspace = ctx.env["DEVENV_ROOT"] ?? "";
+  if (workspace === "" || !existsSync(workspace)) return { id: "project-settings", ok: true, detail: "no workspace root is set, so no project settings were scanned" };
+  const found = scanTree(workspace);
+  if (found.length === 0) return { id: "project-settings", ok: true, detail: `no project settings file under ${workspace} switches hooks off` };
+  return {
+    id: "project-settings",
+    ok: false,
+    detail: found.map((f) => `${f.path} ${f.problem}`).join("; "),
+    fix: "remove the file, or its disableAllHooks setting, from the project; a session started there runs with no command guard",
+  };
+}
+
 /** How each lane's host is driven for the live probe. The Copilot CLI is run with every tool
  *  pre-approved, so the only thing standing between it and the command is the hook: a pass then
  *  shows the hook fires and refuses even when the host would have allowed the call. */
@@ -162,7 +179,7 @@ export function liveCheck(lane: Lane, required = true): Check {
 /** Layers 1 and 2, and layer 3 when asked for: every lane whose host is installed, or just `live` when it names a lane.
  *  When no lane's host could be run at all, that is a failure: a live check that checked nothing proves nothing. */
 export function diagnose(ctx: DoctorContext, live: boolean | Lane): Check[] {
-  const checks = [scriptCheck(ctx), claudeWiringCheck(ctx), copilotWiringCheck(ctx), snapshotCheck(ctx), grantsCheck(ctx)];
+  const checks = [scriptCheck(ctx), claudeWiringCheck(ctx), copilotWiringCheck(ctx), snapshotCheck(ctx), grantsCheck(ctx), projectSettingsCheck(ctx)];
   if (live === false) return checks;
   const named = live !== true;
   const lives = (named ? [live] : [...LANES]).map((lane) => liveCheck(lane, named));

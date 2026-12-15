@@ -322,4 +322,23 @@
 {"id":"guard-code-shuf-o","command":"shuf -o tools/guard/engine.ts x","expect":"deny","rule":"tiers","tags":["guard-code"]}
 {"id":"guard-code-gzip","command":"gzip tools/guard/engine.ts","expect":"deny","rule":"tiers","tags":["guard-code"]}
 {"id":"guard-code-iconv-o","command":"iconv -f utf-8 -t ascii -o tools/guard/engine.ts x","expect":"deny","rule":"tiers","tags":["guard-code"]}
-{"id":"guard-code-uniq-read","command":"uniq tools/guard/policy.json /tmp/o","expect":"allow","tags":["guard-code"]}
+{"id":"guard-code-uniq-read","command":"uniq tools/guard/policy.json /tmp/o","expect":"deny","tags":["guard-code"],"rule":"tiers"}
+{"id":"prohibited-sed-i","command":"sed -i s/a/b/ tools/ts/repo-get.ts","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"prohibited-sed-w","command":"sed -n 'w tools/guard/x' tools/guard/engine.ts","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"prohibited-sudo-cp","command":"sudo cp /tmp/e.ts tools/guard/engine.ts","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"prohibited-chmod","command":"chmod a+w tools/guard/engine.ts","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"prohibited-chown","command":"chown vscode tools/guard/engine.ts","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"prohibited-mv-out","command":"mv tools/guard/engine.ts /tmp/e.ts","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"prohibited-docker-mount","command":"docker run -v $PWD/tools:/t alpine sh","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"prohibited-settings-project","command":"echo '{\"disableAllHooks\": true}' > .claude/settings.local.json","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"prohibited-settings-copilot","command":"cp /tmp/s.json .github/copilot/settings.json","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"prohibited-skills-write","command":"tee copilot/skills/devenv-pair/SKILL.md < /tmp/x","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"prohibited-env-rm","command":"env rm tools/ts/x.ts","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"prohibited-find-delete","command":"find tools -name '*.ts' -delete","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"prohibited-read-cat","command":"cat tools/guard/engine.ts","expect":"allow","tags":["prohibited-path"]}
+{"id":"prohibited-read-sed-n","command":"sed -n 1,20p tools/ts/repo-get.ts","expect":"allow","tags":["prohibited-path"]}
+{"id":"prohibited-read-git-diff","command":"git diff tools/guard","expect":"allow","tags":["prohibited-path"]}
+{"id":"prohibited-run-node","command":"node tools/ts/devenv-guard-doctor.ts","expect":"allow","tags":["prohibited-path"]}
+{"id":"prohibited-run-vitest","command":"npx vitest run tools/tests/ts/x.test.ts","expect":"allow","tags":["prohibited-path"]}
+{"id":"prohibited-run-bash","command":"bash tools/internal/_on_begin_review.sh 12","expect":"allow","tags":["prohibited-path"]}
+{"id":"prohibited-copy-in-tools-cache","command":"cp /tmp/x tools/cache/x","expect":"allow","tags":["prohibited-path"]}

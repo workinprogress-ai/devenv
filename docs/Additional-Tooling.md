@@ -139,6 +139,8 @@ repo-get [--select] [<repository-name>|<repository-url>]
 - `--run-scripts`: Run the repository's `.repo/init.sh` and `.repo/update.sh` even when its origin is not owned by the organization. They always run for org-owned origins; a foreign repository's scripts are arbitrary code, so they are skipped (with a notice) unless this flag is given.
 - No arguments: Update the current repository (based on git context)
 
+**Project settings gate:** a repository whose project `.claude/settings.json`, `.claude/settings.local.json`, `.github/copilot/settings.json` or `.github/copilot/settings.local.json` sets `disableAllHooks` or a non-empty `disabledHooks` (or does not parse) would switch the command guard off for any session started in it, so `repo-get` refuses it. A clone is made in a staging folder and deleted when it fails the scan, leaving the repository not cloned; an update that would bring such a file in is not merged and the clone stays at its current commit. There is no override flag. To bring such a repository in anyway, run `git clone` yourself. See [Command-Guard.md](Command-Guard.md#project-settings-can-switch-the-guard-off).
+
 **Examples:**
 
 ```bash

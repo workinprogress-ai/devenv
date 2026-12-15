@@ -47,7 +47,36 @@ const install = (env: NodeJS.ProcessEnv): void => {
   for (const step of STEPS) expect(spawnSync(process.execPath, [step], { env, encoding: "utf8" }).status, step).toBe(0);
 };
 
-describe("guard-doctor: the offline layers", () => {
+describe("devenv-guard-doctor: project settings that switch hooks off", () => {
+  it("passes when no project settings file under the workspace disables hooks", () => {
+    const w = world();
+    optOut(w.optOut);
+    const root = w.env["DEVENV_ROOT"] as string;
+    mkdirSync(join(root, "repos", "p", ".claude"), { recursive: true });
+    writeFileSync(join(root, "repos", "p", ".claude", "settings.json"), '{"permissions": {}}');
+    const r = doctor(w.env);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toMatch(/ok\s+project-settings/);
+  });
+
+  it("fails and names the file when a project sets disableAllHooks", () => {
+    const w = world();
+    optOut(w.optOut);
+    const root = w.env["DEVENV_ROOT"] as string;
+    mkdirSync(join(root, "repos", "p", ".claude"), { recursive: true });
+    mkdirSync(join(root, "repos", "p", ".github", "copilot"), { recursive: true });
+    writeFileSync(join(root, "repos", "p", ".claude", "settings.local.json"), '{"disableAllHooks": true}');
+    writeFileSync(join(root, "repos", "p", ".github", "copilot", "settings.json"), '{"disableAllHooks": true}');
+    const r = doctor(w.env);
+    expect(r.status).not.toBe(0);
+    expect(r.out).toMatch(/FAIL\s+project-settings/);
+    expect(r.out).toContain("repos/p/.claude/settings.local.json");
+    expect(r.out).toContain("repos/p/.github/copilot/settings.json");
+    expect(r.out).not.toContain("devenv-guard-ctl");
+  });
+});
+
+describe("devenv-guard-doctor: the offline layers", () => {
   it("takes the engine from its own checkout, whatever DEVENV_TOOLBOX_ROOT says or leaves unset", () => {
     const w = world();
     optOut(w.optOut);

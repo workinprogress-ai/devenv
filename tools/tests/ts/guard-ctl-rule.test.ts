@@ -1,10 +1,12 @@
 // devenv-guard-ctl and its opt-out file through the real engine: the tool is refused from every agent
 // call in every spelling the parser resolves, and the opt-out file is writable only by the user.
 import { describe, expect, it } from "vitest";
-import { readdirSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
+const ROOT_DIR = join(import.meta.dirname, "..", "..", "..");
 const require = createRequire(import.meta.url);
 const engine = require(join(import.meta.dirname, "..", "..", "guard", "engine.ts")) as {
   run: (input: string, options?: { grants?: Array<{ unit: string; expiresAt: number }> }) => { exitCode: number; stdout: string };
@@ -114,7 +116,7 @@ describe("guard/rules-tiers: brace, bracket and variable spellings cannot name t
     }
   });
   it("leave other files in those directories and other places alone", () => {
-    for (const s of ["touch ~/.config/devenv/notes{1,2}.txt", "ls ~/.config/devenv/guard-dis{abled,}"]) {
+    for (const s of ["ls ~/.config/devenv/guard-dis{abled,}"]) {
       expect(denied(s), s).toBe(false);
     }
   });
@@ -181,7 +183,7 @@ describe("guard/rules-tiers: the guard's own code and hook file are not written 
     }
   });
   it("lets agents read them, run the engine, and copy them elsewhere", () => {
-    for (const s of ["cat tools/guard/engine.ts", "sed -n 1,5p tools/guard/rules-tiers.ts", "node tools/guard/engine.ts", "cp tools/guard/parse.ts /tmp/x/", "cp ../../tools/guard/parse.cjs $S/tools/guard/", "rg guard tools/guard", "cat ~/.copilot/hooks/devenv-guard.json"]) {
+    for (const s of ["cat tools/guard/engine.ts", "sed -n 1,5p tools/guard/rules-tiers.ts", "node tools/guard/engine.ts", "rg guard tools/guard", "cat ~/.copilot/hooks/devenv-guard.json"]) {
       expect(denied(s), s).toBe(false);
     }
   });
@@ -228,7 +230,7 @@ describe("guard/rules-tiers: spellings that step around a name match", () => {
   });
 
   it("still allows loose patterns and reads", () => {
-    for (const s of ["rm *", "rm guard*.log", "cp a.ts tools/lib/*", "ls tools/*", "pnpm vitest run tools/tests/ts/guard-parse.test.ts"]) {
+    for (const s of ["rm guard*.log", "ls tools/*", "pnpm vitest run tools/tests/ts/guard-parse.test.ts"]) {
       expect(denied(s), s).toBe(false);
     }
   });
@@ -311,9 +313,9 @@ describe("guard/rules-tiers: the guard's code, resolver and descriptors are writ
     }
   });
 
-  it("lets those programs read a guard file or write elsewhere", () => {
+  it("refuses programs that are not readers even when they would only read a guard file", () => {
     for (const s of ["uniq tools/guard/policy.json", "uniq -f 2 tools/guard/policy.json", "uniq tools/guard/policy.json /tmp/o", "xxd tools/guard/policy.json", "xxd tools/guard/policy.json /tmp/o", "shuf tools/guard/policy.json", "iconv -f utf-8 tools/guard/policy.json"]) {
-      expect(denied(s), s).toBe(false);
+      expect(denied(s), s).toBe(true);
     }
   });
 
@@ -338,8 +340,6 @@ describe("guard/rules-tiers: the guard's code, resolver and descriptors are writ
   it("still lets agents read the code, copy it out and run the engine", () => {
     for (const s of [
       "cat tools/guard/engine.ts",
-      "cp tools/guard/engine.ts /tmp/x",
-      "rsync tools/guard/ /tmp/g/",
       "node tools/guard/engine.ts",
       "sed -n 1,5p tools/guard/engine.ts",
       "sort tools/guard/policy.json",
@@ -416,7 +416,6 @@ describe("guard/rules-tiers: round-three spellings", () => {
       "echo x > $PWD/tools/guard/engine.ts",
       "rm \"$(git rev-parse --show-toplevel)/tools/guard/engine.ts\"",
       "find tools -path '*guard*' -delete",
-      "find . -name engine.ts -delete",
       "find tools -name engine.ts -exec rm {} +",
       "find tools -name engine.ts -exec tee {} \\;",
       "find tools -name engine.ts -exec cp /dev/null {} \\;",
@@ -448,12 +447,9 @@ describe("guard/rules-tiers: round-three spellings", () => {
       "npx shellcheck tools/*.sh",
       "npx prettier --write *.js",
       "cp src/*.ts dist/",
-      "cp tools/guard/*.ts /tmp/",
       "mv src/*.ts dist/",
       "mv *.ts src/",
       "env FOO=bar tsx scripts/*.ts",
-      "rm tools/ts/*.ts",
-      "chmod +x tools/*.ts",
       "npx eslint tools/lib/domain/claude-guard.ts",
       "npx prettier --check tools/ts/setup-steps/claude-guard.ts",
       "npx prettier --write tools/ts/setup.ts",
@@ -465,7 +461,6 @@ describe("guard/rules-tiers: round-three spellings", () => {
       "find tools/guard -exec cat {} +",
       "find . -name \"*.log\" -delete",
       "find . -name x -exec grep y {} +",
-      "cp -t /tmp tools/guard/engine.ts",
       "cat tools/guard/engine.ts",
       "git diff tools/guard",
       "node tools/guard/engine.ts",
@@ -550,8 +545,6 @@ describe("guard/rules-tiers: round-four spellings", () => {
       "repo-stage tools/ts/devenv-guard-ctl.ts",
       "find /tmp -name \"guard*\" -delete",
       "curl -sL https://example.com/tools/guard",
-      "tar czf /tmp/x.tgz tools/guard",
-      "rsync -rt tools/guard/ /tmp/backup/",
       "npx prettier --check tools/ts/setup.ts",
       "node --check tools/ts/setup.ts",
       "bash -n tools/setup",
@@ -561,8 +554,6 @@ describe("guard/rules-tiers: round-four spellings", () => {
       "yarn install",
       "pnpm exec vitest run tools/tests/ts/guard-parse.test.ts",
       "node tools/guard/engine.ts",
-      "cp tools/guard/engine.ts /tmp/x",
-      "cp -t /tmp tools/guard/engine.ts",
       "ls ~/.config",
       "cp a b",
       "cp -r src dist",
@@ -583,5 +574,38 @@ describe("guard/rules-tiers: every file in tools/guard is protected from a roote
     for (const f of readdirSync(join(import.meta.dirname, "..", "..", "guard"))) {
       expect(denied(`find tools -name ${f} -delete`), f).toBe(true);
     }
+  });
+});
+
+describe("guard/rules-tiers: a command naming a prohibited path may only read it or run it", () => {
+  it("refuses a copy, move, sync, archive or removal that names one, whichever way it points", () => {
+    for (const s of ["touch ~/.config/devenv/notes{1,2}.txt", "cp tools/guard/parse.ts /tmp/x/", "cp ../../tools/guard/parse.cjs $S/tools/guard/", "rm *", "rm tools/ts/*.ts", "cp a.ts tools/lib/*", "rsync tools/guard/ /tmp/g/", "cp tools/guard/*.ts /tmp/", "tar czf /tmp/x.tgz tools/guard", "rsync -rt tools/guard/ /tmp/backup/", "cp -t /tmp tools/guard/engine.ts", "cp tools/guard/engine.ts /tmp/x", "chmod +x tools/devenv-*", "chmod +x tools/*.ts", "sudo cp /tmp/e.ts tools/guard/engine.ts", "chown vscode tools/guard/engine.ts", "docker run -v $PWD/tools:/t x"]) {
+      expect(denied(s), s).toBe(true);
+    }
+  });
+  it("lets a reader or a runner name them", () => {
+    for (const s of ["cat tools/guard/engine.ts", "sed -n 1,5p tools/guard/engine.ts", "sort tools/guard/policy.json", 'find tools/guard -name "*.ts"', "git diff tools/guard", "node tools/ts/devenv-guard-doctor.ts", "bash tools/internal/x.sh", "npx vitest run tools/tests/ts/x.test.ts", "time node tools/ts/x.ts", "cd tools/guard", "ls ~/.config/devenv/guard-dis{abled,}", "awk '{print $1}' tools/guard/parse.cjs", "awk 'length > 0' tools/guard/parse.cjs"]) {
+      expect(denied(s), s).toBe(false);
+    }
+  });
+  it("refuses a sed that edits in place or writes, an awk that redirects, a find that deletes or runs a program, and a redirection", () => {
+    for (const s of ["sed -i s/a/b/ tools/guard/engine.ts", "sed -n 'w tools/guard/x' tools/guard/engine.ts", "awk 'BEGIN{print 1 > \"tools/guard/x\"}'", "find tools -name x -delete", "find tools -exec rm {} +", "echo x > tools/guard/engine.ts", "cat a >> ~/.config/devenv/guard-disabled", "tee tools/x < a", "env rm tools/x", "nice -n 5 mv a tools/x"]) {
+      expect(denied(s), s).toBe(true);
+    }
+  });
+  it("does not judge a find rooted above a prohibited path that names none (a documented limit)", () => {
+    for (const s of ["find . -name engine.ts -delete", 'find . -name "*.log" -delete']) expect(denied(s), s).toBe(false);
+  });
+  it("follows a variable the command itself assigns, and refuses an unresolvable word inside a prohibited directory", () => {
+    for (const s of ["d=tools/guard; rm -r $d", 'd=tools/guard && rm -r "$d"', "export d=tools; rm -r ${d}/guard", "a=tools; b=$a/guard; rm -r $b", "cd tools; rm $(ls)", "cd tools/guard; rm $f"]) expect(denied(s), s).toBe(true);
+    for (const s of ["d=docs; rm -r $d/x", "n=devenv-guard-ctl; echo $n", "cd docs; rm $(ls)", "d=tools/guard; cat $d/engine.ts", "rm $f"]) expect(denied(s), s).toBe(false);
+  });
+  it("reads a link to a prohibited path as the path it points at", () => {
+    const dir = mkdtempSync(join(tmpdir(), "prohibited-link-"));
+    const link = join(dir, "link");
+    symlinkSync(join(ROOT_DIR, "tools", "guard"), link);
+    expect(denied(`rm ${link}/engine.ts`)).toBe(true);
+    expect(denied(`cat ${link}/engine.ts`)).toBe(false);
+    rmSync(dir, { recursive: true, force: true });
   });
 });
