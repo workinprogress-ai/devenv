@@ -54,7 +54,7 @@ const extraArgs = extraSide;
 // terraform present?
 const probe = spawnSync("terraform", ["version"], { stdio: "ignore" });
 if (probe.error || (probe.status !== 0 && probe.status !== null)) {
-  logError("terraform is required");
+  logError("terraform is required — install it with: install-extras terraform (or install-extras kubernetes-tools for the full Kubernetes set)");
   process.exit(1);
 }
 

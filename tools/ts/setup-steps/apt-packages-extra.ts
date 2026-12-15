@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // apt-packages-extra.ts — install step: the packages that come from the
-// specialized repositories added by apt-repos (terraform, kubectl)..
+// specialized repository added by apt-repos (kubectl).
 //
 // Idempotent: apt install on installed packages is a no-op.
 
@@ -14,5 +14,5 @@ function apt(args: string[]): void {
 }
 
 apt(["update"]);
-apt(["install", "-y", "terraform", "kubectl"]);
+apt(["install", "-y", "kubectl"]);
 console.log("apt-packages-extra: ok");

@@ -969,7 +969,7 @@ When adding a group of related tools (e.g. `markdown-*`), follow the
 
 If a tool requires an external program not already present in the environment, install it from a TypeScript install step under `tools/ts/setup-steps/` so it survives container rebuilds (`.devcontainer/bootstrap.bash` only hands off to the setup orchestrator, `tools/ts/setup.ts`):
 
-- **OS packages** (`apt`): add to `STABLE_PACKAGES` in `tools/ts/setup-steps/apt-packages.ts`; packages that only one provider needs go in that file's `PROVIDER_APT_PACKAGES`. Packages from the specialized repositories (terraform, kubectl) are in `apt-packages-extra.ts`.
+- **OS packages** (`apt`): add to `STABLE_PACKAGES` in `tools/ts/setup-steps/apt-packages.ts`; packages that only one provider needs go in that file's `PROVIDER_APT_PACKAGES`. Packages from the specialized repository (kubectl for example) are in `apt-packages-extra.ts`.
 - **Node global packages**: add alongside the pinned versions in `tools/ts/setup-steps/node-globals.ts`.
 - **dotnet tools**: add to `tools/ts/setup-steps/dotnet-tools.ts`.
 - **Anything else**: add a step module and register it in `tools/ts/setup.ts`; a fork's own customizations belong in `org-custom-bootstrap.sh` (see [Bootstrap Customization](./Bootstrap-Customization.md)).

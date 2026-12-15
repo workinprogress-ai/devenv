@@ -2774,7 +2774,8 @@ install-extras --durable -m
 - `k9s.sh` - k9s terminal dashboard for Kubernetes clusters
 - `logcli.sh` - logcli (Grafana Loki's query client, pinned and checksum-verified), the read path for `obs-logs`; unpacks a zip, so `unzip` must be present (the setup's apt set installs it)
 - `telepresence.sh` - telepresence (OSS v2.20.3) for traffic interception via `kube-intercept`
-- `kubernetes-tools.sh` - meta-installer for the Kubernetes administration set: k9s + telepresence + helm + logcli in one fail-fast run (k3d lives in `local-cluster-stack.sh`)
+- `kubernetes-tools.sh` - meta-installer for the Kubernetes administration set: k9s + telepresence + helm + logcli + terraform in one fail-fast run, terraform last (k3d lives in `local-cluster-stack.sh`)
+- `terraform.sh` - Terraform (pinned, checksum-verified zip from releases.hashicorp.com), the dependency of `terraform-plan`; an extra rather than a setup step because HashiCorp's hosts refuse some regions
 - `mongo-tools.sh` - MongoDB CLI tools
 - `mongo-compass.sh` - MongoDB Compass GUI
 - `chromium.sh`, `firefox.sh` - Web browsers

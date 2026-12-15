@@ -98,8 +98,8 @@ const PROVISION_STEPS: ProvisionStep[] = [
 // contexts must not install git hooks). Idempotence lives in each module.
 const INSTALL_STEPS: InstallStep[] = [
   { kind: "install", name: "apt-packages", description: "install OS packages (stable set + active provider's apt additions)", module: "apt-packages.ts" },
-  { kind: "install", name: "apt-repos", description: "add specialized package repositories and keys (HashiCorp, Kubernetes)", module: "apt-repos.ts" },
-  { kind: "install", name: "apt-packages-extra", description: "install OS packages from the specialized repositories", module: "apt-packages-extra.ts" },
+  { kind: "install", name: "apt-repos", description: "add the specialized package repository and key (Kubernetes)", module: "apt-repos.ts" },
+  { kind: "install", name: "apt-packages-extra", description: "install OS packages from the specialized repository", module: "apt-packages-extra.ts" },
   { kind: "install", name: "dotnet", description: "install the .NET SDK channels and dotnet-format", module: "dotnet.ts" },
   { kind: "install", name: "home-ownership", description: "reclaim root-owned home subtrees left by container rebuilds (~/.local, ~/.cache, ~/.config)", module: "home-ownership.ts" },
   { kind: "install", name: "node-globals", description: "install global node packages (pnpm, turbo) onto the active node", module: "node-globals.ts" },

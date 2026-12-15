@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// apt-repos.ts — install step: add the specialized package repositories and
-// keys (HashiCorp, Kubernetes pkgs.k8s.io).
+// apt-repos.ts — install step: add the specialized package repository and key
+// (Kubernetes pkgs.k8s.io). Terraform is not installed here: HashiCorp's
+// download hosts refuse some regions, so it ships as the terraform install-extra.
 //
 // Idempotent: keyrings and list files are overwritten in place.
 // Non-interactive: no prompts; downloads are read-only fetches.
@@ -14,8 +15,7 @@ const K8S_APT_TRACK = "v1.31";
 
 // Vendor key fingerprints a download must carry. Empty means unpinned: the
 // key is installed and the step warns. Fill these from the vendors' published
-// fingerprints (HashiCorp: security page; Kubernetes: pkgs.k8s.io release key).
-const HASHICORP_KEY_FINGERPRINTS: readonly string[] = [];
+// fingerprints (Kubernetes: pkgs.k8s.io release key).
 const KUBERNETES_KEY_FINGERPRINTS: readonly string[] = [];
 
 // pipefail so a failing stage in any pipeline fails the step.
@@ -40,19 +40,6 @@ function installKeyring(label: string, url: string, dest: string, pinned: readon
 }
 
 execFileSync("sudo", ["mkdir", "-p", "/etc/apt/keyrings"], { stdio: "inherit" });
-
-// HashiCorp key + list.
-installKeyring(
-  "hashicorp",
-  "https://apt.releases.hashicorp.com/gpg",
-  "/usr/share/keyrings/hashicorp-archive-keyring.gpg",
-  HASHICORP_KEY_FINGERPRINTS,
-);
-const codename = sh("lsb_release -cs").trim();
-sh(
-  `echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com ${codename} main" | ` +
-    "sudo tee /etc/apt/sources.list.d/hashicorp.list > /dev/null",
-);
 
 // Kubernetes pkgs.k8s.io key + list.
 installKeyring(

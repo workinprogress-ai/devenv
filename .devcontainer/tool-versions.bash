@@ -80,6 +80,13 @@ export AGE_VERSION="1.2.1"
 # the dev container (Dec 2026).
 export HELM_VERSION="3.22.0"
 
+# terraform (hashicorp/terraform), pinned release on the vendor channel
+# (releases.hashicorp.com). Installed by the install-extras terraform.sh
+# script, which the kubernetes-tools.sh set runs last. It is an extra, not a
+# setup step, because HashiCorp's hosts refuse some regions and a setup step
+# that fails there aborts the whole first run.
+export TERRAFORM_VERSION="1.17.3"
+
 # logcli (grafana/loki), pinned GitHub release — Loki's command-line query
 # client, the read path of the operate toolbox's log query (`obs-logs` hands
 # its arguments straight to it). 3.5.x line: the Loki release the infra repo's
@@ -161,6 +168,13 @@ export AGE_SHA256_ARM64="57fd79a7ece5fe501f351b9dd51a82fbee1ea8db65a8839db17f5c0
 # arm64 sibling — the get.helm.sh release channel).
 export HELM_SHA256_AMD64="1e4ab49e429626cf6c6958d914248b78c9730803c2751b87627e171dc800e7bb"
 export HELM_SHA256_ARM64="f14e804dfee240f55525b667488fe9adca349e63e00c9af634c0beb1421ac310"
+
+# terraform ${TERRAFORM_VERSION} linux zips. Source: the vendor's own published
+# checksums at the versioned URL
+# (https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_SHA256SUMS,
+# the terraform_1.17.3_linux_amd64.zip and terraform_1.17.3_linux_arm64.zip lines).
+export TERRAFORM_SHA256_AMD64="c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510"
+export TERRAFORM_SHA256_ARM64="f776c79bfd8ab9c2ddef36a2a2c27b8b44f9cd0ab56f7e6ce1e39e5884a985db"
 
 # logcli ${LOGCLI_VERSION} linux zips. Source: the release's own SHA256SUMS
 # at the versioned URL
