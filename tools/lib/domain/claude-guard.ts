@@ -27,6 +27,14 @@ export function optOutPath(env: NodeJS.ProcessEnv, home: string): string {
 
 export const settingsPath = (home: string): string => join(home, ".claude", "settings.json");
 
+/** Claude Code's managed settings file on Linux. Its hooks survive a project's or the user's `disableAllHooks`,
+ *  which the user-level file's hooks do not. It is root-owned, so the step writes it through sudo. The
+ *  override exists so tests can point the step at a scratch file. */
+export function managedSettingsPath(env: NodeJS.ProcessEnv): string {
+  const override = env["DEVENV_CLAUDE_MANAGED_SETTINGS"];
+  return typeof override === "string" && override.startsWith("/") ? override : "/etc/claude-code/managed-settings.json";
+}
+
 /** The command the hook runs: the engine, by absolute path (a hook's working directory is the project's),
  *  quoted so a root with a space still names one path. The `|| exit 2` suffix makes a `node` that is
  *  missing, too old or fails to start a deny: on hosts that fail open on exit 1 or 127 it would
@@ -123,21 +131,22 @@ function canon(v: unknown): string {
 const isSuppressed = (a: unknown): boolean => isObj(a) && Object.keys(a).sort().join() === "commit,pr" && a["commit"] === "" && a["pr"] === "";
 
 /** The settings with the guard installed: one Bash hook group holding the engine command, and
- *  attribution suppressed when the user has not set it. Everything else is carried unchanged. */
-export function installGuard(settings: Obj, command: string): { settings: Obj; changed: boolean } {
+ *  attribution suppressed when the user has not set it (`attribution: false` leaves it alone, as the
+ *  managed file does). Everything else is carried unchanged. */
+export function installGuard(settings: Obj, command: string, options: { attribution?: boolean } = {}): { settings: Obj; changed: boolean } {
   const next = withoutGuard(settings);
   const hooks = isObj(next["hooks"]) ? (next["hooks"] as Obj) : {};
   const list = Array.isArray(hooks["PreToolUse"]) ? (hooks["PreToolUse"] as unknown[]) : [];
   hooks["PreToolUse"] = [...list, { matcher: "Bash", hooks: [{ type: "command", command }] }];
   next["hooks"] = hooks;
-  if (next["attribution"] === undefined) next["attribution"] = { ...ATTRIBUTION };
+  if (options.attribution !== false && next["attribution"] === undefined) next["attribution"] = { ...ATTRIBUTION };
   return { settings: next, changed: canon(next) !== canon(settings) };
 }
 
 /** The settings without the guard's entries, and without the attribution suppression when it is exactly ours. */
-export function removeGuard(settings: Obj): { settings: Obj; changed: boolean } {
+export function removeGuard(settings: Obj, options: { attribution?: boolean } = {}): { settings: Obj; changed: boolean } {
   const next = withoutGuard(settings);
-  if (isSuppressed(next["attribution"])) delete next["attribution"];
+  if (options.attribution !== false && isSuppressed(next["attribution"])) delete next["attribution"];
   return { settings: next, changed: canon(next) !== canon(settings) };
 }
 

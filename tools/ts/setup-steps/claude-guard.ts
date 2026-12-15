@@ -11,9 +11,15 @@
 // Order when installing: verify, canary, then write; a failure stops the step before the file is
 // touched. A settings file that is not a JSON object is never rewritten.
 //
+// The same hook is also written into Claude Code's managed settings (/etc/claude-code/managed-settings.json,
+// through passwordless sudo), because a project's or the user's `disableAllHooks` cannot switch off a managed
+// hook. A failed managed write warns loudly and leaves the user-level hook in place.
+//
 // Idempotent: a converged file is not rewritten.
 
-import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync, mkdirSync, statSync, chmodSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, statSync, chmodSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { guardRoot, toolbox, home } from "./lib.ts";
 import { DescriptorReaderError } from "../../lib/domain/command-descriptors.ts";
@@ -23,6 +29,7 @@ import {
   optOutPath,
   hookCommand,
   installGuard,
+  managedSettingsPath,
   parseSettings,
   guardCommands,
   removeGuard,
@@ -81,18 +88,59 @@ try {
   throw e;
 }
 
-if (!result.changed) {
-  console.log(`claude-guard: ${enabled ? "installed, unchanged" : `off (opt-out file ${optOut} present), nothing to remove`}`);
-  process.exit(0);
+// Write beside the file and rename; a settings file that is a link is written through, never replaced.
+function writeUserFile(): void {
+  const target = existsSync(file) ? realpathSync(file) : file;
+  mkdirSync(dirname(target), { recursive: true });
+  const part = `${target}.${process.pid}.part`;
+  // An existing file keeps its permission bits (a settings file is often 0600); a new one is written as usual.
+  const mode = existsSync(target) ? statSync(target).mode & 0o7777 : undefined;
+  writeFileSync(part, settingsText(result.settings), mode === undefined ? undefined : { mode });
+  if (mode !== undefined) chmodSync(part, mode);
+  renameSync(part, target);
 }
 
-// Write beside the file and rename; a settings file that is a link is written through, never replaced.
-const target = existsSync(file) ? realpathSync(file) : file;
-mkdirSync(dirname(target), { recursive: true });
-const part = `${target}.${process.pid}.part`;
-// An existing file keeps its permission bits (a settings file is often 0600); a new one is written as usual.
-const mode = existsSync(target) ? statSync(target).mode & 0o7777 : undefined;
-writeFileSync(part, settingsText(result.settings), mode === undefined ? undefined : { mode });
-if (mode !== undefined) chmodSync(part, mode);
-renameSync(part, target);
-console.log(enabled ? `claude-guard: installed the guard hook in ${file}` : `claude-guard: off (opt-out file ${optOut} present): removed the guard's entries from ${file}`);
+if (!result.changed) {
+  console.log(`claude-guard: ${enabled ? "installed, unchanged" : `off (opt-out file ${optOut} present), nothing to remove`}`);
+} else {
+  writeUserFile();
+  console.log(enabled ? `claude-guard: installed the guard hook in ${file}` : `claude-guard: off (opt-out file ${optOut} present): removed the guard's entries from ${file}`);
+}
+
+// The managed settings file is the second copy of the hook: it is the one a project's or the user's
+// `disableAllHooks` cannot switch off. It is root-owned, so a write goes through passwordless sudo. A
+// failure here leaves the user-level hook in place, says so loudly, and does not fail the step: the doctor
+// reports the missing layer until it is repaired.
+function writeManaged(target: string, text: string): string | null {
+  const scratch = mkdtempSync(join(tmpdir(), "claude-guard-managed-"));
+  const part = join(scratch, "managed-settings.json");
+  try {
+    writeFileSync(part, text);
+    const direct = spawnSync("install", ["-D", "-m", "644", part, target], { encoding: "utf8" });
+    if (direct.status === 0) return null;
+    const viaSudo = spawnSync("sudo", ["-n", "install", "-D", "-m", "644", part, target], { encoding: "utf8" });
+    return viaSudo.status === 0 ? null : `${(viaSudo.stderr || direct.stderr || "install failed").trim()}`;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+const managed = managedSettingsPath(process.env);
+let managedCurrent: Record<string, unknown>;
+try {
+  managedCurrent = parseSettings(existsSync(managed) ? readFileSync(managed, "utf8") : null);
+} catch (e) {
+  if (e instanceof SettingsError) fail(`${managed}: ${e.message}`);
+  throw e;
+}
+const managedResult = enabled ? installGuard(managedCurrent, hookCommand(root), { attribution: false }) : removeGuard(managedCurrent, { attribution: false });
+if (!managedResult.changed) {
+  console.log(`claude-guard: managed settings ${enabled ? "hold the hook, unchanged" : "hold no guard entry"} (${managed})`);
+} else {
+  const problem = writeManaged(managed, settingsText(managedResult.settings));
+  if (problem === null) {
+    console.log(enabled ? `claude-guard: installed the guard hook in the managed settings ${managed}` : `claude-guard: removed the guard's entries from the managed settings ${managed}`);
+  } else {
+    console.error(`claude-guard: WARNING: could not write the managed settings ${managed}: ${problem}\nclaude-guard: a project's disableAllHooks can switch the user-level hook off until it is written. Needs passwordless sudo; devenv-guard-doctor reports the state.`);
+  }
+}

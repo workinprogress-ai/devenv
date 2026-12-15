@@ -14,7 +14,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { DESCRIPTOR_OUTPUTS, syncOutput } from "./descriptor-outputs.ts";
 import { resolveTier } from "./command-descriptors.ts";
-import { SettingsError, guardCommands, guardMatchers, hookCommand, optOutPath, parseSettings, settingsPath } from "./claude-guard.ts";
+import { SettingsError, guardCommands, guardMatchers, hookCommand, managedSettingsPath, optOutPath, parseSettings, settingsPath } from "./claude-guard.ts";
 import { copilotHome, hookFilePath, ownershipOf } from "./copilot-guard.ts";
 import { runOfflineCanary, type Lane } from "./guard-canary.ts";
 import { scanTree } from "./project-settings-scan.ts";
@@ -82,6 +82,25 @@ export function claudeWiringCheck(ctx: DoctorContext): Check {
   if (commands[0] !== want) return { id: "wiring-claude", ok: false, detail: `the hook runs '${commands[0]}', expected '${want}'`, fix: INSTALL.claude };
   if (matchers[0] !== "Bash") return { id: "wiring-claude", ok: false, detail: `the hook's matcher is ${String(matchers[0])}, expected Bash`, fix: INSTALL.claude };
   return { id: "wiring-claude", ok: true, detail: `installed in ${file}, no opt-out file` };
+}
+
+/** The managed settings copy of the Claude hook, the one a project's `disableAllHooks` cannot switch off. */
+export function managedWiringCheck(ctx: DoctorContext): Check {
+  const id = "wiring-managed";
+  const optedOut = existsSync(optOutPath(ctx.env, ctx.home));
+  const file = managedSettingsPath(ctx.env);
+  let commands: string[];
+  try {
+    commands = guardCommands(parseSettings(existsSync(file) ? readFileSync(file, "utf8") : null));
+  } catch (e) {
+    if (e instanceof SettingsError) return { id, ok: false, detail: e.message, fix: `repair ${file}, then ${INSTALL.claude}` };
+    throw e;
+  }
+  if (optedOut) return commands.length === 0 ? { id, ok: true, detail: "off by choice: opt-out file present and no managed hook" } : { id, ok: false, detail: "the managed hook is installed but the opt-out file is present", fix: INSTALL.claude };
+  if (commands.length === 0) return { id, ok: false, detail: `no guard hook in the managed settings ${file}, so a project's disableAllHooks can switch the guard off`, fix: INSTALL.claude };
+  const want = hookCommand(ctx.root);
+  if (commands.length !== 1 || commands[0] !== want) return { id, ok: false, detail: `the managed hook runs ${commands.map((c) => `'${c}'`).join(", ")}, expected '${want}'`, fix: INSTALL.claude };
+  return { id, ok: true, detail: `installed in ${file}` };
 }
 
 /** The Copilot CLI lane: the guard's own hook file against the opt-out file. */
@@ -179,7 +198,7 @@ export function liveCheck(lane: Lane, required = true): Check {
 /** Layers 1 and 2, and layer 3 when asked for: every lane whose host is installed, or just `live` when it names a lane.
  *  When no lane's host could be run at all, that is a failure: a live check that checked nothing proves nothing. */
 export function diagnose(ctx: DoctorContext, live: boolean | Lane): Check[] {
-  const checks = [scriptCheck(ctx), claudeWiringCheck(ctx), copilotWiringCheck(ctx), snapshotCheck(ctx), grantsCheck(ctx), projectSettingsCheck(ctx)];
+  const checks = [scriptCheck(ctx), claudeWiringCheck(ctx), managedWiringCheck(ctx), copilotWiringCheck(ctx), snapshotCheck(ctx), grantsCheck(ctx), projectSettingsCheck(ctx)];
   if (live === false) return checks;
   const named = live !== true;
   const lives = (named ? [live] : [...LANES]).map((lane) => liveCheck(lane, named));

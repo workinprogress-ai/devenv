@@ -350,6 +350,7 @@ describe("setup claude-guard copilot-guard (default-on)", () => {
       DEVENV_TOOLBOX_ROOT: REPO_ROOT,
       DEVENV_ROOT: join(dir, "devenv-root"),
       DEVENV_TIER_SNAPSHOT: snapshot,
+      DEVENV_CLAUDE_MANAGED_SETTINGS: join(dir, "managed-settings.json"),
     };
     const gen = spawnSync(process.execPath, [join(REPO_ROOT, "tools", "internal", "devenv-generate-descriptor-outputs.ts"), "--write", "--only", "tier-snapshot"], { encoding: "utf8", env });
     expect(gen.status).toBe(0);

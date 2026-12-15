@@ -522,8 +522,10 @@ to switch it on.
   `attribution` themselves. It owns nothing else in the file: other hooks, other events and
   other keys are carried unchanged, and a re-run replaces the guard's own entry instead of
   adding a second. A settings file that is not a JSON object is never rewritten. A settings
-  file that is a link is written through.
-- **Uninstalling** is `devenv-guard-ctl --disable`: it removes only the guard's own hook entry (and
+  file that is a link is written through. The same hook (no attribution setting) is also
+  merged into the managed settings file `/etc/claude-code/managed-settings.json` through
+  passwordless sudo, because only a managed hook survives a project's `disableAllHooks`.
+- **Uninstalling** is `devenv-guard-ctl --disable`: it removes only the guard's own hook entry from both files (and
   the attribution setting when it is exactly the empty one it wrote: a user's own empty
   `attribution` is indistinguishable from it and is removed too). A rebuilt container or lost
   home has no opt-out file, so the next setup run installs the guard again.
@@ -535,7 +537,7 @@ to switch it on.
   against a canary snapshot, once in each lane's dialect (it refuses a prohibited command in
   the form that host reads, allows an ordinary one, refuses input that is not JSON, and refuses
   everything when the snapshot is missing). The wiring check compares each lane's hook
-  (`wiring-claude`, `wiring-copilot`) with the opt-out file (a missing hook is a failure unless
+  (`wiring-claude`, `wiring-managed`, `wiring-copilot`) with the opt-out file (a missing hook is a failure unless
   the file exists, which is reported as off by choice), checks the snapshot and whether it is
   stale against the descriptors (with the command that regenerates it), lists the grants in
   force with their time left, and reports any project settings file under the workspace that
@@ -793,13 +795,16 @@ folder is trusted: `--allow-all-tools`, `--allow-all` and `--yolo` do not trust 
 inherits down the tree (a trusted workspace trusts every clone beneath it), and
 `COPILOT_ALLOW_ALL=true` trusts the working directory, so that variable must never be set in
 this container. The documented lock on both hosts is a managed policy or managed-settings
-file, which this container does not provide. On Claude Code 2.1.346 a hook placed in
-`/etc/claude-code/managed-settings.json` kept firing under a project, a local and a
-user-scope `disableAllHooks`, and under `allowManagedHooksOnly` (which also silences every
-user and project hook); that was measured with a scratch hook through `claude -p`. It is
-not adopted here: the file needs root at image build or bootstrap, whether the VS Code
-extension reads it and whether an interactive session does are unconfirmed, and it does not
-hold against an agent that has `sudo`, which this container's user does.
+file. On Claude Code 2.1.346 a hook placed in `/etc/claude-code/managed-settings.json` kept
+firing under a project, a local and a user-scope `disableAllHooks`, and under
+`allowManagedHooksOnly` (which also silences every user and project hook); that was measured
+with a scratch hook through `claude -p`. The `claude-guard` step therefore writes the same
+hook into that file too, through passwordless sudo (a failed write warns and leaves the
+user-level hook in place; `devenv-guard-doctor` reports it as `wiring-managed`). The managed
+file is the CLI's lock only: whether the VS Code extension reads it and whether an
+interactive session does are unconfirmed, and it does not hold against an agent that has
+`sudo`, which this container's user does. `allowManagedHooksOnly` is not set, since it would
+silence every legitimate user and project hook. The Copilot CLI has no managed-file lane here.
 
 What the workspace does about it:
 
@@ -820,7 +825,7 @@ What stays open: a repository cloned by hand or with raw `git clone`, a settings
 local edit or commit, and branches other than the one checked out or fetched as the update
 tip (a later checkout can bring a file in). Whether an interactive session on a fresh clone
 runs project hooks before the trust dialog (Claude lane), whether the Copilot CLI honours a
-repository's `disabledHooks`, and how a managed policy would be delivered here are not
+repository's `disabledHooks`, and how a managed policy would be delivered to the Copilot CLI here are not
 confirmed. Instruction files (`AGENTS.md`, `.github/copilot-instructions.md`, skill
 descriptions) are read before trust, but they are prompt text and cannot switch a hook off.
 

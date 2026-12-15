@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { addGrant, grantsPath } from "../../guard/grants.ts";
 
+import { hookCommand } from "../../lib/domain/claude-guard.ts";
 const REPO = join(import.meta.dirname, "..", "..", "..");
 const TOOL = join(REPO, "tools", "ts", "devenv-guard-doctor.ts");
 const STEPS = ["claude-guard.ts", "copilot-guard.ts"].map((f) => join(REPO, "tools", "ts", "setup-steps", f));
@@ -31,6 +32,7 @@ function world(): { env: NodeJS.ProcessEnv; home: string; optOut: string; snapsh
     DEVENV_TOOLBOX_ROOT: REPO,
     DEVENV_ROOT: join(dir, "root"),
     DEVENV_TIER_SNAPSHOT: snapshot,
+    DEVENV_CLAUDE_MANAGED_SETTINGS: join(dir, "managed-settings.json"),
   };
   expect(spawnSync(process.execPath, [GENERATOR, "--write", "--only", "tier-snapshot"], { env, encoding: "utf8" }).status).toBe(0);
   return { env, home, optOut: join(home, ".config", "devenv", "guard-disabled"), snapshot, state };
@@ -330,5 +332,18 @@ describe("devenv-guard-doctor: --live, with stub hosts", () => {
     const r = doctor(withHosts({ claude: "gh version 2.40.0", copilot: "gh version 2.40.0" }, w));
     expect(r.out).not.toMatch(/live/);
     expect(r.status).toBe(0);
+  });
+});
+
+describe("devenv-guard-doctor: the managed settings copy of the Claude hook", () => {
+  it("fails with the repair while the managed file holds no hook, and passes once it does", () => {
+    const w = world();
+    const before = doctor(w.env);
+    expect(before.out).toMatch(/FAIL\s+wiring-managed/);
+    expect(before.out).toMatch(/disableAllHooks/);
+    const managed = w.env["DEVENV_CLAUDE_MANAGED_SETTINGS"] as string;
+    writeFileSync(managed, JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: hookCommand(REPO) }] }] } }));
+    const after = doctor(w.env);
+    expect(after.out).toMatch(/ok\s+wiring-managed/);
   });
 });

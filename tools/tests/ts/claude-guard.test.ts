@@ -221,9 +221,11 @@ describe("claude-guard: the setup step as a process", () => {
       DEVENV_TOOLBOX_ROOT: REPO,
       DEVENV_ROOT: repos,
       DEVENV_TIER_SNAPSHOT: snapshot,
+      DEVENV_CLAUDE_MANAGED_SETTINGS: join(dir, "managed", "managed-settings.json"),
     };
     return { env, home, optOut: join(home, ".config", "devenv", "guard-disabled"), settings: join(home, ".claude", "settings.json"), snapshot };
   }
+  const managedOf = (env: NodeJS.ProcessEnv): string => env["DEVENV_CLAUDE_MANAGED_SETTINGS"] as string;
   const run = (env: NodeJS.ProcessEnv): { status: number | null; out: string } => {
     const r = spawnSync(process.execPath, [STEP], { encoding: "utf8", env });
     return { status: r.status, out: `${r.stdout}${r.stderr}` };
@@ -397,6 +399,40 @@ describe("claude-guard: the setup step as a process", () => {
     symlinkSync(real, w.settings);
     expect(run(w.env).status).toBe(0);
     expect(guardCommands(JSON.parse(readFileSync(real, "utf8")))).toHaveLength(1);
+  });
+
+  it("also puts the hook in the managed settings, keeps what is there, adds no attribution, and removes only its own entry on opt-out", () => {
+    const w = world();
+    freshSnapshot(w.env);
+    const managed = managedOf(w.env);
+    mkdirSync(join(managed, ".."), { recursive: true });
+    writeFileSync(managed, JSON.stringify({ permissions: { deny: ["x"] } }));
+    expect(run(w.env).status).toBe(0);
+    const on = JSON.parse(readFileSync(managed, "utf8")) as Record<string, unknown>;
+    expect(on["permissions"]).toEqual({ deny: ["x"] });
+    expect(on["attribution"]).toBeUndefined();
+    expect(guardCommands(on)).toEqual([hookCommand(REPO)]);
+    const again = run(w.env);
+    expect(again.status).toBe(0);
+    expect(again.out).toMatch(/managed settings hold the hook, unchanged/);
+    mkdirSync(join(w.optOut, ".."), { recursive: true });
+    writeFileSync(w.optOut, "");
+    expect(run(w.env).status).toBe(0);
+    const off = JSON.parse(readFileSync(managed, "utf8")) as Record<string, unknown>;
+    expect(guardCommands(off)).toEqual([]);
+    expect(off["permissions"]).toEqual({ deny: ["x"] });
+  });
+
+  it("refuses to rewrite a managed settings file that is not a JSON object, and says which file", () => {
+    const w = world();
+    freshSnapshot(w.env);
+    const managed = managedOf(w.env);
+    mkdirSync(join(managed, ".."), { recursive: true });
+    writeFileSync(managed, "{ nope");
+    const r = run(w.env);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain(managed);
+    expect(readFileSync(managed, "utf8")).toBe("{ nope");
   });
 
   it("never touches the real home: every path it used is under the temp home", () => {
