@@ -140,6 +140,7 @@ this section alone.>
   - Files: `<workspace-root-relative/path/File.cs>`
   - owner: AI
   - depends on <N.N> (omit if none)
+  - guard: <grant | user-run `<command>`> (only when the command guard refuses a command the task runs and no route covers it)
   - Additional context: <Task-specific nuance, edge case, or execution note. Keep this directly under the task.>
 
 - [ ] **1.2 [M] <Task title>**

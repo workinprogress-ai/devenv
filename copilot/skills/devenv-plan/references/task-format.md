@@ -7,6 +7,7 @@
   - Files: `workspace-root-relative/path/File.cs`, `workspace-root-relative/path/FileTests.cs`
   - decision: <the choice to make, and why it's non-obvious> (only if applicable)
   - owner: User | AI  (omit when either party can take it — that's the default)
+  - guard: grant | user-run `<command>` (only if the command guard refuses it)
   - commit: `<suggested conventional subject>` (unit: N.M–N.M) (only if applicable)
   - depends on N.N (only if applicable)
   - Additional context: <task-specific nuance, edge case, or execution note>
@@ -99,6 +100,21 @@ Rules:
 - Discovery-oriented Phase 1 tasks usually default to `AI` when they are read-only or mechanical (coverage inventory, seam tracing, fixture setup). Do not force `AI` when domain judgment is required.
 - `User` tasks are surfaced by pair-programming when proposing the task split; the AI will not unilaterally take them.
 - Pair-programming and delegation both respect this annotation when proposing splits.
+
+### `guard:` bullet
+
+Add a `guard:` bullet when a task runs a command the command guard refuses to agents and the tier oracle (`command-tier NAME -- ARGS`) says no route covers it:
+
+```
+- guard: grant `kubectl patch deployment x -p '{}'`
+- guard: user-run `helm upgrade r chart` (also `owner: User`)
+```
+
+- `grant` — the command is grantable: the executor asks the user for a grant before the task and stops until the user gives it.
+- `user-run` — the command is not grantable, or is restricted to another skill: the task is the user's (`owner: User`) and the user runs the command.
+- A prohibited command **with a route** takes no mark: the task uses the route.
+- The mark is derived from the oracle at planning time, one `command-tier` call per command, never from a remembered list; re-resolve it if the plan is refined later.
+- The mark is a planned stop. It never suggests disabling or weakening the guard, and it never says how a grant is made.
 
 ### `commit:` bullet
 

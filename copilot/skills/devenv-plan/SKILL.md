@@ -318,6 +318,17 @@ before `## Phases` as a table: one row per phase with anchor-linked name, the pl
 - Every AC mention outside the checklist must be a link to the specific AC anchor (`[AC-N](#ac-N)`), not plain text.
 - These criteria are formally reviewed and checked off as the final task in the Cleanup phase.
 
+### 5a. Guard moments (tier oracle)
+
+The command guard refuses some commands to agents, so a task that runs one will meet a denial at execution unless the plan says how. While drafting, for each command a task will run (a workspace tool, or a verb of `kubectl`, `helm`, `terraform`, `git` and the like), resolve it with `command-tier NAME -- ARGS` (read-only; one call per command, never a copied tier list) and act on the answer:
+
+- **prohibited, with a route** — the task uses the route instead of the raw command; no mark.
+- **prohibited, no route, grantable** — mark the task `guard: grant` and name the command: the executor asks the user for a grant before the task and stops until it is given.
+- **prohibited, not grantable** (or **restricted** to skills that are not the executor) — mark the task `guard: user-run` and give it `owner: User`: the user runs that command and the plan continues after.
+- **read-only, mutating, destructive** — no mark; the guard allows them, and the tool's own confirmation is the tool's business.
+
+The mark is a planned stop, never a way around the guard: it never suggests disabling or weakening the guard, and it asks the user for a grant only through the plan's task, not by naming how a grant is made. See the `guard:` bullet in [task-format.md](./references/task-format.md).
+
 ### 6. Iterate until approved
 
 Show the draft in chat. Revise based on feedback. **Do not write the file yet.**

@@ -502,6 +502,10 @@ The same pre-task check covers ownership. A task with `owner: User`, or a `Resea
 - Continue with later tasks only if none `depends on` the handed-back task; otherwise end the run at that point with the hand-back as the stop trigger.
 - `owner: AI`, or no `owner:` bullet, proceeds normally.
 
+### Per-task guard-moment gate (required)
+
+A task carrying a `guard:` bullet is a planned stop, not a surprise denial. `guard: grant` — before the task, ask the user for a grant of the named command and wait; do not attempt the command first to provoke the denial, and do not tick the task until it is done. `guard: user-run` — the task is the user's (it carries `owner: User`): hand over the exact command and wait. A denial at any other point is handled as a denial: ask the user, or report the gap; never suggest turning the guard off. Under `unattended`, a guard moment is a hard stop like `owner: User`.
+
 ### Task progress pings
 
 One line per task. No response required.
