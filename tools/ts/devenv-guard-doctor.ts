@@ -25,7 +25,9 @@ lane and the Copilot CLI lane are checked alike.
               \${COPILOT_HOME:-~/.copilot}/hooks) against the opt-out file; then the tier snapshot
               (and whether it is stale against the descriptors, with the command that
               regenerates it), the grants in force with their expiry, and any project
-              settings file under the workspace that sets disableAllHooks
+              settings file under the workspace that sets disableAllHooks; then, as warnings
+              that never fail the run, whether the toolbox's read-only trees are locked and
+              whether any locked file differs from its git HEAD
   3. live     with --live: one real host call per lane that tries a prohibited command and must
               be refused. It starts the host and needs your login; run it yourself. A lane whose
               host is not installed is reported as skipped; with --lane it is a failure.

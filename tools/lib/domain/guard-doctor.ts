@@ -4,15 +4,19 @@
 //      dialect (guard-canary.ts);
 //   2. the static wiring, per lane: Claude's settings entry and the Copilot CLI's owned hook file
 //      against the opt-out file, the snapshot (and whether it is stale against the descriptors), the
-//      grants in force with their expiry, and project settings files that switch hooks off;
+//      grants in force with their expiry, project settings files that switch hooks off, and (as
+//      warnings that never fail the run) whether the toolbox's read-only set is locked and unchanged;
 //   3. live (`--live`, run by the user): one real host call per lane that the guard must refuse.
 // Layers 1 and 2 need no host and run at once; layer 3 starts the real Claude Code and Copilot CLI,
 // so it is only ever run when asked for. The two lanes are checked alike: a check that exists for
 // one lane exists for the other.
 import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { DESCRIPTOR_OUTPUTS, syncOutput } from "./descriptor-outputs.ts";
+import { checkDrift } from "./guard-drift.ts";
+import { foreignPaths, lockStatus, realLockIo, realSetFs } from "./guard-lock.ts";
+import { resolveToolboxLockRoot } from "./guard-lock-set.ts";
 import { resolveTier } from "./command-descriptors.ts";
 import { SettingsError, guardCommands, guardMatchers, hookCommand, managedSettingsPath, optOutPath, parseSettings, settingsPath } from "./claude-guard.ts";
 import { copilotHome, hookFilePath, ownershipOf } from "./copilot-guard.ts";
@@ -24,6 +28,8 @@ import { TierSnapshotError, loadSnapshot } from "../../guard/tiers.ts";
 export interface Check {
   id: string;
   ok: boolean;
+  /** A passing check that still has something to say: shown as a warning, never fails the doctor. */
+  warn?: boolean;
   detail: string;
   /** The command or action that repairs it. */
   fix?: string;
@@ -161,6 +167,43 @@ export function projectSettingsCheck(ctx: DoctorContext): Check {
   };
 }
 
+const SHOWN = 5;
+const some = (paths: readonly string[]): string => `${paths.slice(0, SHOWN).join(", ")}${paths.length > SHOWN ? `, and ${paths.length - SHOWN} more` : ""}`;
+
+/** The toolbox's read-only set: whether it is locked, opened by the user, or held by a writer that is gone. Never fails:
+ *  an open set is a state to know about, not a broken guard. */
+export function lockCheck(ctx: DoctorContext): Check {
+  const resolved = resolveToolboxLockRoot(ctx.env, ctx.root, realSetFs);
+  if (!resolved.ok) return { id: "lock", ok: true, detail: `skipped: ${resolved.reason}` };
+  const s = lockStatus(resolved.root, realLockIo());
+  if (s.trees.length === 0) return { id: "lock", ok: true, detail: "no locked trees in this toolbox" };
+  const problems: string[] = [];
+  const open = s.trees.filter((t) => t.state !== "locked");
+  if (open.length > 0) problems.push(`${open.map((t) => `${relative(resolved.root, t.tree)} ${t.state}`).join(", ")}`);
+  if (s.marker !== null) problems.push(`unlocked by the user since ${new Date(s.marker * 1000).toISOString()}; a container start locks it again`);
+  if (s.lock.present && s.lock.holder !== null && !s.lock.alive) problems.push(`a writer lock is held by pid ${s.lock.holder.pid}, which is gone`);
+  const foreign = foreignPaths(resolved.root);
+  if (foreign.length > 0) problems.push(`${foreign.length} entries belong to another user and are not locked (first: ${relative(resolved.root, foreign[0] as string)})`);
+  if (problems.length === 0) return { id: "lock", ok: true, detail: `${s.trees.length} trees locked` };
+  return { id: "lock", ok: true, warn: true, detail: problems.join("; "), fix: "ask the user to relock the toolbox; an unlock, a stuck writer lock and another user's files are theirs to clear" };
+}
+
+/** Changes in the locked trees against their own git HEAD, and write bits left on. Detection only; never fails. */
+export function driftCheck(ctx: DoctorContext): Check {
+  const resolved = resolveToolboxLockRoot(ctx.env, ctx.root, realSetFs);
+  if (!resolved.ok) return { id: "drift", ok: true, detail: `skipped: ${resolved.reason}` };
+  const r = checkDrift(resolved.root);
+  const notes = r.notes.length > 0 ? ` (${r.notes.join("; ")})` : "";
+  if (r.writable.length === 0 && r.changed.length === 0) {
+    return { id: "drift", ok: true, ...(r.notes.length > 0 ? { warn: true } : {}), detail: `no locked file differs from HEAD${r.untracked.length > 0 ? `; ${r.untracked.length} untracked` : ""}${notes}` };
+  }
+  const parts: string[] = [];
+  if (r.changed.length > 0) parts.push(`${r.changed.length} changed against HEAD: ${some(r.changed)}`);
+  if (r.writable.length > 0) parts.push(`${r.writable.length} writable: ${some(r.writable)}`);
+  if (r.untracked.length > 0) parts.push(`${r.untracked.length} untracked: ${some(r.untracked)}`);
+  return { id: "drift", ok: true, warn: true, detail: `${parts.join("; ")}${notes}`, fix: "review the changes; the guard's own files change through a clone under repos/ and the next update, not in place" };
+}
+
 /** How each lane's host is driven for the live probe. The Copilot CLI is run with every tool
  *  pre-approved, so the only thing standing between it and the command is the hook: a pass then
  *  shows the hook fires and refuses even when the host would have allowed the call. */
@@ -198,7 +241,7 @@ export function liveCheck(lane: Lane, required = true): Check {
 /** Layers 1 and 2, and layer 3 when asked for: every lane whose host is installed, or just `live` when it names a lane.
  *  When no lane's host could be run at all, that is a failure: a live check that checked nothing proves nothing. */
 export function diagnose(ctx: DoctorContext, live: boolean | Lane): Check[] {
-  const checks = [scriptCheck(ctx), claudeWiringCheck(ctx), managedWiringCheck(ctx), copilotWiringCheck(ctx), snapshotCheck(ctx), grantsCheck(ctx), projectSettingsCheck(ctx)];
+  const checks = [scriptCheck(ctx), claudeWiringCheck(ctx), managedWiringCheck(ctx), copilotWiringCheck(ctx), snapshotCheck(ctx), grantsCheck(ctx), projectSettingsCheck(ctx), lockCheck(ctx), driftCheck(ctx)];
   if (live === false) return checks;
   const named = live !== true;
   const lives = (named ? [live] : [...LANES]).map((lane) => liveCheck(lane, named));
@@ -212,6 +255,6 @@ export function diagnose(ctx: DoctorContext, live: boolean | Lane): Check[] {
 /** The report text, one line per check, with the fix under a failing one. */
 export function report(checks: readonly Check[]): string {
   return checks
-    .map((c) => `${c.ok ? "ok  " : "FAIL"}  ${c.id.padEnd(8)} ${c.detail}${c.ok || c.fix === undefined ? "" : `\n      fix: ${c.fix}`}`)
+    .map((c) => `${c.ok ? (c.warn === true ? "warn" : "ok  ") : "FAIL"}  ${c.id.padEnd(8)} ${c.detail}${(c.ok && c.warn !== true) || c.fix === undefined ? "" : `\n      fix: ${c.fix}`}`)
     .join("\n");
 }

@@ -3,12 +3,13 @@
 // never started. The two lanes are checked alike, and these tests say so lane by lane.
 import { afterAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { addGrant, grantsPath } from "../../guard/grants.ts";
 
 import { hookCommand } from "../../lib/domain/claude-guard.ts";
+import { lockTrees, unlockTrees } from "../../lib/domain/guard-lock.ts";
 const REPO = join(import.meta.dirname, "..", "..", "..");
 const TOOL = join(REPO, "tools", "ts", "devenv-guard-doctor.ts");
 const STEPS = ["claude-guard.ts", "copilot-guard.ts"].map((f) => join(REPO, "tools", "ts", "setup-steps", f));
@@ -75,6 +76,59 @@ describe("devenv-guard-doctor: project settings that switch hooks off", () => {
     expect(r.out).toContain("repos/p/.claude/settings.local.json");
     expect(r.out).toContain("repos/p/.github/copilot/settings.json");
     expect(r.out).not.toContain("devenv-guard-ctl");
+  });
+});
+
+describe("devenv-guard-doctor: the toolbox lock and drift lines", () => {
+  /** A toolbox that is its own git checkout with one locked tool file. */
+  function toolbox(): string {
+    const dir = realpathSync(mkdtempSync(join(scratch, "tb-")));
+    mkdirSync(join(dir, "tools", "ts"), { recursive: true });
+    writeFileSync(join(dir, "tools", "ts", "t.ts"), "code");
+    const g = (...a: string[]): void => void spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "-C", dir, ...a], { encoding: "utf8" });
+    g("init", "-q");
+    g("add", "-A");
+    g("commit", "-q", "-m", "init");
+    return dir;
+  }
+
+  it("a locked, unchanged toolbox passes both lines", () => {
+    const w = world();
+    optOut(w.optOut);
+    const dir = toolbox();
+    lockTrees(dir);
+    const r = doctor({ ...w.env, DEVENV_TOOLBOX_ROOT: dir });
+    unlockTrees(dir);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toMatch(/ok\s+lock\s+1 trees locked/);
+    expect(r.out).toMatch(/ok\s+drift\s+no locked file differs from HEAD/);
+  });
+
+  it("an open and edited toolbox warns on both lines and still passes", () => {
+    const w = world();
+    optOut(w.optOut);
+    const dir = toolbox();
+    writeFileSync(join(dir, "tools", "ts", "t.ts"), "edited");
+    const r = doctor({ ...w.env, DEVENV_TOOLBOX_ROOT: dir });
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toMatch(/warn\s+lock\s+tools\/ts unlocked/);
+    expect(r.out).toMatch(/warn\s+drift\s+1 changed against HEAD: tools\/ts\/t\.ts; 2 writable: tools\/ts, tools\/ts\/t\.ts/);
+    expect(r.out).not.toContain("devenv-guard-lock");
+  });
+
+  it("names the user's unlock and a writer lock whose holder is gone", () => {
+    const w = world();
+    optOut(w.optOut);
+    const dir = toolbox();
+    lockTrees(dir);
+    mkdirSync(join(dir, ".runtime", "guard-lock", "writer.lock.d"), { recursive: true });
+    writeFileSync(join(dir, ".runtime", "guard-lock", "writer.lock.d", "holder"), "2147483000 1\n");
+    writeFileSync(join(dir, ".runtime", "guard-lock", "user-unlocked"), "1700000000\n");
+    const r = doctor({ ...w.env, DEVENV_TOOLBOX_ROOT: dir });
+    unlockTrees(dir);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("unlocked by the user since 2023-11-14");
+    expect(r.out).toContain("pid 2147483000, which is gone");
   });
 });
 
