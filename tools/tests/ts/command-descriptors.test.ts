@@ -40,6 +40,7 @@ const NON_COMMAND_DIRS = new Set([
   "guard",
   "internal",
   "lib",
+  "node_modules",
   "other",
   "templates",
   "tests",

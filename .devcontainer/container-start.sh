@@ -112,9 +112,7 @@ run_bootstrap() {
     
     echo "Lock acquired, running bootstrap..."
     
-    # Run bootstrap
-    sed -i 's/\r$//' "$toolbox_root/.devcontainer/bootstrap.sh"
-    chmod +x "$toolbox_root/.devcontainer/bootstrap.sh"
+    # Run bootstrap (git keeps it executable and, through .gitattributes, LF-only, so it is run as it is checked out)
     # bootstrap.sh takes the same lock for its other entry paths; tell it this
     # run already holds it so it does not wait on its own parent. The child runs
     # without the lock descriptors so nothing it starts in the background can

@@ -9,7 +9,7 @@
 //   user-unlocked    the time of the user's own unlock (epoch seconds); while it exists, writers leave the set open
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { IMPORT_DIRS, lockSet, type LockRoot, type LockRootFs, type LockSetFs } from "./guard-lock-set.ts";
+import { IMPORT_DIRS, lockPlan, lockSet, type LockPlanFs, type LockRoot, type LockRootFs } from "./guard-lock-set.ts";
 
 /** Environment variable carrying the nesting token of the writer that holds the lock. */
 export const HELD_ENV = "DEVENV_GUARD_LOCK_HELD";
@@ -21,11 +21,20 @@ export const WRITER_WAIT_MS = 130_000;
 export const STARTUP_WAIT_MS = 60_000;
 
 /** The real file system the set and the root resolution read. */
-export const realSetFs: LockSetFs & LockRootFs = {
+export const realSetFs: LockPlanFs & LockRootFs = {
   listDirs(dir) {
     try {
       return readdirSync(dir, { withFileTypes: true })
         .filter((e) => e.isDirectory())
+        .map((e) => e.name);
+    } catch {
+      return [];
+    }
+  },
+  listFiles(dir) {
+    try {
+      return readdirSync(dir, { withFileTypes: true })
+        .filter((e) => e.isFile())
         .map((e) => e.name);
     } catch {
       return [];
@@ -65,10 +74,18 @@ function ownsEntry(uid: number | null, entryUid: number): boolean {
   return uid === null || uid === 0 || uid === entryUid;
 }
 
-/** Apply fn to the mode of every file and directory in every locked tree. Symbolic links are never followed or changed. */
-function walkSet(root: string, visit: (path: string, mode: number, uid: number) => void, failed: string[]): void {
+/**
+ * Visit every entry the lock plan covers: each file and directory in every locked tree (minus the excepted paths,
+ * which are neither visited nor entered), then the shallow entries (the root directory and its files) one by one.
+ * `group` names the tree an entry belongs to; the shallow entries share the root as their group. Symbolic links
+ * are never followed or changed.
+ */
+function walkPlan(root: string, visit: (path: string, mode: number, uid: number, group: string) => void, failed: string[]): void {
+  const plan = lockPlan(root, realSetFs);
+  const skipped = new Set(plan.exceptions);
   const importRoots = IMPORT_DIRS.map((name) => join(root, "copilot", name));
-  const walk = (path: string, isImportRoot: boolean): void => {
+  const walk = (path: string, isImportRoot: boolean, group: string): void => {
+    if (skipped.has(path)) return;
     let st;
     try {
       st = lstatSync(path);
@@ -76,7 +93,7 @@ function walkSet(root: string, visit: (path: string, mode: number, uid: number) 
       return;
     }
     if (st.isSymbolicLink()) return;
-    visit(path, st.mode, st.uid);
+    visit(path, st.mode, st.uid, group);
     if (!st.isDirectory()) return;
     let names: string[];
     try {
@@ -88,16 +105,25 @@ function walkSet(root: string, visit: (path: string, mode: number, uid: number) 
     for (const name of names) {
       // An import is its own git checkout and writes its own metadata, so its .git stays out of the set.
       if (isImportRoot && name === ".git") continue;
-      walk(join(path, name), false);
+      walk(join(path, name), false, group);
     }
   };
-  for (const tree of lockSet(root, realSetFs)) walk(tree, importRoots.includes(tree));
+  for (const tree of plan.trees) walk(tree, importRoots.includes(tree), tree);
+  for (const path of plan.shallow) {
+    let st;
+    try {
+      st = lstatSync(path);
+    } catch {
+      continue;
+    }
+    if (!st.isSymbolicLink()) visit(path, st.mode, st.uid, root);
+  }
 }
 
 function apply(root: string, mode: ModeFn): Tally {
   const uid = typeof process.getuid === "function" ? process.getuid() : null;
   const tally: Tally = { changed: 0, foreign: [], failed: [] };
-  walkSet(
+  walkPlan(
     root,
     (path, current, entryUid) => {
       if (!ownsEntry(uid, entryUid)) {
@@ -132,7 +158,7 @@ export function unlockTrees(root: string): Tally {
 export function writablePaths(root: string): string[] {
   const uid = typeof process.getuid === "function" ? process.getuid() : null;
   const found: string[] = [];
-  walkSet(
+  walkPlan(
     root,
     (path, mode, entryUid) => {
       if (ownsEntry(uid, entryUid) && (mode & 0o222) !== 0) found.push(path);
@@ -146,7 +172,7 @@ export function writablePaths(root: string): string[] {
 export function foreignPaths(root: string): string[] {
   const uid = typeof process.getuid === "function" ? process.getuid() : null;
   const found: string[] = [];
-  walkSet(
+  walkPlan(
     root,
     (path, _mode, entryUid) => {
       if (!ownsEntry(uid, entryUid)) found.push(path);
@@ -158,40 +184,27 @@ export function foreignPaths(root: string): string[] {
 
 export type TreeState = "locked" | "unlocked" | "mixed";
 
-/** Per-tree state: locked when no entry has a write bit, unlocked when every owned entry has the owner write bit. */
+/**
+ * Per-tree state: locked when no entry has a write bit, unlocked when every owned entry has the owner write bit.
+ * The root directory and its own files are reported as one more group, named by the root path, after the trees.
+ */
 export function treeStatus(root: string): { tree: string; state: TreeState }[] {
   const uid = typeof process.getuid === "function" ? process.getuid() : null;
-  return lockSet(root, realSetFs).map((tree) => {
-    let writable = 0;
-    let total = 0;
-    const importRoots = IMPORT_DIRS.map((name) => join(root, "copilot", name));
-    const walk = (path: string, isImportRoot: boolean): void => {
-      let st;
-      try {
-        st = lstatSync(path);
-      } catch {
-        return;
-      }
-      if (st.isSymbolicLink()) return;
-      if (ownsEntry(uid, st.uid)) {
-        total++;
-        if ((st.mode & 0o200) !== 0) writable++;
-      }
-      if (!st.isDirectory()) return;
-      let names: string[] = [];
-      try {
-        names = readdirSync(path);
-      } catch {
-        return;
-      }
-      for (const name of names) {
-        if (isImportRoot && name === ".git") continue;
-        walk(join(path, name), false);
-      }
-    };
-    walk(tree, importRoots.includes(tree));
-    return { tree, state: writable === 0 ? "locked" : writable === total ? "unlocked" : "mixed" };
-  });
+  const plan = lockPlan(root, realSetFs);
+  const counts = new Map<string, { writable: number; total: number }>();
+  for (const group of [...plan.trees, root]) counts.set(group, { writable: 0, total: 0 });
+  walkPlan(
+    root,
+    (_path, mode, entryUid, group) => {
+      if (!ownsEntry(uid, entryUid)) return;
+      const c = counts.get(group);
+      if (c === undefined) return;
+      c.total++;
+      if ((mode & 0o200) !== 0) c.writable++;
+    },
+    [],
+  );
+  return [...counts].map(([tree, c]) => ({ tree, state: c.writable === 0 ? "locked" : c.writable === c.total ? "unlocked" : "mixed" }));
 }
 
 /** What the lock operations need from the process and the clock; replaced in tests. */

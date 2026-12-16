@@ -242,11 +242,6 @@ load_version_info() {
     fi
 }
 
-# Create the install scratch directory
-prepare_install_directories() {
-    mkdir -p "$devenv/.installs"
-}
-
 # Install yq (mikefarah version) for YAML processing — a verified-download
 # GitHub release binary (pre-node; its verified-download helper lives here).
 install_yq() {
@@ -477,7 +472,6 @@ run_bootstrap_tasks() {
         load_version_info
         load_config
         require_provider_token
-        prepare_install_directories
         reset_bashrc_to_original
         install_yq
         run_setup_first_run
@@ -516,7 +510,6 @@ run_update_tasks() {
         load_version_info
         load_config
         require_provider_token
-        prepare_install_directories
         install_yq
         run_setup_first_run
         record_bootstrap_run_time

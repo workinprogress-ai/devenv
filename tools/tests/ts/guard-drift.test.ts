@@ -37,6 +37,7 @@ beforeEach(() => {
     "tools/cache/c.json": "{}",
     "copilot/skills/s/SKILL.md": "skill",
   });
+  mkdirSync(join(root, ".runtime"), { recursive: true });
   lockTrees(root);
 });
 
@@ -82,11 +83,23 @@ describe("checkDrift", () => {
     unlockTrees(root);
     put(join(root, "tools", "guard", "tiers.json"), "{}");
     put(join(root, "tools", "cache", "c.json"), "changed");
-    put(join(root, "README.md"));
+    put(join(root, "playground", "notes.md"));
     lockTrees(root);
     const r = checkDrift(root);
     expect(r.changed).toEqual([]);
     expect(r.untracked).toEqual([]);
+  });
+
+  it("covers the root's own files: a changed or new one is reported, and the unlocked root is listed as writable", () => {
+    unlockTrees(root);
+    put(join(root, ".gitignore"), "changed\n");
+    put(join(root, "NEW.md"));
+    expect(checkDrift(root).writable).toContain(".");
+    lockTrees(root);
+    const r = checkDrift(root);
+    expect(r.changed).toEqual([".gitignore"]);
+    expect(r.untracked).toEqual(["NEW.md"]);
+    expect(r.writable).toEqual([]);
   });
 
   it("takes a path with glob characters literally", () => {

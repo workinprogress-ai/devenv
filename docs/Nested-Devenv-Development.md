@@ -18,6 +18,68 @@ repo-get devenv   # clone devenv into repos/devenv/ like any other repo
 cd repos/devenv
 ```
 
+## What the running environment keeps read-only
+
+The running environment is locked on purpose, so a session cannot change the tools and rules it is
+running on. Container start locks it (the user can lift and restore the lock with
+`devenv-guard-lock unlock` and `lock`; agents cannot run it). The lock removes the write bits
+from:
+
+- the code and rule trees: the code subdirectories of `tools/` (not `tools/cache/`, `tools/custom/`
+  or `tools/node_modules/`), `copilot/skills/` and the two machine-managed imports
+  `copilot/knowledge/` and `copilot/engineering/`;
+- the folders `.devcontainer/`, `.husky/`, `.host/`, `.github/`, `.vscode/` and `docs/`, whole,
+  except `.husky/_`, which husky rewrites on every `pnpm install` and cannot relocate, and
+  `.devcontainer/devcontainer-lock.json`, which the host's Dev Containers tooling rewrites (the command guard still refuses
+  shell writes to both, because git runs what the first holds and the host tooling does not pass the guard);
+- the root directory itself and each file directly in it (`package.json`, `devenv.config`,
+  `README.md`, and so on), without their children.
+
+Locking the root directory means nothing can be added to, renamed in or deleted from the root, and
+no root file can change. The directories under the root keep their own permissions, so the ones
+tools write to stay writable: `repos/`, `tmp/`, `playground/`, `.runtime/`, `.local-artifacts/`,
+`.local-memory/`, `.prompts/`, `.debug/`, `.cache/`, `.installs/`, `.setup/`, `mnt/`,
+`node_modules/`, `.pnpm-store/` and `.git/`. Setup creates these while the environment is open (the
+`directories` setup step); the lock tool never creates anything. A new root-level runtime directory
+therefore has to be added to `ROOT_RUNTIME_DIRS` in
+[guard-lock-set.ts](../tools/lib/domain/guard-lock-set.ts), which the setup step and the
+agent guard both read.
+
+Machine-local files that used to sit under `.devcontainer/` live under `.runtime/` now:
+`.runtime/config/dns-mapping.cfg` (see [Additional-Tooling.md](Additional-Tooling.md)) and
+`.runtime/user-custom/` (the user-custom startup and bootstrap scripts, see
+[Bootstrap-Customization.md](Bootstrap-Customization.md)). Setup moves a file left at the old place
+the first time it runs. The one write into `.devcontainer/` that remains is the generated
+autoApprove block of `devcontainer.json`, written by `devenv-generate-descriptor-outputs --write`
+with the lock opened for the duration.
+
+The agent guard enforces the same set, so a shell command from an agent that writes into these
+paths, or that grants write on the root directory (`chmod u+w .`, `chattr -i .`, `setfacl`), is
+refused with a message that points here. See [Command-Guard.md](Command-Guard.md) for the rules.
+The way to change any of it is this nested clone: edit, test and commit in `repos/devenv/`, and the
+running environment picks the change up after it merges and syncs.
+
+For the user, the lock has these consequences:
+
+- A raw `git pull`, `git checkout` or `pnpm install` run in the running environment (not in a clone)
+  can fail on a locked path, as it already could under `tools/`. Update the environment through its
+  update flow, or `devenv-guard-lock unlock` first and `devenv-guard-lock lock` after.
+- File modes live on the checked-out folder, so they survive a rebuild. The first step of a setup run
+  (`guard-open`) opens the locked set and the last (`guard-lock`) locks it again, so a rebuild's bootstrap
+  writes as on a first create. Rebuild, rather than restart, after the toolbox itself changed: only the
+  bootstrap moves the legacy personal files, creates the runtime directories and reinstalls the guard hook.
+- On the host, a locked checkout behaves the same: `git pull`, a branch switch, a stash or deleting the folder to
+  clone it again can fail on a read-only path. Run `devenv-guard-lock unlock` in the container first; the next
+  container start locks it again.
+- `devenv-guard-lock status` lists each locked folder and, last, the root; `devenv-guard-doctor`
+  shows the same state on its `lock` and `drift` lines, and reports a changed or newly added root
+  file against HEAD. A root file that is a symlink is neither locked nor reported: its target keeps its own
+  permissions.
+- `.devcontainer/devcontainer-lock.json` is the one file inside the locked folders, besides `.husky/_`, that stays
+  writable for a tool: the Dev Containers tooling on the host rewrites it in place on a rebuild. The folder around
+  it is locked, so a tool that replaces it by writing a new file and renaming would still fail; unlock first then.
+  The command guard still refuses a session's shell write to it.
+
 ## Running devenv's own tests
 
 ```bash

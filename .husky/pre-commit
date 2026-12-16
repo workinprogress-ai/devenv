@@ -29,6 +29,12 @@ esac
 DEVENV_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$DEVENV_ROOT"
 
+# Paths that cannot be checked out on a Windows or Mac host (case collisions, forbidden names, long paths, script modes)
+if [ -f "$DEVENV_ROOT/tools/internal/path-compat.ts" ] && ! node "$DEVENV_ROOT/tools/internal/path-compat.ts"; then
+    echo "Path compatibility check failed. Commit aborted."
+    exit 1
+fi
+
 # Lint staged markdown files (if any)
 if git diff --cached --name-only --diff-filter=ACM -z -- '*.md' | grep -qz .; then
     echo "Linting staged markdown files..."

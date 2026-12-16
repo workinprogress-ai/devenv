@@ -8,18 +8,24 @@
 // that no list has met is refused too.
 //
 // Prohibited: the toolbox's `tools/` (not `tools/cache/` or `tools/custom/`), `copilot/skills/` and the
-// machine-managed imports `copilot/knowledge/` and `copilot/engineering/`,
+// machine-managed imports `copilot/knowledge/` and `copilot/engineering/`, the root folders the lock keeps
+// read-only (`.devcontainer/`, `.husky/`, `.host/`, `.github/`, `.vscode/`, `docs/`),
+// the toolbox root's own entries (a root file, new or existing, outside the writable runtime directories),
 // `docs/Skills.md` (the hardlink twin of the file under `copilot/skills/`), the guard's state
 // directories under the config and state homes, the Copilot hooks directory, and a project
 // `.claude/settings*.json` or `.github/copilot/settings*.json` anywhere (a project can switch the
-// guard hook off with them). A literal path that exists is also judged by its real path, so a
-// symbolic link to one is the file it points at.
+// guard hook off with them), and the `.git/hooks` folder and `.git/config` files of the devenv checkout (git runs what
+// they hold at the next commit). A literal path that exists is also judged by its real path, so a
+// symbolic link to one is the file it points at. A permission program that grants write access to the
+// root directory or to one of its entries is refused by {@link widensLockedPaths}.
 //
-// Node built-ins and the guard's own glob helper only: the engine loads this inside the guarded path.
-import { existsSync, realpathSync } from "node:fs";
+// Node built-ins, the guard's own glob helper and the lock-set constants (which import only node:path):
+// the engine loads this inside the guarded path.
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ROOT_LOCKED_DIRS, ROOT_RUNTIME_DIRS } from "../lib/domain/guard-lock-set.ts";
 import { globRegExp } from "./grants.ts";
 import { braceSpellings } from "./unlisted.ts";
 import type { Invocation } from "./parse.ts";
@@ -96,7 +102,8 @@ const RUNNERS = new Set([
 const SAFE_WRAPPERS = new Set(["env", "time", "nice", "nohup", "timeout", "stdbuf", "command", "exec", "ionice", "setsid"]);
 
 const FIND_WRITES = /^-(delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)$/;
-const INPUT_REDIRECT = /^\d*<(?![<>])/;
+// Input only: `<file`, a heredoc (`<<EOF`, `<<-EOF`) and a here-string (`<<<word`) read; `<>` opens for writing and is not matched.
+const INPUT_REDIRECT = /^\d*(<<<?-?|<(?![<>]))/;
 // `2>&1` and `>&-` duplicate or close a descriptor; they write no file.
 const FD_REDIRECT = /^\d*>&(\d+|-)$/;
 const REDIRECT_OPERATOR = /^(\d*<>|\d*>+\|?&?|&>+)/;
@@ -113,25 +120,69 @@ function zoneOf(path: string, except: string[] = []): Zone {
   return { segments: posix.normalize(path).split("/").filter((s) => s !== ""), except };
 }
 
+/** The toolbox roots in force: this checkout, the session's workspace and a declared toolbox root. */
+function toolboxRoots(world: PathWorld): Set<string> {
+  const roots = new Set([TOOLBOX]);
+  if (world.workspaceRoot !== undefined && world.workspaceRoot.startsWith("/")) roots.add(posix.normalize(world.workspaceRoot));
+  const toolbox = world.env["DEVENV_TOOLBOX_ROOT"];
+  if (toolbox !== undefined && toolbox.startsWith("/")) roots.add(posix.normalize(toolbox));
+  return roots;
+}
+
 /** The zones in force: directories whose whole subtree is prohibited, and single files. */
 function zones(world: PathWorld): { dirs: Zone[]; files: Zone[] } {
   const env = world.env;
   const home = env["HOME"] ?? homedir();
   const abs = (v: string | undefined, fallback: string): string => (v !== undefined && v.startsWith("/") ? v : fallback);
-  const roots = new Set([TOOLBOX]);
-  if (world.workspaceRoot !== undefined && world.workspaceRoot.startsWith("/")) roots.add(posix.normalize(world.workspaceRoot));
-  const toolbox = env["DEVENV_TOOLBOX_ROOT"];
-  if (toolbox !== undefined && toolbox.startsWith("/")) roots.add(posix.normalize(toolbox));
+  const roots = toolboxRoots(world);
   const dirs: Zone[] = [];
   const files: Zone[] = [];
   for (const root of roots) {
     dirs.push(zoneOf(join(root, "tools"), ["cache", "custom"]), zoneOf(join(root, "copilot", "skills")), zoneOf(join(root, "copilot", "knowledge")), zoneOf(join(root, "copilot", "engineering")));
     files.push(zoneOf(join(root, "docs", "Skills.md")));
+    for (const folder of ROOT_LOCKED_DIRS) dirs.push(zoneOf(join(root, folder), []));
+    // Git runs what the devenv checkout's own hooks and configuration hold at the next commit; other repositories are the session's to work in.
+    dirs.push(zoneOf(join(root, ".git", "hooks")));
+    files.push(zoneOf(join(root, ".git", "config")), zoneOf(join(root, ".git", "config.worktree")));
   }
   dirs.push(zoneOf(join(abs(env["XDG_CONFIG_HOME"], join(home, ".config")), "devenv")));
   dirs.push(zoneOf(join(abs(env["XDG_STATE_HOME"], join(home, ".local", "state")), "devenv")));
   dirs.push(zoneOf(join(abs(env["COPILOT_HOME"], join(home, ".copilot")), "hooks")));
   return { dirs, files };
+}
+
+/** How a word reached the judgment: a whole argument, the target of a redirection, or a fragment of a longer string (a script, a message). */
+export type WordForm = "arg" | "written" | "part";
+
+/** True when a path is an existing directory (a link to one counts). */
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The toolbox root's own entries: a path directly under a root, outside the writable runtime directories, that is a file or does not
+ * exist yet. Writing one adds or changes a root file, which the locked root forbids. An existing directory is left to the lock itself,
+ * so writing inside a scratch directory (`write_file/x`) is not judged here, and the locked folders are zones of their own. An existing
+ * file counts however it is named; a path that does not exist yet counts only when it is spelled as a path or is a redirection target
+ * (`explicit`), because a bare word such as `1` or `pods` is far more often an argument than a new root file.
+ */
+function isRootEntry(segs: string[], roots: ReadonlySet<string>, form: WordForm, spelledAsPath: boolean): boolean {
+  if (form === "part") return false;
+  const explicit = form === "written" || spelledAsPath;
+  for (const root of roots) {
+    const base = root.split("/").filter((s) => s !== "");
+    if (segs.length !== base.length + 1 || !base.every((s, i) => s === segs[i])) continue;
+    const name = segs[segs.length - 1] as string;
+    if (GLOB.test(name) || ROOT_RUNTIME_DIRS.includes(name) || ROOT_LOCKED_DIRS.includes(name)) continue;
+    const path = `/${segs.join("/")}`;
+    if (isDirectory(path)) continue;
+    if (existsSync(path) || explicit) return true;
+  }
+  return false;
 }
 
 function segmentMatches(pattern: string, actual: string): boolean {
@@ -195,19 +246,20 @@ function resolved(path: string, world: PathWorld): string | null {
 }
 
 /** True when a word names a prohibited path, read the way the shell reads it from `cwd`. */
-export function namesProhibitedPath(word: string, cwd: string | null | undefined, world: PathWorld = liveWorld()): boolean {
+export function namesProhibitedPath(word: string, cwd: string | null | undefined, world: PathWorld = liveWorld(), form: WordForm = "arg"): boolean {
   if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(word)) return false;
   // `of=path`, `--output=path`, and a short flag with its value attached (`-ttools/guard`).
   const value = /^-{0,2}[A-Za-z][A-Za-z-]*=(.+)$/s.exec(word)?.[1] ?? word;
   const attached = /^-[A-Za-z](.+)$/s.exec(value)?.[1];
-  if (attached !== undefined && !value.startsWith("--") && namesProhibitedPath(attached, cwd, world)) return true;
+  if (attached !== undefined && !value.startsWith("--") && namesProhibitedPath(attached, cwd, world, form)) return true;
   const spellings = braceSpellings(value);
   if (spellings === null) return /(^|\/)(tools|skills|devenv|hooks|settings[^/]*\.json)(\/|$)/.test(value);
   const { dirs, files } = zones(world);
+  const roots = toolboxRoots(world);
   // The guard's own folder is also recognised by its name, wherever it is rooted: a path built round the checkout (`/tmp/../tools/guard`) is still it.
   const lexical = (segs: string[]): boolean =>
     segs.some((s, i) => (s === "tools" && segs[i + 1] === "guard") || (s === ".copilot" && segs[i + 1] === "hooks") || (s === ".config" && segs[i + 1] === "devenv") || (s === ".local" && segs[i + 1] === "state" && segs[i + 2] === "devenv")) || segs[segs.length - 1] === "devenv-guard.json";
-  const judge = (segs: string[]): boolean => dirs.some((z) => inZone(segs, z, false)) || files.some((z) => inZone(segs, z, true)) || isSettingsFile(segs) || lexical(segs);
+  const judge = (segs: string[]): boolean => dirs.some((z) => inZone(segs, z, false)) || files.some((z) => inZone(segs, z, true)) || isSettingsFile(segs) || lexical(segs) || isRootEntry(segs, roots, form, value.includes("/"));
   for (const spelling of spellings) {
     const path = absolute(spelling, cwd, world);
     if (path === null) continue;
@@ -298,7 +350,8 @@ function unwrapped(inv: Invocation): Invocation | null {
  *  target of an earlier unresolvable start is read from the session's directory), and `undefined` when it holds a variable or is `-`. */
 function invocationCwd(inv: Invocation, world: PathWorld): string | null | undefined {
   if (inv.cwd === null) return null;
-  if (inv.cwd.path !== undefined) return inv.cwd.path;
+  // A `cd` to a relative path is read from the directory the session started in.
+  if (inv.cwd.path !== undefined) return posix.isAbsolute(inv.cwd.path) ? inv.cwd.path : posix.normalize(`${world.startDir}/${inv.cwd.path}`);
   const text = inv.cwd.text;
   if (text === undefined || text === "-" || /[$`]/.test(text)) return undefined;
   return absolute(text, null, world) ?? undefined;
@@ -359,9 +412,31 @@ export function widensLockedPaths(inv: Invocation, world: PathWorld = liveWorld(
         return [path, real].some((p) => p !== null && reaches(p.split("/").filter((s) => s !== "")));
       }),
     );
+  // The toolbox root directory itself, or one of its direct entries outside the writable runtime directories: granting write there
+  // reopens the locked root, with or without a recursive flag. A glob in the entry's name may match any entry, so it counts.
+  const toolRoots = toolboxRoots(world);
+  const onRoot = (words: readonly string[]): boolean =>
+    words.some((word) =>
+      (braceSpellings(word) ?? [word]).some((spelling) => {
+        const path = absolute(spelling, cwd, world);
+        if (path === null) return false;
+        const real = GLOB.test(path) ? null : resolved(path, world);
+        return [path, real].some((p) => {
+          if (p === null) return false;
+          const segs = p.split("/").filter((s) => s !== "");
+          return [...toolRoots].some((root) => {
+            const base = root.split("/").filter((s) => s !== "");
+            if (segs.length < base.length || segs.length > base.length + 1 || !base.every((s, i) => s === segs[i])) return false;
+            return segs.length === base.length || !ROOT_RUNTIME_DIRS.includes(segs[segs.length - 1] as string);
+          });
+        });
+      }),
+    );
   if (PERMISSION_TOOLS.has(program)) {
-    if (!args.some((a) => /^-[A-Za-z]*R/.test(a) || a === "--recursive") || !grantsWrite(program, args)) return false;
-    return over(permissionPaths(program, args));
+    if (!grantsWrite(program, args)) return false;
+    const words = permissionPaths(program, args);
+    if (onRoot(words)) return true;
+    return args.some((a) => /^-[A-Za-z]*R/.test(a) || a === "--recursive") && over(words);
   }
   if (program !== "find") return false;
   const roots: string[] = [];
@@ -378,12 +453,12 @@ export function widensLockedPaths(inv: Invocation, world: PathWorld = liveWorld(
 export function touchesProhibitedPath(inv: Invocation, world: PathWorld = liveWorld()): boolean {
   const cwd = invocationCwd(inv, world);
   const named = (word: string): boolean => namesProhibitedPath(word, cwd, world);
-  if (inv.redirects.some((r) => !INPUT_REDIRECT.test(r) && !FD_REDIRECT.test(r) && named(r.replace(REDIRECT_OPERATOR, "")))) return true;
+  if (inv.redirects.some((r) => !INPUT_REDIRECT.test(r) && !FD_REDIRECT.test(r) && namesProhibitedPath(r.replace(REDIRECT_OPERATOR, ""), cwd, world, "written"))) return true;
   const target = unwrapped(inv) ?? inv;
   if (target !== inv && touchesProhibitedPath(target, world)) return true;
   if (target.program !== null && (RUNNERS.has(target.program) || isWorkspaceTool(target.program))) return false;
   if (reads(target)) return false;
   // A word the guard cannot resolve, given to a program that is not a reader, inside a prohibited directory: it could name anything there.
   if (named(".") && target.args.some((a) => /[$`]/.test(withVars(a, world.vars)))) return true;
-  return target.args.some((a) => named(a) || (/[\s"'(){};<>|:]/.test(a) && !/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(a) && a.split(/[\s"'(){};<>|,:]+/).some((w) => w !== "" && named(w))));
+  return target.args.some((a) => named(a) || (/[\s"'(){};<>|:]/.test(a) && !/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(a) && a.split(/[\s"'(){};<>|,:]+/).some((w) => w !== "" && namesProhibitedPath(w, cwd, world, "part"))));
 }

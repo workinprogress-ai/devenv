@@ -47,8 +47,9 @@ describe("setup --json surfaces the failing step's output", () => {
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("missing seed file");
     const parsed = JSON.parse(r.stdout) as { step: string; status: string; output?: string }[];
-    expect(parsed[0]?.status).toBe("failed");
-    expect(parsed[0]?.output).toContain("missing seed file");
+    const credentials = parsed.find((x) => x.step === "credentials");
+    expect(credentials?.status).toBe("failed");
+    expect(credentials?.output).toContain("missing seed file");
   }, 60_000);
 });
 

@@ -6,8 +6,10 @@ set -e
 #   DEVENV_DNS_CONF_DIR       dnsmasq configuration directory   (/etc/dnsmasq.d)
 #   DEVENV_DNS_RESOLV_CONF    the system resolver file          (/etc/resolv.conf)
 #   DEVENV_DNS_UPSTREAM_FILE  dnsmasq's upstream resolver file  (/etc/resolv.dnsmasq)
-# dns-startup.sh honours the same names. This installer reads CONF_DIR and
-# UPSTREAM_FILE; the resolv.conf path is only used by the startup script.
+#   DEVENV_DNS_MAPPING_FILE   the machine-local domain mapping  (<toolbox>/.runtime/config/dns-mapping.cfg)
+# dns-startup.sh honours the same names. This installer reads CONF_DIR,
+# UPSTREAM_FILE and MAPPING_FILE; the resolv.conf path is only used by the
+# startup script.
 CONF_DIR="${DEVENV_DNS_CONF_DIR:-/etc/dnsmasq.d}"
 UPSTREAM_FILE="${DEVENV_DNS_UPSTREAM_FILE:-/etc/resolv.dnsmasq}"
 
@@ -15,12 +17,15 @@ echo "🔧 [DNS Install] Setting up dnsmasq and static rules..."
 
 # Get the script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CONFIG_FILE="${SCRIPT_DIR}/config/dns-mapping.cfg"
+# The mapping is machine-local, so it lives under .runtime/ and leaves .devcontainer/ read-only.
+TOOLBOX_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+CONFIG_FILE="${DEVENV_DNS_MAPPING_FILE:-${TOOLBOX_ROOT}/.runtime/config/dns-mapping.cfg}"
 
 # Check if config file exists
 if [[ ! -f "${CONFIG_FILE}" ]]; then
     echo "❌ [DNS Install] ERROR: Configuration file not found at: ${CONFIG_FILE}"
-    echo "   Please create the file with domain mappings in the format:"
+    echo "   Start from the sample: mkdir -p \"$(dirname "${CONFIG_FILE}")\" && cp \"${SCRIPT_DIR}/config/dns-mapping.cfg.sample\" \"${CONFIG_FILE}\""
+    echo "   The file holds domain mappings in the format:"
     echo "   server=/domain.name/IP_ADDRESS"
     exit 1
 fi

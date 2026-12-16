@@ -1,14 +1,14 @@
 // devenv-add-custom-startup — add custom startup commands to
-// .devcontainer/user-custom-startup.sh.
+// .runtime/user-custom/user-custom-startup.sh.
 // Commands run after the container starts; each is syntax-checked (bash -n)
 // before it is appended.
 
 import { existsSync, mkdirSync, appendFileSync, writeFileSync, chmodSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { selfRoot } from "../lib/core/self-root.ts";
+import { userCustomDir, userCustomStartup } from "../lib/core/user-custom.ts";
 import { logError, logInfo, logSuccess } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { EXIT_MISUSE } from "../lib/core/exit-codes.ts";
@@ -16,7 +16,7 @@ import { EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 assertNodeFloor();
 
 const devenvRoot = process.env["DEVENV_ROOT"] ?? selfRoot(import.meta.url);
-const startupScript = join(devenvRoot, ".devcontainer", "user-custom-startup.sh");
+const startupScript = userCustomStartup(devenvRoot);
 
 let commands: string[] = [];
 try {
@@ -29,7 +29,7 @@ try {
   if (cli.common.help) {
     console.log(`Usage: devenv-add-custom-startup "command1" "command2" ...
 
-Add custom startup commands to .devcontainer/user-custom-startup.sh.
+Add custom startup commands to .runtime/user-custom/user-custom-startup.sh.
 Commands run after the container starts; each is syntax-checked (bash -n)
 before it is appended.
 
@@ -50,7 +50,7 @@ if (commands.length === 0) {
 
 if (!existsSync(startupScript)) {
   logInfo(`Creating ${startupScript}`);
-  mkdirSync(join(devenvRoot, ".devcontainer"), { recursive: true });
+  mkdirSync(userCustomDir(devenvRoot), { recursive: true });
   writeFileSync(
     startupScript,
     [

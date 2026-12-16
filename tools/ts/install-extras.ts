@@ -12,6 +12,7 @@ import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { selfRoot } from "../lib/core/self-root.ts";
+import { userCustomBootstrap } from "../lib/core/user-custom.ts";
 import { siblingInvocation } from "../lib/core/sibling.ts";
 import { select, multiSelect } from "../lib/ui/prompts.ts";
 import { EXIT_MISUSE } from "../lib/core/exit-codes.ts";
@@ -42,7 +43,7 @@ TTY (multi via -m), numbered fallback otherwise; a filter with a single
 match auto-runs.
 
 --durable also registers every extra that installed successfully in
-.devcontainer/user-custom-bootstrap.sh (via devenv-add-custom-bootstrap), so it
+.runtime/user-custom/user-custom-bootstrap.sh (via devenv-add-custom-bootstrap), so it
 is installed again on every container rebuild. Re-running adds no duplicate.
 Each extra declares whether it can run durable in its header ("# durable: yes"
 or "# durable: no — <reason>"); a selection containing one that cannot, or that
@@ -153,7 +154,7 @@ function durableEntry(script: string): string {
 // Registers the entry once through devenv-add-custom-bootstrap; returns false on failure.
 function registerDurable(script: string): boolean {
   const entry = durableEntry(script);
-  const bootstrap = join(devenvRoot, ".devcontainer", "user-custom-bootstrap.sh");
+  const bootstrap = userCustomBootstrap(devenvRoot);
   if (existsSync(bootstrap) && readFileSync(bootstrap, "utf8").split("\n").includes(entry)) {
     console.log(`• Already registered for bootstrap: ${basename(script)}`);
     return true;

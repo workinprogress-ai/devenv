@@ -19,6 +19,13 @@ const root = toolbox();
 // Core settings
 git(["config", "--global", "core.autocrlf", "false"]);
 git(["config", "--global", "core.eol", "lf"]);
+// A Linux checkout keeps links, executable bits and case-sensitive paths. Git sets these per repository when it
+// creates one, so a checkout made on another host keeps its own values; the path-compat hook warns about those.
+git(["config", "--global", "core.symlinks", "true"]);
+git(["config", "--global", "core.filemode", "true"]);
+git(["config", "--global", "core.ignorecase", "false"]);
+git(["config", "--global", "core.protectNTFS", "true"]);
+git(["config", "--global", "core.protectHFS", "true"]);
 git(["config", "--global", "core.editor", "code --wait"]);
 git(["config", "--global", "pull.ff", "only"]);
 git(["config", "--global", "--bool", "push.autoSetupRemote", "true"]);

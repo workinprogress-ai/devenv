@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { generatedAutoApprove, expectedCarrierKeys, flagGuardedEntries } from "../../lib/domain/autoapprove.ts";
 import { generatedTierSnapshot, tierSnapshotText } from "../../lib/domain/tier-snapshot.ts";
-import { DESCRIPTOR_OUTPUTS, syncOutput } from "../../lib/domain/descriptor-outputs.ts";
+import { DESCRIPTOR_OUTPUTS, inLockedTree, syncOutput } from "../../lib/domain/descriptor-outputs.ts";
 import {
   allCommandDescriptors,
   curatedDescriptors,
@@ -404,6 +404,12 @@ describe("devcontainer.json", () => {
 
     it("registers the autoApprove carrier and the tier snapshot, and nothing is hand-listed elsewhere", () => {
       expect(DESCRIPTOR_OUTPUTS.map((o) => o.id)).toEqual(["autoapprove", "tier-snapshot"]);
+    });
+
+    it("every registered output is written with the toolbox lock open, devcontainer.json included", () => {
+      for (const o of DESCRIPTOR_OUTPUTS) expect(inLockedTree(o.relPath), o.relPath).toBe(true);
+      expect(inLockedTree(".runtime/guard/x.json")).toBe(false);
+      expect(inLockedTree("tools-extra/x")).toBe(false);
     });
 
     it("an output already in sync is never written (a rewritten watched file prompts a container rebuild)", () => {

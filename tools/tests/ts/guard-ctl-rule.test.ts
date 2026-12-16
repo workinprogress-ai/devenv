@@ -121,7 +121,7 @@ describe("guard/rules-tiers: a redirect with no program writes", () => {
     }
   });
   it("leaves an ordinary redirect and an unrelated directory alone", () => {
-    for (const s of ["> /tmp/out.txt", "{ > out.txt; }", "exec 3> /tmp/log", "cd /tmp && > guard-disabled-notes.txt", "cd ~/work && rm guard-*.log", "cd ~/.config/other && touch guard-x"]) {
+    for (const s of ["> /tmp/out.txt", "{ > tmp/out.txt; }", "exec 3> /tmp/log", "cd /tmp && > guard-disabled-notes.txt", "cd ~/work && rm guard-*.log", "cd ~/.config/other && touch guard-x"]) {
       expect(denied(s), s).toBe(false);
     }
   });
@@ -190,6 +190,35 @@ describe("guard/rules-tiers: the setup steps that install or remove the hooks ar
   it("still lets agents read the steps and run their tests", () => {
     for (const s of ["cat tools/ts/setup-steps/claude-guard.ts", "rg claude-guard.ts docs", "pnpm vitest run tools/tests/ts/claude-guard.test.ts", "node setup.ts", "node repos/app/tools/setup.ts"]) {
       expect(denied(s), s).toBe(false);
+    }
+  });
+});
+
+describe("guard/rules-tiers: the refusal says what is protected and where the work goes", () => {
+  it("names the protected folders, the root, the writable directories and the nested clone for a path refusal", () => {
+    for (const s of ["echo x > docs/new.md", "rm -r .github", "touch .vscode/x", "sed -i s/a/b/ .devcontainer/devcontainer.json", "echo x > .husky/pre-commit", "tee package.json"]) {
+      const r = reason(s);
+      expect(r, s).toMatch(/read-only on purpose/);
+      expect(r, s).toContain(".devcontainer/, .husky/, .host/, .github/, .vscode/, docs/");
+      expect(r, s).toContain("the files directly in the toolbox root");
+      expect(r, s).toContain("Writable in the toolbox root: repos/, tmp/, playground/, .runtime/");
+      expect(r, s).toContain("a cloned copy of the devenv repository");
+      expect(r, s).toContain("Tell the user");
+      expect(r, s).not.toContain("repos/devenv");
+      expect(r, s).toMatch(/changed only by the user/);
+      expect(r, s).toMatch(/no sanctioned substitute/);
+    }
+  });
+
+  it("names the root directory and a cloned copy for a permission refusal", () => {
+    for (const s of ["chmod u+w .", "chmod -R u+w .", "chmod 755 ./", "chattr -i ."]) {
+      const r = reason(s);
+      expect(r, s).toMatch(/read-only on purpose/);
+      expect(r, s).toContain("and the root directory itself");
+      expect(r, s).toContain("a cloned copy of the devenv repository");
+      expect(r, s).not.toContain("repos/devenv");
+      expect(r, s).toMatch(/no sanctioned substitute/);
+      expect(r, s).not.toMatch(/\.\./);
     }
   });
 });
@@ -474,9 +503,9 @@ describe("guard/rules-tiers: round-three spellings", () => {
       "pnpm lint tools/*.sh",
       "npx shellcheck tools/*.sh",
       "npx prettier --write *.js",
-      "cp src/*.ts dist/",
-      "mv src/*.ts dist/",
-      "mv *.ts src/",
+      "cp src/*.ts tmp/",
+      "mv src/*.ts tmp/",
+      "mv *.ts tmp/",
       "env FOO=bar tsx scripts/*.ts",
       "npx eslint tools/lib/domain/claude-guard.ts",
       "npx prettier --check tools/ts/setup-steps/claude-guard.ts",
@@ -585,7 +614,7 @@ describe("guard/rules-tiers: round-four spellings", () => {
       "ls ~/.config",
       "cp a b",
       "cp -r src dist",
-      "rsync -a src/ dist/",
+      "rsync -a repos/ tmp/",
       "mkdir -p /tmp/d",
       ". ~/.bashrc",
       "source .venv/bin/activate",
@@ -626,7 +655,7 @@ describe("guard/rules-tiers: a command naming a prohibited path may only read it
   });
   it("follows a variable the command itself assigns, and refuses an unresolvable word inside a prohibited directory", () => {
     for (const s of ["d=tools/guard; rm -r $d", 'd=tools/guard && rm -r "$d"', "export d=tools; rm -r ${d}/guard", "a=tools; b=$a/guard; rm -r $b", "cd tools; rm $(ls)", "cd tools/guard; rm $f"]) expect(denied(s), s).toBe(true);
-    for (const s of ["d=docs; rm -r $d/x", "n=devenv-guard-ctl; echo $n", "cd docs; rm $(ls)", "d=tools/guard; cat $d/engine.ts", "rm $f"]) expect(denied(s), s).toBe(false);
+    for (const s of ["d=build; rm -r $d/x", "n=devenv-guard-ctl; echo $n", "cd build; rm $(ls)", "d=tools/guard; cat $d/engine.ts", "rm $f"]) expect(denied(s), s).toBe(false);
   });
   it("reads a link to a prohibited path as the path it points at", () => {
     const dir = mkdtempSync(join(tmpdir(), "prohibited-link-"));

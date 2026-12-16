@@ -1,5 +1,5 @@
 # This is a sample file that shows the format for the dns mappings
-# You should copy it to dns-mapping.cfg and edit it to suit your needs
+# Copy it to .runtime/config/dns-mapping.cfg (at the toolbox root) and edit it to suit your needs
 # Remove the comments and add your own mappings below
 
 server=/example.local/192.168.1.201

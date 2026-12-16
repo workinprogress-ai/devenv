@@ -179,11 +179,11 @@ export function lockCheck(ctx: DoctorContext): Check {
   if (s.trees.length === 0) return { id: "lock", ok: true, detail: "no locked trees in this toolbox" };
   const problems: string[] = [];
   const open = s.trees.filter((t) => t.state !== "locked");
-  if (open.length > 0) problems.push(`${open.map((t) => `${relative(resolved.root, t.tree)} ${t.state}`).join(", ")}`);
+  if (open.length > 0) problems.push(`${open.map((t) => `${relative(resolved.root, t.tree) || "."} ${t.state}`).join(", ")}`);
   if (s.marker !== null) problems.push(`unlocked by the user since ${new Date(s.marker * 1000).toISOString()}; a container start locks it again`);
   if (s.lock.present && s.lock.holder !== null && !s.lock.alive) problems.push(`a writer lock is held by pid ${s.lock.holder.pid}, which is gone`);
   const foreign = foreignPaths(resolved.root);
-  if (foreign.length > 0) problems.push(`${foreign.length} entries belong to another user and are not locked (first: ${relative(resolved.root, foreign[0] as string)})`);
+  if (foreign.length > 0) problems.push(`${foreign.length} entries belong to another user and are not locked (first: ${relative(resolved.root, foreign[0] as string) || "."})`);
   if (problems.length === 0) return { id: "lock", ok: true, detail: `${s.trees.length} trees locked` };
   return { id: "lock", ok: true, warn: true, detail: problems.join("; "), fix: "ask the user to relock the toolbox; an unlock, a stuck writer lock and another user's files are theirs to clear" };
 }

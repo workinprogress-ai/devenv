@@ -85,6 +85,8 @@ describe("devenv-guard-doctor: the toolbox lock and drift lines", () => {
     const dir = realpathSync(mkdtempSync(join(scratch, "tb-")));
     mkdirSync(join(dir, "tools", "ts"), { recursive: true });
     writeFileSync(join(dir, "tools", "ts", "t.ts"), "code");
+    // Setup pre-creates the runtime directories; the lock tool never does, and a locked root could not.
+    mkdirSync(join(dir, ".runtime"), { recursive: true });
     const g = (...a: string[]): void => void spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "-C", dir, ...a], { encoding: "utf8" });
     g("init", "-q");
     g("add", "-A");
@@ -100,7 +102,7 @@ describe("devenv-guard-doctor: the toolbox lock and drift lines", () => {
     const r = doctor({ ...w.env, DEVENV_TOOLBOX_ROOT: dir });
     unlockTrees(dir);
     expect(r.status, r.out).toBe(0);
-    expect(r.out).toMatch(/ok\s+lock\s+1 trees locked/);
+    expect(r.out).toMatch(/ok\s+lock\s+2 trees locked/);
     expect(r.out).toMatch(/ok\s+drift\s+no locked file differs from HEAD/);
   });
 
@@ -112,7 +114,7 @@ describe("devenv-guard-doctor: the toolbox lock and drift lines", () => {
     const r = doctor({ ...w.env, DEVENV_TOOLBOX_ROOT: dir });
     expect(r.status, r.out).toBe(0);
     expect(r.out).toMatch(/warn\s+lock\s+tools\/ts unlocked/);
-    expect(r.out).toMatch(/warn\s+drift\s+1 changed against HEAD: tools\/ts\/t\.ts; 2 writable: tools\/ts, tools\/ts\/t\.ts/);
+    expect(r.out).toMatch(/warn\s+drift\s+1 changed against HEAD: tools\/ts\/t\.ts; 3 writable: tools\/ts, tools\/ts\/t\.ts, \./);
     expect(r.out).not.toContain("devenv-guard-lock");
   });
 

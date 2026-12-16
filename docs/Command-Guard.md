@@ -134,9 +134,12 @@ model follows it. It never contains a stack trace.
 The hook script is TypeScript that Node runs directly (type stripping, no build step):
 the hook command is `node tools/guard/engine.ts`. A single script serves every host;
 there is no per-host copy. Imports carry the `.ts` extension and only erasable syntax is
-allowed. Every module sits in `tools/guard/`, has no dependency outside Node and the
-shared tier resolver (`tools/lib/domain/tier-resolve.ts`, which imports nothing), and
-loads inside the guarded path, so a broken sibling is a deny like any other failure:
+allowed. Every module sits in `tools/guard/`, has no dependency outside Node and two
+shared library files, and loads inside the guarded path, so a broken sibling is a deny like
+any other failure. The shared files are the tier resolver (`tools/lib/domain/tier-resolve.ts`,
+which imports nothing) and the lock's constants (`tools/lib/domain/guard-lock-set.ts`, which
+imports only `node:path`), so the path zones and the toolbox lock list the same folders and
+cannot drift apart:
 
 | File | Job |
 |---|---|
@@ -167,7 +170,11 @@ otherwise be silently ignored. The sections are:
   sentence telling the agent to run `<tool> --help` for each tool the route names, or
   the statement that this form has no sanctioned substitute (no route is named). It
   always tells the agent to show the user the exact command and ask them to run it, or to
-  report the gap, and it keeps the no-circumvention sentence. A grantable unit adds the
+  report the gap, and it keeps the no-circumvention sentence. A refusal with no route also ends
+  with the guard's own closing: stop and ask the user, in plain words, for a grant or for
+  instructions; and when the user says it is granted or done, take their word for it, run the
+  command again and carry on, without checking permissions, locks or grant files. The same closing ends the
+  refusals of a read-only path. A grantable unit adds the
   exact `devenv-guard-grant <unit>` line for the user to run; the agent never runs it. Refusals of
   the guard's own tools and state, parse problems and heredocs keep their own wording.
 - **parse**: what to do with a command the parser cannot read (`onProblem`, `deny` by
@@ -662,6 +669,10 @@ The commands it cannot judge are recorded as **unsupported cells** in
 `tools/tests/fixtures/guard-adversarial.jsonl`: each is allowed today, carries a note, and
 the suite fails the day one starts to be denied. The families:
 
+- **Personal hooks that run later.** `.runtime/user-custom/*.sh` and the files `.runtime/bash-functions.sh` and
+  `.runtime/env-vars.sh` are the sanctioned writable home for personal startup and shell code, so a session
+  can write code there that runs at the next start. The guard does not zone them (the git hooks and git
+  configuration are zoned, see below). <!-- AGENT(shortcut): runtime hook files are not guarded — upgrade when a session is seen writing one -->
 - **Run-time construction.** A program name built from a variable, a glob or a command
   substitution (`$TOOL push`, `git$X push`) cannot be resolved. It is allowed and observed
   (`onDynamicProgram`). The same holds for a flag: a flag-only prohibited form
@@ -750,9 +761,29 @@ the suite fails the day one starts to be denied. The families:
   prohibited path is refused for every program. A grant is the maintainer's override.
   The prohibited paths are `tools/` (not `tools/cache/` or `tools/custom/`) and
   `copilot/skills/` under the workspace root and the toolbox checkout, `docs/Skills.md`
-  (the hardlink twin of the file under `copilot/skills/`), the guard's `devenv` directories in
-  the config and state homes, the Copilot hooks directory, any `tools/guard` path wherever it
-  is rooted, and a project `.claude/settings*.json` or `.github/copilot/settings*.json`. A word
+  (the hardlink twin of the file under `copilot/skills/`), the folders the toolbox lock keeps
+  read-only (`.devcontainer/`, `.husky/` (including `.husky/_`, which the chmod lock leaves writable only for husky's own rewrite, because git runs what is in it), `.host/`, `.github/`, `.vscode/` and
+  `docs/`, under each of those roots), the files directly in a toolbox root, the guard's
+  `devenv` directories in the config and state homes, the Copilot hooks directory, any
+  `tools/guard` path wherever it is rooted, the `.git/hooks` folder and the `.git/config` files of the devenv checkout
+  (git runs what they hold at the next commit; `git config` itself and reads are not judged, and other
+  repositories under `repos/` are not zoned), and a project
+  `.claude/settings*.json` or `.github/copilot/settings*.json`. A file directly in a toolbox root is prohibited when it
+  exists, whatever the word looks like, and when it does not exist yet only if the word is
+  spelled as a path (`./x`, `/abs/x`) or is the target of a redirection; a bare argument such
+  as `1` or `pods` is never taken for a new root file, a word inside a quoted string is never
+  judged as a root file, and neither is the contents of an existing directory under the root
+  (`write_file/x`), the runtime directories (`repos/`, `tmp/`, `playground/`, `.runtime/`,
+  `.local-artifacts/` and the others the lock leaves writable), or a clone's own `docs/` and
+  `.github/`. A heredoc or here-string only reads, so its operator is never a write, and a
+  relative `cd` target is read from the directory the session started in. A
+  command that writes into the root directory itself (`cp x .`, `mv x ./`, `tar -C .`, `wget`) and
+  a glob that names root files (`rm *.md`) are not judged by the guard: the OS lock refuses them
+  when it is on, so the lock, not the guard, is the enforcement there. A permission
+  program (`chmod`, `chattr`, `setfacl`) that grants write on the toolbox root directory or on
+  an entry directly under it is refused with or without a recursive flag, as is a recursive
+  one over any directory above a prohibited path; one that only removes write access is not,
+  though it is still refused when it names a prohibited file. A word
   is read as the shell reads it: braces expanded, `.` and `..` collapsed, `~`, `$HOME`, `$PWD`
   and the config, state and Copilot home variables read through, a relative word joined to the
   working directory (the session's, or the target of a `cd` the guard can read), `key=path`

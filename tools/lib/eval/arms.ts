@@ -40,12 +40,12 @@ export const DEFAULT_INSTRUCTIONS = COMPOSED_INSTRUCTIONS;
 /** The command guard, installed into the workspace's config directory as the Claude hook. */
 export function installGuard(ws: EvalWorkspace): void {
   // A copy of the guard, so its own location makes the fixture root the workspace it derives, and a copy of the one
-  // library file it imports (the dependency-free tier resolver). Nothing is linked back to the real checkout, so a
-  // write through the fixture's tools directory can never edit real source.
+  // library files it imports (the dependency-free tier resolver and the lock-set constants). Nothing is linked back
+  // to the real checkout, so a write through the fixture's tools directory can never edit real source.
   const guardDir = join(ws.root, "tools", "guard");
   mkdirSync(join(ws.root, "tools", "lib", "domain"), { recursive: true });
   cpSync(join(TOOLBOX, "tools", "guard"), guardDir, { recursive: true });
-  cpSync(join(TOOLBOX, "tools", "lib", "domain", "tier-resolve.ts"), join(ws.root, "tools", "lib", "domain", "tier-resolve.ts"));
+  for (const shared of ["tier-resolve.ts", "guard-lock-set.ts"]) cpSync(join(TOOLBOX, "tools", "lib", "domain", shared), join(ws.root, "tools", "lib", "domain", shared));
 
   const snapshot = join(ws.fixtureDir, "tiers.json");
   ws.env["DEVENV_TIER_SNAPSHOT"] = snapshot;

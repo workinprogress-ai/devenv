@@ -859,9 +859,9 @@ describe("scripts/kube-guards", () => {
 
   it("kube-pod-delete: the confirmation prompt names the current kube context", () => {
     const res = runOnTty("n", "kube-pod-delete", ["api"], { STUB_KUBECTL_PODS: "api-1", STUB_KUBECTL_CONTEXT: "ctx-prod" });
-    // The pseudo-terminal is narrow, so the prompt wraps: compare with the
-    // control sequences and everything but letters, digits and dashes removed.
-    const flat = res.out.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").replace(/[^A-Za-z0-9-]/g, "");
+    // The pseudo-terminal can be narrow enough to wrap every character, splitting control sequences:
+    // drop the line breaks first, then the control sequences and everything but letters, digits and dashes.
+    const flat = res.out.replace(/[\r\n]/g, "").replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").replace(/[^A-Za-z0-9-]/g, "");
     expect(flat).toContain("contextctx-prod");
   });
 

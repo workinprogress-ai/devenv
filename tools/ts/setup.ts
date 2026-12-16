@@ -6,8 +6,8 @@
 // individually callable, and strictly non-interactive; `--all` runs them in
 // the bootstrap order. Fork bootstraps and CI run this unattended.
 //
-// One registry, two lanes (every step is a TS module under
-// tools/ts/setup-steps/):
+// One registry, two lanes plus the two lock steps that bracket them (every step
+// is a TS module under tools/ts/setup-steps/):
 //   PROVISION_STEPS — the configure-half steps (credentials, shell files,
 //     integrations, package sources).
 //   INSTALL_STEPS — the post-node install stage (system packages,
@@ -90,8 +90,6 @@ const PROVISION_STEPS: ProvisionStep[] = [
   { kind: "provision", name: "npmrc", description: "configure the user npmrc with provider credentials", module: "npmrc.ts" },
   { kind: "provision", name: "custom-bootstrap", description: "run fork/user custom bootstrap hooks if present", module: "custom-bootstrap.ts" },
   { kind: "provision", name: "cleanup", description: "clean up package caches from the install", module: "cleanup.ts" },
-  // Last, so no other step meets a locked tree.
-  { kind: "provision", name: "guard-lock", description: "make the toolbox's code and rule trees read-only (skips itself for a clone under repos/)", module: "guard-lock.ts" },
 ];
 
 // The install-stage steps, in the historical bootstrap order. Ordering
@@ -110,7 +108,17 @@ const INSTALL_STEPS: InstallStep[] = [
   { kind: "install", name: "repo-deps", description: "install repository dependencies (pnpm install, hooks suppressed)", module: "repo-deps.ts" },
 ];
 
-const STEPS: Step[] = [...INSTALL_STEPS, ...PROVISION_STEPS];
+// The run is bracketed by the two lock steps, so the order is read in one place: open, the install stage, the
+// provisioning steps, lock. File modes live on the bind-mounted checkout and outlive a container, so a rebuilt
+// container's first run meets the toolbox as the previous one left it, read-only; opening it first lets every step
+// write as on a first create, and locking it last means no step meets a locked tree. Both run under node: the image
+// provides it and the bootstrap puts it on PATH before it starts this tool, so the bash steps before this tool
+// (which write nothing under the toolbox) are the only ones that run ahead of the open step. Steps named on the
+// command line are bracketed the same way.
+const GUARD_OPEN: Step = { kind: "install", name: "guard-open", description: "FIRST: make the toolbox's locked set writable for the run (a rebuilt container inherits the previous read-only modes)", module: "guard-open.ts" };
+const GUARD_LOCK: Step = { kind: "provision", name: "guard-lock", description: "LAST: make the toolbox's code and rule trees read-only (skips itself for a clone under repos/)", module: "guard-lock.ts" };
+
+const STEPS: Step[] = [GUARD_OPEN, ...INSTALL_STEPS, ...PROVISION_STEPS, GUARD_LOCK];
 
 const SCRIPT_VERSION = "1.0.0";
 
@@ -231,6 +239,9 @@ async function main(argv: string[]): Promise<number> {
       return EXIT_MISUSE;
     }
     selected = STEPS.filter((s) => requested.includes(s.name));
+    // A hand-run step meets the toolbox as it stands: bracket it with the open and lock steps like --all does,
+    // unless the caller named one of the lock steps itself.
+    if (!selected.some((s) => s === GUARD_OPEN || s === GUARD_LOCK)) selected = [GUARD_OPEN, ...selected, GUARD_LOCK];
   } else {
     logError("nothing to do: pass --all or one or more step names (see --list)");
     return EXIT_MISUSE;

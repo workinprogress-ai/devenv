@@ -20,7 +20,7 @@ let root = "";
 let stubs = "";
 let extras = "";
 
-const bootstrapFile = (): string => join(root, ".devcontainer", "user-custom-bootstrap.sh");
+const bootstrapFile = (): string => join(root, ".runtime", "user-custom", "user-custom-bootstrap.sh");
 const bootstrapLines = (): string[] => (existsSync(bootstrapFile()) ? readFileSync(bootstrapFile(), "utf8").split("\n") : []);
 const entry = (name: string): string => `"\${DEVENV_TOOLS:-}/install-extras" ${name} || echo "WARN: durable extra ${name} failed" >&2`;
 const env = (): Record<string, string> => ({ DEVENV_ROOT: root, PATH: pathWithStubs(stubs) });

@@ -22,6 +22,8 @@ beforeEach(() => {
   mkdirSync(join(root, "tools", "ts"), { recursive: true });
   writeFileSync(join(root, "tools", "ts", "t.ts"), "x");
   mkdirSync(join(root, "copilot", "skills"), { recursive: true });
+  // Setup pre-creates the runtime directories; the lock tool never does, and a locked root could not.
+  mkdirSync(join(root, ".runtime"), { recursive: true });
 });
 
 afterEach(() => {
@@ -121,6 +123,7 @@ describe("tool", () => {
 
   it("runs the command plainly when the state directory cannot be used", () => {
     // .runtime exists as a file, so the lock's directory cannot be created.
+    rmSync(join(root, ".runtime"), { recursive: true });
     writeFileSync(join(root, ".runtime"), "");
     const r = run(TOOL, ["exec-unlocked", "--", "sh", "-c", "echo ran"]);
     expect(r.status).toBe(0);

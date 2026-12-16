@@ -289,7 +289,7 @@ describe("guard/engine: as a process", () => {
     dirs.push(root);
     writeFileSync(join(root, "package.json"), '{"type":"module"}\n');
     mkdirSync(join(root, "tools", "lib", "domain"), { recursive: true });
-    cpSync(join(GUARD_DIR, "..", "lib", "domain", "tier-resolve.ts"), join(root, "tools", "lib", "domain", "tier-resolve.ts"));
+    for (const shared of ["tier-resolve.ts", "guard-lock-set.ts"]) cpSync(join(GUARD_DIR, "..", "lib", "domain", shared), join(root, "tools", "lib", "domain", shared));
     const d = join(root, "tools", "guard");
     cpSync(GUARD_DIR, d, { recursive: true });
     // The toolbox's trees are read-only and a copy keeps their modes; the cases below break files in the copy.

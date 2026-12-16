@@ -70,7 +70,7 @@ describe("setup (bootstrap handoff contract)", () => {
     // dotnet; repo-deps provides pnpm), then provisioning in its historical
     // order — the bash bootstrap's install_* before run_setup_first_run.
     const expectedOrder = [
-      "apt-packages", "apt-repos", "apt-packages-extra", "dotnet",
+      "guard-open", "apt-packages", "apt-repos", "apt-packages-extra", "dotnet",
       "home-ownership", "node-globals", "copilot-cli", "dotnet-tools", "repo-deps",
       "credentials", "bash-functions", "env-vars", "tool-symlinks",
       "devenvrc", "bashrc", "git-config", "instructions-compose", "copilot-instructions",
@@ -109,7 +109,7 @@ describe("setup (bootstrap handoff contract)", () => {
     // enforcement; the strip is child-only and never touches the worker env.
     //
     // Gated by DEVENV_SETUP_LIVE (the one-command gate run-devenv-tests.sh
-    // exports it): the live 31-step chain takes ~3 minutes (real apt, npm,
+    // exports it): the live full chain takes ~3 minutes (real apt, npm,
     // dotnet, side-repo fetches), so the plain `vitest run` inner loop
     // skips it — the stubbed suite below keeps orchestration coverage
     // there. `--all` still runs in CI, pre-push, and the gate script.
@@ -147,11 +147,11 @@ describe("setup (bootstrap handoff contract)", () => {
       const status = r.status ?? 1;
       expect(status).toBe(0);
       const results = JSON.parse(stdout) as { step: string; status: string }[];
-      expect(results.length).toBe(31);
+      const listed = runTool(["--list"]).stdout.trim().split("\n").map((l) => l.split(/\s+/)[0]);
+      expect(results.map((x) => x.step)).toEqual(listed);
       expect(results.every((x) => x.status === "ok")).toBe(true);
-      expect(results[0]?.step).toBe("apt-packages");
-      expect(results[9]?.step).toBe("credentials");
-      expect(results[30]?.step).toBe("cleanup");
+      expect(results[0]?.step).toBe("guard-open");
+      expect(results[results.length - 1]?.step).toBe("guard-lock");
     } finally {
       rmSync(npmPrefix, { recursive: true, force: true });
     }
@@ -226,6 +226,22 @@ describe("setup --all (stubbed module chain)", () => {
     expect(r.stderr).toContain(failStep);
   });
 
+  it("explicitly named steps run between the open and the lock steps", () => {
+    const dir = makeStubSteps(() => "ok");
+    const r = runWithSteps(["env-vars", "--json"], dir);
+    expect(r.status).toBe(0);
+    const results = JSON.parse(r.stdout) as { step: string; status: string }[];
+    expect(results.map((x) => x.step)).toEqual(["guard-open", "env-vars", "guard-lock"]);
+  });
+
+  it("naming a lock step directly runs only what was named", () => {
+    const dir = makeStubSteps(() => "ok");
+    const r = runWithSteps(["guard-lock", "--json"], dir);
+    expect(r.status).toBe(0);
+    const results = JSON.parse(r.stdout) as { step: string; status: string }[];
+    expect(results.map((x) => x.step)).toEqual(["guard-lock"]);
+  });
+
   it("--skip removes the named steps from the run", () => {
     const dir = makeStubSteps(() => "ok");
     const r = runWithSteps(["--all", "--skip", "credentials,git-config", "--json"], dir);
@@ -245,10 +261,15 @@ describe("setup --all (stubbed module chain)", () => {
 describe("setup seam (fixture toolbox)", () => {
   const tempRoots: string[] = [];
 
+  // The toolbox is a clone under repos/ (its workspace has a .devcontainer), so the open and lock steps that bracket
+  // a hand-run step skip themselves instead of changing the fixture's modes.
   function makeToolbox(): { root: string; home: string } {
-    const root = mkdtempSync(join(tmpdir(), "sfr-toolbox-"));
+    const workspace = mkdtempSync(join(tmpdir(), "sfr-toolbox-"));
+    mkdirSync(join(workspace, ".devcontainer"), { recursive: true });
+    const root = join(workspace, "repos", "toolbox");
+    mkdirSync(root, { recursive: true });
     const home = mkdtempSync(join(tmpdir(), "sfr-home-"));
-    tempRoots.push(root, home);
+    tempRoots.push(workspace, home);
     mkdirSync(join(root, ".setup"), { recursive: true });
     mkdirSync(join(root, "tools", "lib"), { recursive: true });
     mkdirSync(join(root, ".runtime"), { recursive: true });
@@ -313,7 +334,7 @@ describe("setup seam (fixture toolbox)", () => {
     expect(r.status).toBe(0);
     const parsed = JSON.parse(r.stdout) as unknown;
     expect(Array.isArray(parsed)).toBe(true);
-    expect((parsed as { step: string }[])[0]?.step).toBe("credentials");
+    expect((parsed as { step: string }[]).map((x) => x.step)).toContain("credentials");
   }, 60_000);
 
   it("an unknown step name is a misuse failure naming the valid set", () => {
@@ -339,7 +360,8 @@ describe("setup claude-guard copilot-guard (default-on)", () => {
     roots.push(dir);
     const home = join(dir, "home");
     mkdirSync(home, { recursive: true });
-    mkdirSync(join(dir, "devenv-root", "repos"), { recursive: true });
+    mkdirSync(join(dir, "devenv-root", "repos", "clone"), { recursive: true });
+    mkdirSync(join(dir, "devenv-root", ".devcontainer"), { recursive: true });
     const snapshot = join(dir, "tiers.json");
     const env: NodeJS.ProcessEnv = {
       ...process.env,
@@ -347,7 +369,8 @@ describe("setup claude-guard copilot-guard (default-on)", () => {
       XDG_CONFIG_HOME: join(home, ".config"),
       XDG_STATE_HOME: join(dir, "state"),
       COPILOT_HOME: join(home, ".copilot"),
-      DEVENV_TOOLBOX_ROOT: REPO_ROOT,
+      // A clone layout: the open and lock steps that bracket the named steps skip themselves.
+      DEVENV_TOOLBOX_ROOT: join(dir, "devenv-root", "repos", "clone"),
       DEVENV_ROOT: join(dir, "devenv-root"),
       DEVENV_TIER_SNAPSHOT: snapshot,
       DEVENV_CLAUDE_MANAGED_SETTINGS: join(dir, "managed-settings.json"),
@@ -374,7 +397,8 @@ describe("setup claude-guard copilot-guard (default-on)", () => {
     const w = world();
     const r = setup(w.env);
     expect(r.status, r.output).toBe(0);
-    expect(r.results.map((x) => x.status)).toEqual(["ok", "ok"]);
+    expect(r.results.map((x) => x.step)).toEqual(["guard-open", "claude-guard", "copilot-guard", "guard-lock"]);
+    expect(r.results.map((x) => x.status)).toEqual(["ok", "ok", "ok", "ok"]);
     expect(installed(w.home)).toBe(true);
   });
 
@@ -400,7 +424,7 @@ describe("setup claude-guard copilot-guard (default-on)", () => {
     writeFileSync(w.snapshot, "{}\n");
     const r = setup(w.env);
     expect(r.status).toBe(1);
-    expect(r.results.map((x) => x.status)).toEqual(["failed", "skipped"]);
+    expect(r.results.map((x) => x.status)).toEqual(["ok", "failed", "skipped", "skipped"]);
     expect(r.output).toContain("WARNING: the command guard is NOT being installed");
     expect(installed(w.home)).toBe(false);
   });

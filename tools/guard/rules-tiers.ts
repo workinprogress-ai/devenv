@@ -212,11 +212,17 @@ function disturbsGuardState(inv: Invocation): boolean {
 const GUARD_STEP_DENY =
   "The setup steps that install or remove the guard's hooks, and setup.ts that runs them, are STRICTLY FORBIDDEN to agents: only the user runs setup, from their own terminal. Never run them, copy them or have another program run them. There is no sanctioned substitute.";
 
+// Guard-owned closing for a refusal that has no route: the session stops and asks, and then takes the user's word.
+// A session that is told a grant was given has no reason to test the lock or the grant file, and testing it is how a
+// simple grant turns into a long investigation.
+const STOP_AND_ASK =
+  "There is no route, so stop here and ask the user, in plain words, for a grant or for instructions. When the user says it is granted or done, take their word for it: run the command again and carry on, and do not check or investigate permissions, locks or grant files to confirm it.";
+
 const LOCKED_WIDEN_DENY =
-  "The toolbox's tools/ and copilot/ trees are kept read-only, and a recursive chmod, chattr or setfacl (or a find that runs one) over a directory that holds them would make them writable. Never change permissions or attributes to make a protected path writable, directly or through a parent directory. There is no sanctioned substitute: report the gap to the user and let them decide.";
+  "The toolbox is kept read-only on purpose: tools/, copilot/ (skills, knowledge, engineering), .devcontainer/, .husky/, .host/, .github/, .vscode/, docs/, the files directly in the toolbox root, and the root directory itself. Never change permissions or attributes (chmod, chattr, setfacl) to make any of them writable, directly or through a parent directory. There is no sanctioned substitute in the running workspace: do not look for another way in. Tell the user that this change has to be made in a cloned copy of the devenv repository (see docs/Nested-Devenv-Development.md)." + " " + STOP_AND_ASK;
 
 const GUARD_PATH_DENY =
-  "The guard's own code, rules, tier snapshot, state, hook files and the project settings files that can switch it off (tools/, copilot/skills/, copilot/knowledge/, copilot/engineering/, the guard's state directory, the Copilot hooks directory, .claude/settings*.json, .github/copilot/settings*.json) are changed only by the user. A command that names one may only read it (cat, ls, grep, head, tail, git diff) or run or check it (node, bash, a test or check runner); never write, create, copy, move, truncate, chmod or remove it, and never redirect onto it. There is no sanctioned substitute: report the gap to the user and let them decide.";
+  "This path is read-only on purpose. Protected are the guard's own code, rules, tier snapshot, state and hook files, the toolbox's code and rules (tools/, copilot/skills/, copilot/knowledge/, copilot/engineering/), the folders its lock keeps read-only (.devcontainer/, .husky/, .host/, .github/, .vscode/, docs/), the files directly in the toolbox root, the project settings files that can switch the guard off (.claude/settings*.json, .github/copilot/settings*.json), the devenv checkout's git hooks and git configuration (.git/hooks, .git/config), which run code at the next commit, the guard's state directory and the Copilot hooks directory. They are changed only by the user. A command that names one may only read it (cat, ls, grep, head, tail, git diff) or run or check it (node, bash, a test or check runner); never write, create, copy, move, truncate, chmod or remove it, and never redirect onto it. Writable in the toolbox root: repos/, tmp/, playground/, .runtime/, .local-artifacts/ and the other runtime directories. There is no sanctioned substitute in the running workspace: do not look for another way in. Tell the user that this change has to be made in a cloned copy of the devenv repository (see docs/Nested-Devenv-Development.md)." + " " + STOP_AND_ASK;
 
 // Programs that run a script file or a program string; one given a guard step is running it.
 const RUNNERS: ReadonlySet<string> = new Set([...unlisted.STDIN_INTERPRETERS, "npx", "pnpm", "npm", "yarn", "tsx", "env", "xargs", ".", "source"]);
@@ -435,7 +441,7 @@ function judgeUnlisted(invocations: readonly Invocation[], ctx: RuleContext): Ru
       ctx.observed.push({ kind: "granted", program: inv.program, command: ctx.command });
       continue;
     }
-    const lines = [ctx.policy.unlisted.denyText.split("{program}").join(inv.program), NO_CIRCUMVENTION, grantLine(inv.program)];
+    const lines = [ctx.policy.unlisted.denyText.split("{program}").join(inv.program), NO_CIRCUMVENTION, grantLine(inv.program), STOP_AND_ASK];
     if (setting.problem !== null) lines.push(`The unlisted-command setting is invalid (${setting.problem}), so it is treated as deny. Tell the user to repair it: run devenv-guard-unlisted allow or devenv-guard-unlisted deny from their own terminal.`);
     return { reason: lines.join(" ") };
   }
@@ -478,6 +484,7 @@ export function evaluate(invocations: readonly Invocation[], ctx: RuleContext): 
       const unit = answer.matchedForm !== undefined ? `${inv.program} ${answer.matchedForm}` : inv.program;
       const lines = [denyReason(ctx.policy, unit, answer.route), ...(answer.reason !== undefined ? [`Why there is no route: ${answer.reason}`] : []), NO_CIRCUMVENTION];
       if (answer.grantable === true) lines.push(grantLine(unit));
+      if (answer.route === undefined) lines.push(STOP_AND_ASK);
       return { reason: lines.join(" ") };
     }
   }

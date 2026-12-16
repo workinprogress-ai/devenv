@@ -1,6 +1,6 @@
 // The toolbox lock against a real temporary tree: which entries lose their write bit, that unlock gives back only
 // the owner bit, that writers take turns, nest and relock when their work fails, and how a stale lock is cleared.
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -17,6 +17,7 @@ import {
   takeWriterLock,
   targetsToolbox,
   treeStatus,
+  writablePaths,
   unlockTrees,
   userLock,
   userUnlock,
@@ -65,6 +66,8 @@ beforeEach(() => {
   put(join(root, "copilot", "knowledge", "sub", ".git", "x"));
   put(join(root, "copilot", "engineering", "e.md"));
   put(join(root, "copilot", "copilot-rules.md"));
+  // Setup pre-creates the runtime directories; the lock tool never does, and a locked root could not.
+  mkdirSync(join(root, ".runtime"), { recursive: true });
   put(join(outside, "target.txt"));
   symlinkSync(outside, join(root, "tools", "lib", "link"));
 });
@@ -148,6 +151,7 @@ describe("lock and unlock", () => {
     symlinkSync(real, join(other, "copilot", "skills"));
     lockTrees(other);
     expect(writable(join(real, "s", "SKILL.md"))).toBe(true);
+    unlockTrees(other);
     rmSync(other, { recursive: true, force: true });
   });
 });
@@ -398,6 +402,7 @@ describe("writeToolbox", () => {
   });
 
   it("warns and carries on without the lock when its state directory cannot be created", async () => {
+    rmSync(join(root, ".runtime"), { recursive: true });
     writeFileSync(join(root, ".runtime"), "");
     const warnings: string[] = [];
     expect(await writeToolbox(accepted(), undefined, () => "ran", (m) => warnings.push(m))).toBe("ran");
@@ -414,5 +419,80 @@ describe("targetsToolbox", () => {
     expect(targetsToolbox(root, root)).toBe(true);
     expect(targetsToolbox(root, link)).toBe(true);
     expect(targetsToolbox(root, outside)).toBe(false);
+  });
+});
+
+describe("the root and the extended folders", () => {
+  beforeEach(() => {
+    for (const rel of [".devcontainer/devcontainer.json", ".devcontainer/devcontainer-lock.json", ".husky/pre-commit", ".husky/_/husky.sh", ".host/h.txt", ".github/w.yml", ".vscode/s.json", "docs/d.md", "README.md", "package.json"]) {
+      put(join(root, ...rel.split("/")));
+    }
+    for (const rel of ["repos/clone/f.txt", ".runtime/state/x", "tmp/t.txt", "playground/p.txt", "node_modules/m/i.js"]) put(join(root, ...rel.split("/")));
+  });
+
+  it("locks the six folders whole, except the excepted path", () => {
+    lockTrees(root);
+    for (const rel of [".devcontainer/devcontainer.json", ".devcontainer", ".husky/pre-commit", ".husky", ".host/h.txt", ".github/w.yml", ".vscode/s.json", "docs/d.md", "docs"]) {
+      expect(writable(join(root, ...rel.split("/"))), rel).toBe(false);
+    }
+    expect(writable(join(root, ".husky", "_", "husky.sh"))).toBe(true);
+    expect(writable(join(root, ".husky", "_"))).toBe(true);
+    // The host's Dev Containers tooling rewrites this file in place; the folder around it stays locked.
+    expect(writable(join(root, ".devcontainer", "devcontainer-lock.json"))).toBe(true);
+    expect(writable(join(root, ".devcontainer"))).toBe(false);
+  });
+
+  it("locks the root directory and its files without touching the writable children", () => {
+    lockTrees(root);
+    for (const rel of [".", "README.md", "package.json"]) expect(writable(join(root, ...rel.split("/"))), rel).toBe(false);
+    for (const rel of ["repos", "repos/clone/f.txt", ".runtime", ".runtime/state/x", "tmp", "tmp/t.txt", "playground/p.txt", "node_modules/m/i.js"]) {
+      expect(writable(join(root, ...rel.split("/"))), rel).toBe(true);
+    }
+  });
+
+  // Root bypasses the mode bits, so the refusals below cannot be observed as uid 0.
+  it.skipIf(process.getuid?.() === 0)("refuses to add, rename or delete a root entry, yet leaves a writable child usable", () => {
+    lockTrees(root);
+    expect(() => writeFileSync(join(root, "NEW.md"), "x")).toThrow(/EACCES/);
+    expect(() => mkdirSync(join(root, "newdir"))).toThrow(/EACCES/);
+    expect(() => rmSync(join(root, "README.md"))).toThrow(/EACCES/);
+    expect(() => writeFileSync(join(root, "README.md"), "y")).toThrow(/EACCES/);
+    writeFileSync(join(root, "tmp", "t.txt"), "ok");
+    mkdirSync(join(root, "tmp", "sub"));
+  });
+
+  it("restores only the owner write bit on the root and its files, and is idempotent", () => {
+    chmodSync(root, 0o775);
+    chmodSync(join(root, "README.md"), 0o664);
+    lockTrees(root);
+    expect(lockTrees(root).changed).toBe(0);
+    unlockTrees(root);
+    expect(unlockTrees(root).changed).toBe(0);
+    expect(mode(root)).toBe(0o755);
+    expect(mode(join(root, "README.md"))).toBe(0o644);
+  });
+
+  it("reports the root as one more group in the status, locked and unlocked", () => {
+    lockTrees(root);
+    const locked = treeStatus(root);
+    expect(locked.find((t) => t.tree === root)?.state).toBe("locked");
+    expect(locked.find((t) => t.tree.endsWith("docs"))?.state).toBe("locked");
+    expect(locked.find((t) => t.tree.endsWith(".husky"))?.state).toBe("locked");
+    expect(writablePaths(root)).toEqual([]);
+    unlockTrees(root);
+    expect(treeStatus(root).every((t) => t.state === "unlocked")).toBe(true);
+    expect(writablePaths(root)).toContain(root);
+  });
+
+  it("writes through the writer wrapper with the root open, then locks it again", () => {
+    lockTrees(root);
+    const out = writeToolboxSync({ ok: true, root }, undefined, () => {
+      writeFileSync(join(root, "NEW.md"), "made while open");
+      return "done";
+    });
+    expect(out).toBe("done");
+    expect(readFileSync(join(root, "NEW.md"), "utf8")).toBe("made while open");
+    expect(writable(root)).toBe(false);
+    expect(writable(join(root, "NEW.md"))).toBe(false);
   });
 });

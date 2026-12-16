@@ -99,6 +99,9 @@ jobs:
       - name: Lint skills
         run: node tools/ts/lint-skills.ts
 
+      - name: Path compatibility (Windows and Mac checkouts)
+        run: node tools/internal/path-compat.ts --all
+
   lint-markdown:
     name: Lint Markdown (changed files)
     runs-on: ubuntu-latest

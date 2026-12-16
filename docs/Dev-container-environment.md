@@ -147,7 +147,7 @@ The bootstrap's `git-config` step also sets `push.useForceIfIncludes=true` (glob
 The dev environment supports two levels of custom scripts:
 
 1. **Organization-level scripts** (`org-custom-bootstrap.sh` and `org-custom-startup.sh`) - Committed to the repository for organization-wide customizations
-2. **User-level scripts** (`user-custom-bootstrap.sh` and `user-custom-startup.sh`) - Local user customizations that are not committed
+2. **User-level scripts** (`user-custom-bootstrap.sh` and `user-custom-startup.sh`, kept in `.runtime/user-custom/`) - Local user customizations that are not committed
 
 ### Organization-Level Custom Scripts
 
@@ -260,6 +260,22 @@ bash .devcontainer/install-extras/tailscale.sh
 * Ask for a hostname for this container
 * Configure SOCKS5 proxy for routing traffic through Tailscale
 * Set up automatic reconnection on container restart
+
+## Windows and Mac hosts
+
+The checkout is Linux-oriented, because the shell scripts and tools run inside a Linux container. Git settings and
+repository files keep a Windows or Mac checkout from breaking it:
+
+* `.gitattributes` makes every text file LF on every host (`* text=auto eol=lf`), keeps `.bat` and `.cmd` files CRLF,
+  and marks binary files, generated files and `git archive` exclusions. `.editorconfig` gives editors the same rules.
+* The pre-commit hook and CI run `tools/internal/path-compat.ts`, which refuses a path that cannot be checked out on
+  every host: two paths that differ only in case, a character Windows forbids (`<>:"|?*`), a name ending in a dot or
+  space, a reserved device name (`con`, `nul`, `com1` and so on), a path over 200 characters, and a `.sh` file
+  committed without its executable bit. It also warns when the checkout's own Git settings show host semantics
+  (`core.ignorecase`, `core.filemode`, `core.symlinks`, `core.autocrlf`).
+* The container's global Git configuration sets `core.symlinks`, `core.filemode`, `core.ignorecase=false`,
+  `core.protectNTFS` and `core.protectHFS`. These are set per repository when a checkout is made, so a clone made
+  on the host keeps the host's values; re-cloning inside the container, or into a Docker volume, gives Linux ones.
 
 ## Container desktop environment
 

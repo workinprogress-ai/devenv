@@ -34,9 +34,9 @@ if [ -f $toolbox_root/.devcontainer/org-custom-startup.sh ]; then
 fi
 
 # Run user-level custom startup (user-specific customizations)
-if [ -f $toolbox_root/.devcontainer/user-custom-startup.sh ]; then
+if [ -f $toolbox_root/.runtime/user-custom/user-custom-startup.sh ]; then
     echo "Running user-level custom startup..."
-    /bin/bash $toolbox_root/.devcontainer/user-custom-startup.sh
+    /bin/bash $toolbox_root/.runtime/user-custom/user-custom-startup.sh
 fi
 
 # Last: lock the toolbox's code and rule trees again (drops a user unlock; a writer still running relocks when it finishes).

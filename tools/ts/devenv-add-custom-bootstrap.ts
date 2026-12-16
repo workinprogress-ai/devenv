@@ -1,14 +1,14 @@
 // devenv-add-custom-bootstrap — add custom bootstrap commands to
-// .devcontainer/user-custom-bootstrap.sh.
+// .runtime/user-custom/user-custom-bootstrap.sh.
 // Commands run each time the container is recreated or bootstrap executes.
 // Each command is syntax-checked (bash -n) before it is appended.
 
 import { existsSync, mkdirSync, appendFileSync, writeFileSync, chmodSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { selfRoot } from "../lib/core/self-root.ts";
+import { userCustomBootstrap, userCustomDir } from "../lib/core/user-custom.ts";
 import { logError, logInfo, logSuccess } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { EXIT_MISUSE } from "../lib/core/exit-codes.ts";
@@ -16,8 +16,8 @@ import { EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 assertNodeFloor();
 
 const devenvRoot = process.env["DEVENV_ROOT"] ?? selfRoot(import.meta.url);
-const bootstrapDir = join(devenvRoot, ".devcontainer");
-const bootstrapScript = join(bootstrapDir, "user-custom-bootstrap.sh");
+const bootstrapDir = userCustomDir(devenvRoot);
+const bootstrapScript = userCustomBootstrap(devenvRoot);
 
 let commands: string[] = [];
 try {
@@ -30,7 +30,7 @@ try {
   if (cli.common.help) {
     console.log(`Usage: devenv-add-custom-bootstrap "command1" "command2" ...
 
-Add custom bootstrap commands to .devcontainer/user-custom-bootstrap.sh.
+Add custom bootstrap commands to .runtime/user-custom/user-custom-bootstrap.sh.
 Commands run each time the container is recreated or bootstrap executes.
 Each command is syntax-checked (bash -n) before it is appended.
 

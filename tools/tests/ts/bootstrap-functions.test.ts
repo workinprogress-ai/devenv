@@ -410,8 +410,8 @@ describe("bootstrap: structural contracts", () => {
     expect(src(BOOTSTRAP_BASH)).toContain("setup_dir=");
   });
 
-  it("bootstrap.bash creates .installs directory", () => {
-    expect(src(BOOTSTRAP_BASH)).toMatch(/mkdir -p.*\.installs/);
+  it("bootstrap.bash writes nothing under the toolbox before setup opens it", () => {
+    expect(src(BOOTSTRAP_BASH)).not.toMatch(/prepare_install_directories|mkdir -p.*\.installs/);
   });
 
   it("bootstrap.bash backs up .bashrc file", () => {
@@ -1454,7 +1454,7 @@ describe("bootstrap: lock", () => {
 describe("bootstrap: task runners", () => {
   it("runner task lists were extracted (guards the extraction itself)", () => {
     expect(runnerTasks("run_bootstrap_tasks", "default_tasks").length).toBeGreaterThanOrEqual(12);
-    expect(runnerTasks("run_update_tasks", "update_tasks").length).toBeGreaterThanOrEqual(11);
+    expect(runnerTasks("run_update_tasks", "update_tasks").length).toBeGreaterThanOrEqual(10);
   });
 
   it("every runner task is a function defined by bootstrap.bash", () => {
@@ -1531,8 +1531,9 @@ describe("bootstrap: docs, helpers, robustness", () => {
     const hooks = [...new Set((fnBody.match(/[a-z]+-custom-bootstrap\.sh/g) ?? []).sort())];
     expect(hooks.length).toBe(2);
     const doc = src(CUSTOMIZATION_DOC);
+    // The fork's hook ships in .devcontainer/; the user's own lives in .runtime/user-custom/, which the read-only toolbox leaves writable.
     for (const h of hooks) {
-      expect(doc).toContain(`.devcontainer/${h}`);
+      expect(doc).toContain(h.startsWith("user-") ? `.runtime/user-custom/${h}` : `.devcontainer/${h}`);
     }
   });
 

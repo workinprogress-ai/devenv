@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// directories.ts — provision step: runtime directories, the C# debugger
-// download + sanity check, dotnet diagnostic optics, and the system settings
-// (inotify limit).
+// directories.ts — provision step: runtime directories (including the root-level
+// ones the lock leaves writable, and the one-time move of files that used to live
+// under .devcontainer/), the C# debugger download + sanity check, dotnet
+// diagnostic optics, and the system settings (inotify limit).
 //
 // Idempotent: mkdir -p everywhere; each optional install is skipped when its
 // marker/already-present check hits; the sysctl append is grep-guarded.
@@ -10,6 +11,9 @@ import { existsSync, mkdirSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { toolbox } from "./lib.ts";
+import { realSetFs, writeToolboxSync } from "../../lib/domain/guard-lock.ts";
+import { resolveToolboxLockRoot } from "../../lib/domain/guard-lock-set.ts";
+import { ensureRuntimeDirs, migrateLegacyFiles } from "../../lib/domain/runtime-layout.ts";
 
 const root = toolbox();
 
@@ -24,6 +28,16 @@ for (const dir of [
 ]) {
   mkdirSync(dir, { recursive: true });
 }
+
+// The root-level runtime directories exist before the root is locked, and files that used to live under
+// .devcontainer/ move to .runtime/ once. Both write into trees the lock covers, so they run with the trees open.
+const layout = writeToolboxSync(resolveToolboxLockRoot(process.env, root, realSetFs), undefined, () => ({
+  created: ensureRuntimeDirs(root),
+  migration: migrateLegacyFiles(root),
+}));
+if (layout.created.length > 0) console.log(`directories: created ${layout.created.join(", ")}`);
+for (const move of layout.migration.moved) console.log(`directories: moved ${move.from} to ${move.to}`);
+for (const warning of layout.migration.warnings) console.error(`WARN: ${warning}`);
 
 // C# debugger: download when absent, then verify it actually works (a
 // downloaded-but-broken vsdbg fails LATE mid-hunt otherwise).

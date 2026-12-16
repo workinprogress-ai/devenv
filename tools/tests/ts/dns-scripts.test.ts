@@ -65,12 +65,14 @@ beforeEach(() => {
 
 afterEach(() => rmrf(tmp));
 
-function run(script: string, opts: { withDnsmasq?: boolean } = {}): { status: number; out: string } {
+function run(script: string, opts: { withDnsmasq?: boolean; mapping?: string | null } = {}): { status: number; out: string } {
   const withDnsmasq = opts.withDnsmasq ?? true;
   if (!withDnsmasq) {
     // Rebuild the stub dir without dnsmasq; sudo/service remain.
     rmrf(join(stubs, "dnsmasq"));
   }
+  // The mapping file defaults to the test tree's config/; null leaves the override unset so the script's own default applies.
+  const mapping = opts.mapping === undefined ? join(tree, "config", "dns-mapping.cfg") : opts.mapping;
   const r = spawnSync("bash", [script], {
     encoding: "utf8",
     env: {
@@ -79,6 +81,7 @@ function run(script: string, opts: { withDnsmasq?: boolean } = {}): { status: nu
       DEVENV_DNS_CONF_DIR: confDir,
       DEVENV_DNS_RESOLV_CONF: resolv,
       DEVENV_DNS_UPSTREAM_FILE: upstream,
+      ...(mapping === null ? {} : { DEVENV_DNS_MAPPING_FILE: mapping }),
     },
   });
   return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
@@ -413,6 +416,27 @@ describe("dns-hijack.sh", () => {
     expect(r.out).toContain(conf());
     expect(readdirSync(confDir)).toEqual(["devenv-split.conf"]);
     expect(stubCalls(stubs, "devenv-add-custom-startup")).toHaveLength(1);
+  });
+
+  it("reads the mapping from .runtime/config under the toolbox root when no override is set", () => {
+    const extras = join(tmp, "box", ".devcontainer", "install-extras");
+    mkdirSync(join(extras, "addon-scripts"), { recursive: true });
+    mkdirSync(join(tmp, "box", ".runtime", "config"), { recursive: true });
+    copyFileSync(HIJACK_SRC, join(extras, "dns-hijack.sh"));
+    copyFileSync(STARTUP_SRC, join(extras, "addon-scripts", "dns-startup.sh"));
+    writeFileSync(join(tmp, "box", ".runtime", "config", "dns-mapping.cfg"), "server=/runtime.example/10.0.0.9\n");
+    const r = run(join(extras, "dns-hijack.sh"), { mapping: null });
+    expect(r.status).toBe(0);
+    expect(rd(conf())).toContain("server=/runtime.example/10.0.0.9");
+    expect(r.out).toContain(join(tmp, "box", ".runtime", "config", "dns-mapping.cfg"));
+  });
+
+  it("fails and points at the sample when the mapping file is missing", () => {
+    const r = run(join(tree, "dns-hijack.sh"), { mapping: join(tmp, "absent", "dns-mapping.cfg") });
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("Configuration file not found");
+    expect(r.out).toContain("dns-mapping.cfg.sample");
+    expect(readdirSync(confDir)).toEqual([]);
   });
 
   it("writes mapping content literally (no second expansion)", () => {

@@ -19,7 +19,7 @@ import {
 } from "./autoapprove.ts";
 import { generatedTierSnapshot, tierSnapshotText } from "./tier-snapshot.ts";
 import { realSetFs, writeToolboxSync } from "./guard-lock.ts";
-import { resolveToolboxLockRoot } from "./guard-lock-set.ts";
+import { ROOT_LOCKED_DIRS, resolveToolboxLockRoot } from "./guard-lock-set.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
@@ -95,6 +95,12 @@ export interface OutputSync {
   written: boolean;
 }
 
+/** True when a repo-relative path sits in a tree the toolbox lock makes read-only (tools/ or a locked root folder). */
+export function inLockedTree(relPath: string): boolean {
+  const top = relPath.split("/")[0] ?? "";
+  return top === "tools" || ROOT_LOCKED_DIRS.includes(top);
+}
+
 /** Check one output, and with `write` bring it in sync. A file that is not
  *  drifted is never written. `pathOverride` lets a test run on a copy. */
 export function syncOutput(o: DescriptorOutput, write: boolean, pathOverride?: string): OutputSync {
@@ -115,7 +121,7 @@ export function syncOutput(o: DescriptorOutput, write: boolean, pathOverride?: s
       }
     };
     // An output inside the toolbox's read-only trees is written with them open, whichever tool asks.
-    if (pathOverride === undefined && o.relPath.startsWith("tools/")) {
+    if (pathOverride === undefined && inLockedTree(o.relPath)) {
       writeToolboxSync(resolveToolboxLockRoot(process.env, ROOT, realSetFs), undefined, put);
     } else {
       put();

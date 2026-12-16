@@ -54,7 +54,7 @@ steps become TS-native.
    - For organization-wide customizations
    - Committed to the repository
 
-4. **`.devcontainer/user-custom-bootstrap.sh`** (optional)
+4. **`.runtime/user-custom/user-custom-bootstrap.sh`** (optional)
    - Run by `run_custom_bootstrap_if_present` right after the org script
    - For personal customizations (created by `devenv-add-custom-bootstrap`)
    - Not tracked in git (ignored)
@@ -77,8 +77,26 @@ The default bootstrap process executes these tasks in order (mirrors the
 10. `reset_bashrc_to_original` — reset bashrc to clean state (set `PRESERVE_BASHRC=1` to keep direct edits)
 11. `install_yq` — install the yq YAML processor (verified download)
 12. `run_setup_first_run` — resolve node onto PATH and run the setup orchestrator (`setup.ts --all`: OS packages, dotnet, node globals, repo deps, then all provisioning steps)
+    The orchestrator runs its install steps first and its provisioning steps after, ending with `guard-lock`, so
+    every step meets an unlocked toolbox. The `directories` step relocks the toolbox when it finishes (it writes
+    inside the unlock window), so a custom hook that runs later must write only to `.runtime/` and the other
+    runtime directories, never to the root or a locked folder.
 13. `record_bootstrap_run_time` — stamp the completed marker
 14. `finish_message` — print the completion summary
+
+### When the toolbox is locked and unlocked
+
+The toolbox's read-only set (see [Nested devenv development](Nested-Devenv-Development.md)) is opened and locked
+at fixed points, always in this order:
+
+- **Bootstrap (create or rebuild):** node comes with the container image (its node feature) and the
+  bootstrap puts it on PATH just before it starts the setup tool; if node is missing the tool never starts, so
+  neither lock step runs and the toolbox is left as it was. Then `setup --all` runs `guard-open` first, every install and provisioning step in the unlocked toolbox, and `guard-lock` last.
+  A rebuilt container needs `guard-open` because file modes outlive the container.
+- **Every container start (`startup.sh`):** `guard-lock clear` first (removes a stale writer lock), then the start-up
+  writers (each unlocks around its own write), then `guard-lock final` last, and `guard-lock report`.
+- **A writer after that:** `git-update` and the other toolbox writers unlock around their own write and lock again
+  when they finish.
 
 ## Update Bootstrap Flow
 
@@ -128,7 +146,7 @@ devenv-add-custom-bootstrap "echo 'Personal setup complete'"
 devenv-add-custom-startup "echo 'Welcome back!'"
 ```
 
-These create `user-custom-bootstrap.sh` and `user-custom-startup.sh` which are automatically ignored by git.
+These create `user-custom-bootstrap.sh` and `user-custom-startup.sh` in `.runtime/user-custom/`, which git ignores and which keeps `.devcontainer/` read-only. Setup moves a file left at the old `.devcontainer/` location there once.
 
 ### Option 2: Selective Bootstrap
 
@@ -243,7 +261,6 @@ run_bootstrap_tasks "${TASKS[@]}"
 - `ensure_home_is_set` - Ensure HOME is set
 - `ensure_bash_is_default_shell` - Verify bash is the login shell
 - `load_version_info` - Load version from git tags
-- `prepare_install_directories` - Create .installs directory
 - `install_yq` - Install the yq YAML processor (verified download)
 - `require_setup_files` - Fail fast when the .setup/ seeds are missing
 - `require_provider_token` - Ensure a provider credential is present (seed import / interactive paste)
@@ -309,7 +326,7 @@ To test your organization-level bootstrap without rebuilding the container:
 bash $DEVENV_ROOT/.devcontainer/org-custom-bootstrap.sh
 
 # Or test user-level bootstrap
-bash $DEVENV_ROOT/.devcontainer/user-custom-bootstrap.sh
+bash $DEVENV_ROOT/.runtime/user-custom/user-custom-bootstrap.sh
 
 # Run specific tasks from bootstrap.bash
 cd $DEVENV_ROOT/.devcontainer

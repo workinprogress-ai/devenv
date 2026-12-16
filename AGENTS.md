@@ -40,3 +40,18 @@ editing: the binding conventions for AI sessions.
   it refreshes from committed HEAD via `repo-cache-update`.
 - The AI never runs mutating git commands; commits go through `/devenv-commit`
   (the `repo-commit` tool).
+
+## A running devenv is read-only
+
+The devenv you are working in (the running workspace) is locked on purpose: its
+code and rules (`tools/`, `copilot/`), the folders `.devcontainer/`, `.husky/`,
+`.host/`, `.github/`, `.vscode/` and `docs/`, the root directory itself and every
+file directly in it cannot be changed from inside it. A write that fails with
+"permission denied", or a command the guard refuses on one of those paths, is
+this lock working, not a fault. Do not look for another way in; tell the user.
+
+Changes to devenv itself are made in a cloned copy of the devenv repository
+(see `docs/Nested-Devenv-Development.md`), reviewed and merged, and reach the
+running workspace through its normal update. Writable places in the running
+workspace: `repos/`, `tmp/`, `playground/`, `write_file/`, `.runtime/`,
+`.local-artifacts/` and the other runtime directories.

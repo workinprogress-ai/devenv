@@ -199,7 +199,7 @@ TS_AUTHKEY=<your-auth-key>
 
 #### Startup Commands
 
-The script registers commands in `.devcontainer/user-custom-startup.sh` (via `devenv-add-custom-startup`) to:
+The script registers commands in `.runtime/user-custom/user-custom-startup.sh` (via `devenv-add-custom-startup`) to:
 
 * Ensure the Tailscale state directory exists
 * Start the Tailscale daemon with userspace networking
@@ -298,8 +298,8 @@ kill %1
 
 ### Container restart loses connection
 
-* **Check startup commands:** Verify `.devcontainer/user-custom-startup.sh` contains the Tailscale startup logic.
-* **Manual restart:** Run `. .devcontainer/user-custom-startup.sh` to reconnect without restarting the container.
+* **Check startup commands:** Verify `.runtime/user-custom/user-custom-startup.sh` contains the Tailscale startup logic.
+* **Manual restart:** Run `. .runtime/user-custom/user-custom-startup.sh` to reconnect without restarting the container.
 
 ---
 

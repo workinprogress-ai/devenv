@@ -5,15 +5,14 @@
 /.setup/
 /.setup/*
 node_modules/
-.pnpm-store/
-.cache/
-# User-level custom scripts (ignored - personal customizations)
+
+# Legacy locations of personal files (now under .runtime/); kept ignored so a copy left behind is never staged
 .devcontainer/user-custom-startup.sh
 .devcontainer/user-custom-bootstrap.sh
 .devcontainer/user-custom-scripts
-
-# user level dev container config
-.devcontainer/install-extras/config/dns-mapping.cfg 
+.devcontainer/install-extras/config/dns-mapping.cfg
+.pnpm-store/
+.cache/
 
 # installers
 dotnet-install.*
@@ -28,6 +27,7 @@ dotnet-install.*
 /mnt/
 /mnt/*
 /playground/
+/write_file/
 /playground/*
 /.installs/
 /.installs/*

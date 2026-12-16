@@ -1,13 +1,13 @@
 // guard-drift.ts — detection only: does the toolbox's read-only set still look the way it was installed?
 // Three things are reported: locked paths that have a write bit (the lock is open, or something reopened it),
 // tracked files that differ from HEAD, and untracked files. The toolbox is checked against its own git checkout,
-// limited to the locked trees; each copilot import is a separate checkout and is checked against its own HEAD.
+// limited to the locked trees and the root's own files; each copilot import is a separate checkout and is checked against its own HEAD.
 // Nothing is repaired and nothing is blocked; a failed git call is a note.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { realSetFs, writablePaths } from "./guard-lock.ts";
-import { IMPORT_DIRS, lockSet } from "./guard-lock-set.ts";
+import { IMPORT_DIRS, lockPlan } from "./guard-lock-set.ts";
 
 export interface DriftReport {
   /** Entries in a locked tree that have a write bit. */
@@ -53,10 +53,12 @@ function status(cwd: string, pathspecs: readonly string[], git: GitRunner): { ch
 /** Check the toolbox at root. Never throws. */
 export function checkDrift(root: string, git: GitRunner = realGit): DriftReport {
   const report: DriftReport = { writable: [], changed: [], untracked: [], notes: [] };
-  report.writable = writablePaths(root).map((p) => relative(root, p));
+  report.writable = writablePaths(root).map((p) => relative(root, p) || ".");
 
   const importRoots = IMPORT_DIRS.map((d) => join(root, "copilot", d));
-  const trees = lockSet(root, realSetFs).filter((t) => !importRoots.includes(t));
+  const plan = lockPlan(root, realSetFs);
+  // The locked trees, then the root's own files (the root directory is not a git path); each copilot import is checked below.
+  const trees = [...plan.trees.filter((t) => !importRoots.includes(t)), ...plan.shallow.filter((p) => p !== root)];
   if (git(root, ["rev-parse", "--is-inside-work-tree"]) === null) {
     report.notes.push(`${root} is not a git checkout, so its changes against HEAD were not checked`);
   } else {

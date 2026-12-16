@@ -484,8 +484,8 @@ fi
 
 Individual developers can add their own customizations using:
 
-- `user-custom-bootstrap.sh` - Personal bootstrap customizations (not committed)
-- `user-custom-startup.sh` - Personal startup customizations (not committed)
+- `.runtime/user-custom/user-custom-bootstrap.sh` - Personal bootstrap customizations (not committed)
+- `.runtime/user-custom/user-custom-startup.sh` - Personal startup customizations (not committed)
 
 Use the helper scripts to add commands:
 

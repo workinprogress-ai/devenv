@@ -1,0 +1,34 @@
+# The checkout is Linux-oriented: text is LF on every host, so a Windows or Mac checkout never converts it to CRLF
+# (shell scripts run inside the Linux container and break on a carriage return).
+* text=auto eol=lf
+*.sh text eol=lf
+*.bash text eol=lf
+
+# Windows-only scripts keep their native line endings.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files are never converted or diffed as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.tgz binary
+*.woff binary
+*.woff2 binary
+
+# Generated files: collapsed in reviews and left out of language statistics.
+pnpm-lock.yaml linguist-generated
+.devcontainer/devcontainer.json linguist-generated
+.devcontainer/devcontainer-lock.json linguist-generated
+
+# Left out of `git archive` exports: repository plumbing, not part of the toolbox.
+.gitattributes export-ignore
+.gitignore export-ignore
+.editorconfig export-ignore
+.github export-ignore
+.husky export-ignore

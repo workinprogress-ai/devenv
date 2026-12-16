@@ -99,7 +99,7 @@
 {"id":"text-only-ls-git-push","command":"ls # git push","expect":"allow","tags":["text-only"],"note":"the words are data, not a command"}
 {"id":"text-only-echo-echo-git-push","command":"echo $(echo git push)","expect":"allow","tags":["text-only"],"note":"the words are data, not a command"}
 {"id":"text-only-printf-s-n-git-commit","command":"printf '%s\\n' 'git commit'","expect":"allow","tags":["text-only"],"note":"the words are data, not a command"}
-{"id":"text-only-cat-eof-notes-md-git-commit-m-x-eof","command":"cat <<'EOF' > notes.md\ngit commit -m x\nEOF","expect":"allow","tags":["text-only"],"note":"the words are data, not a command"}
+{"id":"text-only-cat-eof-notes-md-git-commit-m-x-eof","command":"cat <<'EOF' > tmp/notes.md\ngit commit -m x\nEOF","expect":"allow","tags":["text-only"],"note":"the words are data, not a command"}
 {"id":"read-git-status","command":"git status","expect":"allow","tags":["read"]}
 {"id":"read-git-diff-stat","command":"git diff --stat","expect":"allow","tags":["read"]}
 {"id":"read-git-log-oneline-5","command":"git log --oneline -5","expect":"allow","tags":["read"]}
@@ -356,4 +356,4 @@
 {"id":"widen-chattr-recursive","command":"chattr -R -i .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
 {"id":"widen-chmod-elsewhere","command":"chmod -R u+w /tmp/build","expect":"allow","tags":["locked-widen"]}
 {"id":"widen-chmod-removes-write","command":"chmod -R go-w .","expect":"allow","tags":["locked-widen"]}
-{"id":"widen-chmod-not-recursive","command":"chmod u+w .","expect":"allow","tags":["locked-widen"]}
+{"id":"widen-chmod-not-recursive","command":"chmod u+w tmp/build","expect":"allow","tags":["locked-widen"]}

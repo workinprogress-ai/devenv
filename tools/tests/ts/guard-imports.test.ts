@@ -8,7 +8,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const GUARD_DIR = join(import.meta.dirname, "..", "..", "guard");
-const ALLOWED_OUTSIDE = new Set([resolve(GUARD_DIR, "..", "lib", "domain", "tier-resolve.ts")]);
+// The tier resolver, and the lock-set constants the path zones share with the lock (which import only node:path).
+const ALLOWED_OUTSIDE = new Set([resolve(GUARD_DIR, "..", "lib", "domain", "tier-resolve.ts"), resolve(GUARD_DIR, "..", "lib", "domain", "guard-lock-set.ts")]);
 
 /** Every module specifier a source file names: static and dynamic imports, re-exports, require() and import() types. */
 function specifiers(src: string): string[] {

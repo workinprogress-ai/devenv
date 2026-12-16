@@ -2791,11 +2791,11 @@ install-extras --durable -m
 
 #### Durable installs
 
-Extras install into the running container, so a rebuilt container loses them. `--durable` makes an install permanent: after an extra installs successfully, the runner registers it in `.devcontainer/user-custom-bootstrap.sh` (through [`devenv-add-custom-bootstrap`](#devenv-add-custom-bootstrap)), and the bootstrap runs it again on every container creation:
+Extras install into the running container, so a rebuilt container loses them. `--durable` makes an install permanent: after an extra installs successfully, the runner registers it in `.runtime/user-custom/user-custom-bootstrap.sh` (through [`devenv-add-custom-bootstrap`](#devenv-add-custom-bootstrap)), and the bootstrap runs it again on every container creation:
 
 ```bash
 install-extras --durable helm
-# adds to .devcontainer/user-custom-bootstrap.sh:
+# adds to .runtime/user-custom/user-custom-bootstrap.sh:
 "${DEVENV_TOOLS:-}/install-extras" helm.sh || echo "WARN: durable extra helm.sh failed" >&2
 ```
 
@@ -2806,13 +2806,13 @@ install-extras --durable helm
 - **A failing extra only warns.** The setup step aborts the whole bootstrap when `user-custom-bootstrap.sh` fails, so each entry ends in a `|| echo "WARN: ..."` guard: one bad extra (a network blip, a retired download) cannot block the container, but the failure is still printed.
 - **The runner is called through `$DEVENV_TOOLS`**, because the bootstrap stage exports it but does not put `tools/` on `PATH`.
 - **Extras run on every bootstrap**, so they should be safe to repeat. Several installers skip a version that is already present (`claude.sh`, `python-tools.sh`, `postman.sh`, the pinned tools in `local-cluster-stack.sh`); the others simply install again, which costs bootstrap time.
-- To remove a durable extra, delete its line from `.devcontainer/user-custom-bootstrap.sh`.
+- To remove a durable extra, delete its line from `.runtime/user-custom/user-custom-bootstrap.sh`.
 
 #### DNS Hijack Setup
 
 The `dns-hijack.sh` script configures split-horizon DNS using dnsmasq, allowing you to route specific domains to different DNS servers (useful for routing internal domains to VPN or local servers).
 
-**Configuration File:** `.devcontainer/install-extras/config/dns-mapping.cfg`
+**Configuration File:** `.runtime/config/dns-mapping.cfg` (machine-local, under the toolbox root; start from the sample at `.devcontainer/install-extras/config/dns-mapping.cfg.sample`, and set `DEVENV_DNS_MAPPING_FILE` to use another path)
 
 The script requires a configuration file containing domain-to-server mappings. Each line should follow the dnsmasq server directive format:
 
@@ -2839,7 +2839,7 @@ install-extras dns-hijack
 
 **Setup Steps:**
 
-1. Ensure the config file exists at `.devcontainer/install-extras/config/dns-mapping.cfg`
+1. Ensure the config file exists at `.runtime/config/dns-mapping.cfg` (copy the sample from `.devcontainer/install-extras/config/dns-mapping.cfg.sample`; an existing file from the old `.devcontainer/install-extras/config/` location is moved there by setup)
 2. Run `install-extras dns-hijack` to install and configure dnsmasq
 3. The script will fail with a helpful error if the config file is missing
 
@@ -2976,7 +2976,7 @@ devenv-add-env-vars "MY_API_KEY=abc123" "DEBUG_MODE=true"
 
 ### `devenv-add-custom-bootstrap`
 
-Adds custom commands to `.devcontainer/user-custom-bootstrap.sh` that run whenever the devcontainer is created or the bootstrap sequence executes. These are user-level customizations that are not committed to the repository.
+Adds custom commands to `.runtime/user-custom/user-custom-bootstrap.sh` that run whenever the devcontainer is created or the bootstrap sequence executes. These are user-level customizations that are not committed to the repository.
 
 ```bash
 devenv-add-custom-bootstrap "command1" "command2" ...
@@ -2999,7 +2999,7 @@ devenv-add-custom-bootstrap "echo 'Personal bootstrap step'" "apt-get update"
 
 ### `devenv-add-custom-startup`
 
-Adds custom commands to `.devcontainer/user-custom-startup.sh` that will run each time VS Code starts. These are user-level customizations that are not committed to the repository.
+Adds custom commands to `.runtime/user-custom/user-custom-startup.sh` that will run each time VS Code starts. These are user-level customizations that are not committed to the repository.
 
 ```bash
 devenv-add-custom-startup "command1" "command2" ...

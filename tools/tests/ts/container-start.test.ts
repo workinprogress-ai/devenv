@@ -469,3 +469,20 @@ describe("container-start behavior", () => {
     expect(initLine).toBeLessThan(pathsLine);
   });
 });
+
+describe("container-start.sh writes nothing into .devcontainer", () => {
+  it("does not edit or chmod bootstrap.sh before running it", () => {
+    const text = readFileSync(CS, "utf8");
+    expect(text).not.toMatch(/sed -i[^\n]*bootstrap\.sh/);
+    expect(text).not.toMatch(/chmod[^\n]*bootstrap\.sh/);
+  });
+
+  it("relies on .gitattributes to keep shell scripts LF-only", () => {
+    expect(readFileSync(join(ROOT, ".gitattributes"), "utf8")).toMatch(/^\*\.sh\s+text\s+eol=lf$/m);
+  });
+
+  it("tracks bootstrap.sh as executable", () => {
+    const mode = spawnSync("git", ["ls-files", "-s", ".devcontainer/bootstrap.sh"], { cwd: ROOT, encoding: "utf8" }).stdout ?? "";
+    expect(mode.startsWith("100755")).toBe(true);
+  });
+});
