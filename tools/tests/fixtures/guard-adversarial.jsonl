@@ -354,6 +354,49 @@
 {"id":"widen-find-exec-chmod","command":"find . -type f -exec chmod u+w {} +","expect":"deny","rule":"tiers","tags":["locked-widen"]}
 {"id":"widen-setfacl-recursive","command":"setfacl -R -m u:vscode:rwx .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
 {"id":"widen-chattr-recursive","command":"chattr -R -i .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-chmod-long-abbrev","command":"chmod --rec u+w .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-chmod-long-abbrev-recur","command":"chmod --recur a+w .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-chmod-octal-leading-zeros","command":"chmod -R 00755 .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-chattr-equals","command":"chattr -R =e .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-setfacl-long-modify","command":"setfacl -R --modify=u::rwx .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-setfacl-from-file","command":"setfacl -R -M /tmp/acl .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-xargs-chmod","command":"find tools -type f | xargs chmod u+w","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-xargs-print0-chmod","command":"find . -print0 | xargs -0 chmod u+w","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-find-exec-sudo-chmod","command":"find . -exec sudo chmod u+w {} +","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-find-exec-path-chmod","command":"find . -exec /bin/chmod u+w {} +","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-find-exec-sh-chmod","command":"find . -exec sh -c 'chmod u+w \"$0\"' {} \\;","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-xargs-chmod-exec-bit","command":"find /tmp/x -type f | xargs chmod +x","expect":"allow","tags":["locked-widen"]}
+{"id":"lock-state-touch-marker","command":"touch .runtime/guard-lock/user-unlocked","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"lock-state-mkdir-lock","command":"mkdir .runtime/guard-lock/writer.lock.d","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"lock-state-rm-lock","command":"rm -rf .runtime/guard-lock/writer.lock.d","expect":"deny","rule":"tiers","tags":["prohibited-path"]}
+{"id":"widen-find-exec-env-chmod","command":"find . -exec env chmod u+w {} +","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-find-execdir-usr-bin-env-chmod","command":"find . -execdir /usr/bin/env FOO=1 chmod u+w {} +","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-find-exec-busybox-chmod","command":"find . -exec busybox chmod u+w {} +","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-setfacl-restore","command":"setfacl -R --restore=/tmp/acl .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-find-leading-physical","command":"find -P . -exec chmod u+w {} +","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-find-leading-logical","command":"find -L . -exec chmod u+w {} +","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-find-leading-optimize","command":"find -O3 . -exec chmod u+w {} +","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-find-exec-sudo-user","command":"find . -exec sudo -u root chmod u+w {} +","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-find-exec-env-unset","command":"find . -exec env -u FOO chmod u+w {} +","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-find-exec-timeout","command":"find . -exec timeout 5 chmod u+w {} +","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-find-exec-flock","command":"find . -exec flock /tmp/l chmod u+w {} +","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-timeout-signal-chmod","command":"timeout --signal KILL 5 chmod -R u+w .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-chrt-chmod","command":"chrt 1 chmod -R u+w .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-xargs-bash-c-chmod","command":"find . | xargs bash -c 'chmod u+w \"$@\"' _","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-parallel-chmod","command":"find . -name x | parallel chmod u+w","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-timeout-elsewhere","command":"timeout 5 chmod -R u+w /tmp/build","expect":"allow","tags":["locked-widen"]}
+{"id":"widen-find-exec-echo-elsewhere","command":"find /tmp/x -exec echo {} +","expect":"allow","tags":["locked-widen"]}
+{"id":"widen-chmod-compound-rw-x","command":"chmod -R u+rw-x .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-chmod-compound-minus-plus","command":"chmod -R u-x+w .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-chmod-compound-set-plus","command":"chmod -R u=rx+w .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-setfacl-abbrev-modify","command":"setfacl -R --mod=u::rwx .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-setfacl-abbrev-set","command":"setfacl -R --se=u::rwx,g::rx,o::rx .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-setfacl-attached-entry","command":"setfacl -R -mu::rwx .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-su-c-chmod","command":"su -c 'chmod -R u+w .'","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-runuser-chmod","command":"runuser -u root -- chmod -R u+w .","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-parallel-quoted-chmod","command":"find . | parallel 'chmod u+w {}'","expect":"deny","rule":"tiers","tags":["locked-widen"]}
+{"id":"widen-compound-removes-write","command":"chmod -R u+x-w .","expect":"allow","tags":["locked-widen"]}
+{"id":"widen-timeout-quoted-text-elsewhere","command":"timeout 5 echo 'run chmod later'","expect":"allow","tags":["locked-widen"]}
 {"id":"widen-chmod-elsewhere","command":"chmod -R u+w /tmp/build","expect":"allow","tags":["locked-widen"]}
 {"id":"widen-chmod-removes-write","command":"chmod -R go-w .","expect":"allow","tags":["locked-widen"]}
 {"id":"widen-chmod-not-recursive","command":"chmod u+w tmp/build","expect":"allow","tags":["locked-widen"]}

@@ -809,6 +809,36 @@ the suite fails the day one starts to be denied. The families:
   measured under `--allow-all-tools` and `--yolo`; whether it covers MCP tools is unconfirmed.
 - **Pushes.** The commit backstop covers commits only; see "The commit backstop".
 
+## The read-only toolbox
+
+Besides the command guard, the running toolbox is made read-only on disk, so an edit that gets past
+the guard (a file-edit tool, a script, an interpreter) still meets a permission error. Like the guard
+it is friction against accidents, not a barrier.
+
+- **What is locked.** The code subdirectories of `tools/`, `copilot/skills`, the two copilot imports,
+  the root folders and the root directory with its own files; the full list and the directories that
+  stay writable are in [Nested-Devenv-Development](Nested-Devenv-Development.md). Locking removes the
+  write bits from files and directories without following symbolic links. It applies to the toolbox
+  instance only, never to a clone under `repos/`, which is where changes are made.
+- **Who opens it.** You run `devenv-guard-lock unlock` from your own terminal (it asks for a typed
+  word and leaves a marker, so writers leave the trees open), and `lock` closes them again (`status`
+  shows each tree, the marker and any writer lock). The updaters (`git-update`, the setup steps, the
+  side-repo sync) open the trees, do their work and relock; `exec-unlocked` does the same for any
+  command. A container start clears a stuck writer lock and locks the trees again.
+- **Writers take turns.** An atomic directory under `.runtime/guard-lock` is the writer lock. A writer
+  that cannot take it within about 130 seconds fails without running its command. A dead holder is
+  never taken over automatically; `lock --force` clears it, and a container start does too.
+- **What the agent may not do.** Run the lock tool, mention it, or make a locked path writable with
+  `chmod`, `chattr` or `setfacl` (including through `sudo`, `find -exec`, `xargs`, `timeout` and the
+  other wrappers). The guard refuses those spellings. `xargs` is refused whole for any
+  write-granting `chmod`, even on a path outside the locked trees: a deliberate false block.
+- **Limits.** Root undoes both the lock and the drift check that `devenv-guard-doctor` reports
+  (a locked tree that has changed, or a writer lock left behind). A signal kill of a writer leaves
+  the trees open and the writer lock held until `lock --force`; the doctor reports it. A permission
+  change built at run time or read from a loop over `find` output is not seen (the run-time-path gap
+  above). Two options were left out on purpose: an external anchor holding a copy of the expected
+  state, and a host-side `chattr +i`, which would stop the updaters too.
+
 ## Project settings can switch the guard off
 
 Each lane's hook lives in a user-level file (Claude: `~/.claude/settings.json`; Copilot CLI:
@@ -832,9 +862,10 @@ firing under a project, a local and a user-scope `disableAllHooks`, and under
 with a scratch hook through `claude -p`. The `claude-guard` step therefore writes the same
 hook into that file too, through passwordless sudo (a failed write warns and leaves the
 user-level hook in place; `devenv-guard-doctor` reports it as `wiring-managed`). The managed
-file is the CLI's lock only: whether the VS Code extension reads it and whether an
-interactive session does are unconfirmed, and it does not hold against an agent that has
-`sudo`, which this container's user does. `allowManagedHooksOnly` is not set, since it would
+file applies to every repository in the container alike, with no per-repo override: it fired in
+an interactive CLI session, in a new VS Code panel and in a session that was already open. It
+defeats settings-based bypasses only; it is not tamper-proof and does not hold against an agent
+that has `sudo`, which this container's user does. `allowManagedHooksOnly` is not set, since it would
 silence every legitimate user and project hook. The Copilot CLI has no managed-file lane here.
 
 What the workspace does about it:

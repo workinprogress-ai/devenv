@@ -138,7 +138,7 @@ function zones(world: PathWorld): { dirs: Zone[]; files: Zone[] } {
   const dirs: Zone[] = [];
   const files: Zone[] = [];
   for (const root of roots) {
-    dirs.push(zoneOf(join(root, "tools"), ["cache", "custom"]), zoneOf(join(root, "copilot", "skills")), zoneOf(join(root, "copilot", "knowledge")), zoneOf(join(root, "copilot", "engineering")));
+    dirs.push(zoneOf(join(root, "tools"), ["cache", "custom"]), zoneOf(join(root, "copilot", "skills")), zoneOf(join(root, "copilot", "knowledge")), zoneOf(join(root, "copilot", "engineering")), zoneOf(join(root, ".runtime", "guard-lock")));
     files.push(zoneOf(join(root, "docs", "Skills.md")));
     for (const folder of ROOT_LOCKED_DIRS) dirs.push(zoneOf(join(root, folder), []));
     // Git runs what the devenv checkout's own hooks and configuration hold at the next commit; other repositories are the session's to work in.
@@ -358,6 +358,10 @@ function invocationCwd(inv: Invocation, world: PathWorld): string | null | undef
 }
 
 const PERMISSION_TOOLS = new Set(["chmod", "chattr", "setfacl"]);
+// Programs that run the command after their own options, which may take values (`sudo -u root`, `timeout 5`, `chrt 10`).
+const WIDEN_WRAPPERS = /^(sudo|doas|su|runuser|setpriv|env|nice|nohup|timeout|stdbuf|command|exec|time|ionice|setsid|busybox|chrt|flock|taskset|unshare|nsenter|parallel|strace|ltrace|watch|script)$/;
+const SHELL_PROGRAMS = /^(sh|bash|dash|zsh)$/;
+const NAMES_PERMISSION_TOOL = /\b(chmod|chattr|setfacl)\b/;
 
 /** Whether a permission program's arguments add write access: a `chmod` mode with a write bit or a copied class, an unlock of `chattr`
  *  (`-i`, `-a`), a `setfacl` entry with `w`. A mode that only removes bits, and a flag alone, grant nothing. */
@@ -365,15 +369,33 @@ function grantsWrite(program: string, args: readonly string[]): boolean {
   if (program === "chmod") {
     if (args.some((a) => a.startsWith("--reference"))) return true;
     return args.some((a) => {
-      if (/^[0-7]{1,4}$/.test(a)) return [...a.slice(-3)].some((d) => (Number(d) & 2) !== 0);
+      if (/^[0-7]+$/.test(a)) return [...a.slice(-3)].some((d) => (Number(d) & 2) !== 0);
       return !a.startsWith("--") && a.split(",").some((c) => {
-        const m = /^[ugoa]*([-+=])([rwxXstugo]*)$/.exec(c);
-        return m !== null && m[1] !== "-" && /[wugo]/.test(m[2] as string);
+        // A clause may chain operations (`u+rw-x`, `u=rx+w`): each one that adds or sets with a write bit or a copied class counts.
+        const m = /^[ugoa]*((?:[-+=][rwxXstugo]*)+)$/.exec(c);
+        return m !== null && [...(m[1] as string).matchAll(/([-+=])([rwxXstugo]*)/g)].some((o) => o[1] !== "-" && /[wugo]/.test(o[2] as string));
       });
     });
   }
-  if (program === "chattr") return args.some((a) => /^[-=][A-Za-z]*[ia]/.test(a));
-  return args.some((a) => /:[-rwxX]*w[-rwxX]*(,|$)/.test(a)) && args.some((a) => /^(-[A-Za-z]*[mMs]|--(modify|modify-file|set|set-file))$/.test(a));
+  // `=attrs` sets the attribute list outright and so can drop the immutable flag; `-i` and `-a` remove it directly.
+  if (program === "chattr") return args.some((a) => /^=/.test(a) || /^-[A-Za-z]*[ia]/.test(a));
+  // An entry read from a file (`-M`, `--modify-file`, `--set-file`, `--restore`) is unknown, so it counts as granting.
+  if (args.some((a) => /^-[A-Za-z]*M/.test(a) || isLongOption(a, ["modify-file", "set-file", "restore"]))) return true;
+  // An entry with a write bit, given to a modify or set option: as the next word, attached to `-m`, or after `=` on a (possibly abbreviated) long option.
+  const modifies = args.some((a) => (/^-[A-Za-z]*[ms]/.test(a) && !a.startsWith("--")) || isLongOption(a, ["modify", "set"]));
+  return modifies && args.some((a) => /:[-rwxX]*w[-rwxX]*(,|$)/.test(a));
+}
+
+/** True when a word is a long option that `names` could complete (GNU getopt accepts any unambiguous prefix: `--mod`, `--se`). */
+function isLongOption(word: string, names: readonly string[]): boolean {
+  if (!word.startsWith("--")) return false;
+  const name = word.slice(2).split("=")[0] as string;
+  return name.length >= 2 && names.some((n) => n.startsWith(name));
+}
+
+/** True for a recursive flag, including the long option's unambiguous abbreviations (`--rec`, `--recur`). */
+function isRecursiveFlag(a: string): boolean {
+  return /^-[A-Za-z]*R/.test(a) || (a.startsWith("--rec") && "--recursive".startsWith(a));
 }
 
 /** The words of a permission program that name what it changes: not its flags, its mode or its entry. */
@@ -392,11 +414,25 @@ export function widensLockedPaths(inv: Invocation, world: PathWorld = liveWorld(
   if (target !== inv && widensLockedPaths(target, world)) return true;
   let program = target.program;
   let args = target.args;
-  if (program === "sudo" || program === "doas") {
-    const at = args.findIndex((a) => PERMISSION_TOOLS.has(a) || a === "find");
+  // Behind xargs the paths come from standard input, which the guard cannot read: a write-granting permission change is refused whole,
+  // also when a shell is given the command as text.
+  if (program !== null && target.wrappers.includes("xargs")) {
+    if (PERMISSION_TOOLS.has(program)) return grantsWrite(program, args);
+    if (SHELL_PROGRAMS.test(program) && args.some((x) => NAMES_PERMISSION_TOOL.test(x))) return true;
+  }
+  // The parser tags a wrapper's value option as the program (`timeout --signal KILL 5 chmod` reads as program `5`), so a tagged wrapper counts too.
+  const wrapped = program !== null && !PERMISSION_TOOLS.has(program) && program !== "find" && target.wrappers.length > 0;
+  if (program !== null && (WIDEN_WRAPPERS.test(program) || wrapped)) {
+    // A command given to the wrapper as one text word (`su -c 'chmod ...'`, `parallel 'chmod ...'`) is a shell command that names the tool.
+    if (args.some((a, i) => /\s/.test(a) && NAMES_PERMISSION_TOOL.test(a) && (/^-[A-Za-z]*c$/.test(args[i - 1] ?? "") || program === "parallel" || program === "watch"))) return true;
+    // Whatever options the wrapper takes first, the permission tool (or find) is the first word that names one.
+    const at = args.findIndex((a) => PERMISSION_TOOLS.has(posix.basename(a)) || posix.basename(a) === "find");
     if (at === -1) return false;
-    program = args[at] as string;
+    const inner = posix.basename(args[at] as string);
+    const fromInput = program === "parallel";
+    program = inner;
     args = args.slice(at + 1);
+    if (fromInput && PERMISSION_TOOLS.has(program)) return grantsWrite(program, args);
   }
   if (program === null) return false;
   const cwd = invocationCwd(inv, world);
@@ -436,15 +472,36 @@ export function widensLockedPaths(inv: Invocation, world: PathWorld = liveWorld(
     if (!grantsWrite(program, args)) return false;
     const words = permissionPaths(program, args);
     if (onRoot(words)) return true;
-    return args.some((a) => /^-[A-Za-z]*R/.test(a) || a === "--recursive") && over(words);
+    return args.some(isRecursiveFlag) && over(words);
   }
   if (program !== "find") return false;
+  // The roots follow find's leading options (`-H`, `-L`, `-P`, `-O<n>`, `-D <opts>`) and precede its first expression.
+  let first = 0;
+  while (first < args.length) {
+    const a = args[first] as string;
+    if (/^-(H|L|P|O\d*)$/.test(a)) first++;
+    else if (a === "-D") first += 2;
+    else break;
+  }
   const roots: string[] = [];
-  for (const a of args) {
+  for (const a of args.slice(first)) {
     if (a.startsWith("-") || a === "!" || a === "(") break;
     roots.push(a);
   }
-  const runs = args.some((a, i) => /^-(exec|execdir|ok|okdir)$/.test(a) && PERMISSION_TOOLS.has(args[i + 1] ?? "") && grantsWrite(args[i + 1] as string, args.slice(i + 2)));
+  // Every -exec command is scanned whole, up to its `;` or `+`: the permission tool may sit behind any wrapper and any wrapper
+  // option (`sudo -u root`, `timeout 5`, `env -u X`), so the first word that names one is taken as the command.
+  const runs = args.some((a, i) => {
+    if (!/^-(exec|execdir|ok|okdir)$/.test(a)) return false;
+    const rest = args.slice(i + 1);
+    const end = rest.findIndex((x) => x === ";" || x === "\\;" || x === "+");
+    const words = end === -1 ? rest : rest.slice(0, end);
+    return words.some((w, j) => {
+      if (/\s/.test(w) && NAMES_PERMISSION_TOOL.test(w) && /^-[A-Za-z]*c$/.test(words[j - 1] ?? "")) return true;
+      const cmd = posix.basename(w);
+      if (PERMISSION_TOOLS.has(cmd)) return grantsWrite(cmd, words.slice(j + 1));
+      return SHELL_PROGRAMS.test(cmd) && words.slice(j + 1).some((x) => NAMES_PERMISSION_TOOL.test(x));
+    });
+  });
   return runs && over(roots.length === 0 ? ["."] : roots);
 }
 
