@@ -131,6 +131,34 @@ types:
         type: team
         permission: push
 
+  # Test repositories
+  # Format: test.<app>.<type> where <type> is e2e, acceptance or api
+  # Examples: test.reqord.e2e, test.reqord.api
+  test:
+    description: Per-application test suites (e2e, acceptance, api)
+    template: template.test
+    naming_pattern: '^test\.[a-z0-9-]+\.(e2e|acceptance|api)$'
+    naming_example: "test.reqord.e2e, test.reqord.acceptance, or test.reqord.api"
+    mainBranch: master
+    allowedMergeTypes:
+      - rebase
+    deletePRBranchOnMerge: true
+    hasWiki: false
+    hasIssues: true
+    hasDiscussions: false
+    hasProjects: false
+    allowAutoMerge: false
+    allowUpdateBranch: true
+    allowForking: false
+    post_creation_script: ".repo/post-create.sh"
+    delete_post_creation_script: true
+    post_creation_commit_handling: amend
+    rulesetConfigFile: ruleset-default.json
+    access:
+      - name: Engineering
+        type: team
+        permission: push
+
   # DevOps infrastructure repositories
   # Format: devops.<app>
   # Examples: devops.reqord, devops.deathstar
