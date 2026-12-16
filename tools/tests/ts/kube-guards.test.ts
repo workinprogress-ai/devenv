@@ -448,8 +448,19 @@ describe("scripts/kube-guards", () => {
       const r = runTool("kube-node-drain", ["node-a", "--yes"], NODES);
       expect(r.status).toBe(0);
       expect(r.out).toContain("evicting pod/web-1");
-      expect(callLog()).toContain("kubectl drain node-a --ignore-daemonsets --timeout=5m --dry-run=server");
+      expect(callLog()).toContain("kubectl drain node-a --ignore-daemonsets --timeout=15s --dry-run=server");
       expect(writes()).toEqual(["kubectl drain node-a --ignore-daemonsets --timeout=5m"]);
+    });
+
+    it("kube-node-drain: labels the dry-run list as candidates, since a disruption budget can still block the drain", () => {
+      const r = runTool("kube-node-drain", ["node-a", "--yes"], NODES);
+      expect(r.out).toContain("eviction candidates: a disruption budget can still block one");
+    });
+
+    it("kube-node-drain: the dry-run never waits longer than the drain's own timeout", () => {
+      runTool("kube-node-drain", ["node-a", "--timeout", "10s", "--yes"], NODES);
+      expect(callLog()).toContain("kubectl drain node-a --ignore-daemonsets --timeout=10s --dry-run=server");
+      expect(writes()).toEqual(["kubectl drain node-a --ignore-daemonsets --timeout=10s"]);
     });
 
     it("kube-node-drain: emptyDir deletion and the timeout are explicit flags", () => {

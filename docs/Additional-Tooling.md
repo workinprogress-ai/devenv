@@ -3198,7 +3198,9 @@ grant, and the common jobs have their own tools.
 
 `kube-delete` accepts `job`, `cronjob` and `configmap` and refuses every other kind, naming
 `kube-pod-delete` for pods. `kube-node-drain` skips DaemonSet pods, previews the eviction with a server
-dry-run and deletes emptyDir data only when `--delete-emptydir-data` is given. `kube-node-taint` with no
+dry-run and deletes emptyDir data only when `--delete-emptydir-data` is given. The preview fails for a pod a
+disruption budget blocks right now, after at most 15 seconds (or `--timeout` if shorter), and its pod list is
+candidates only: pods that share one budget each pass alone, so the real drain can still block. `kube-node-taint` with no
 taint lists the node's taints, in the `KEY[=VALUE]:EFFECT` spelling `kube-pod-tolerate` also takes.
 `kube-pod-tolerate` appends to the workload's existing tolerations and replaces its pods; where a GitOps
 controller owns the workload the next sync can revert the change, so the durable toleration belongs in the
