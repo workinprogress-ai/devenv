@@ -115,10 +115,10 @@ unless the one opt-out file `${XDG_CONFIG_HOME:-~/.config}/devenv/guard-disabled
 guard is on by default, so a fresh or rebuilt container is guarded, and with the opt-out file
 each step removes the guard's own entry instead. The older `guard-enabled` file is ignored. To
 turn the guard off or on, run `devenv-guard-ctl --disable` / `--enable` from your own terminal
-(`--status` shows the state). A running Copilot CLI needs a restart to see a change.
+(`--status` shows the state). A running Copilot CLI needs a restart to see a change. The `claude-guard` step also writes the same hook into Claude Code's managed settings (`/etc/claude-code/managed-settings.json`, through passwordless `sudo`), so no repository's settings can switch it off and every repository in the container follows the same rule; the opt-out file removes that entry too. It stops settings-based bypasses only: it is not tamper-proof against an agent with `sudo`.
 Bootstrap runs both steps with the rest of setup (a rebuild or a lost home restores the guard, since a missing home marker triggers a bootstrap); a failing guard step stops setup like any other step, with a warning that names the repair. `devenv-guard-doctor` reports whether each lane is standing. A pre-commit backstop additionally
 refuses commits made inside an AI session that did not come through `repo-commit`; a commit
-from a normal terminal is never affected. The full contract is in [Command-Guard](Command-Guard.md).
+from a normal terminal is never affected. The toolbox's own code (`tools/` subdirectories, `copilot/skills`, and the two copilot imports) is also read-only on disk: a container start locks it, you open it with `devenv-guard-lock unlock` from your own terminal, and the updaters open and relock it around their work. The full contract is in [Command-Guard](Command-Guard.md).
 
 ### Agent command-line tools
 

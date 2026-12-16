@@ -111,7 +111,13 @@ run_bootstrap() {
     done
     
     echo "Lock acquired, running bootstrap..."
-    
+
+    # A restart ends every writer of the previous run, so a toolbox writer lock left behind is stale. Clear it before
+    # bootstrap's own writers start; on a first run node or the step may not exist yet, which needs no clearing.
+    if command -v node >/dev/null 2>&1 && [ -f "$toolbox_root/tools/ts/setup-steps/guard-lock.ts" ]; then
+        DEVENV_TOOLBOX_ROOT="$toolbox_root" node "$toolbox_root/tools/ts/setup-steps/guard-lock.ts" clear || echo "guard-lock clear failed; a stale writer lock may block updates until you run devenv-guard-lock lock --force" >&2
+    fi
+
     # Run bootstrap (git keeps it executable and, through .gitattributes, LF-only, so it is run as it is checked out)
     # bootstrap.sh takes the same lock for its other entry paths; tell it this
     # run already holds it so it does not wait on its own parent. The child runs

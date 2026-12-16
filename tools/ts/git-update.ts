@@ -9,7 +9,7 @@
 
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { realSetFs, writeToolboxSync } from "../lib/domain/guard-lock.ts";
+import { LockBusyError, realSetFs, writeToolboxSync } from "../lib/domain/guard-lock.ts";
 import { resolveToolboxLockRoot } from "../lib/domain/guard-lock-set.ts";
 import { selfRoot } from "../lib/core/self-root.ts";
 import { refreshTierSnapshot } from "../lib/domain/tier-snapshot-refresh.ts";
@@ -41,7 +41,15 @@ function git(args: string[], input?: string): Run {
   };
   if (!TREE_CHANGING.has(args[0] ?? "")) return step();
   const top = gitCheck(null, ["rev-parse", "--show-toplevel"]);
-  return writeToolboxSync(lockRoot, top.ok ? top.out.trim() : undefined, step);
+  // A writer that cannot get the lock in time is a failed step, not a crash: a stash push must still reach its pop.
+  try {
+    return writeToolboxSync(lockRoot, top.ok ? top.out.trim() : undefined, step);
+  } catch (e) {
+    if (!(e instanceof LockBusyError)) throw e;
+    // Printed here, since most callers show only the failure line and not the step's output.
+    console.error(`${errorMessage(e)} (git ${args.join(" ")} was not run; if a stash was pushed, recover it with: git stash pop)`);
+    return { status: 1, out: "" };
+  }
 }
 
 function fail(...lines: string[]): never {
@@ -235,6 +243,7 @@ if (git(["status", "--porcelain"]).out.trim() !== "") {
     console.log("Reapplying stashed changes...");
     const pop = git(["stash", "pop"]);
     if (pop.status !== 0) {
+      if (pop.out.trim() !== "") console.error(pop.out.trimEnd());
       console.error("Warning: Failed to automatically reapply stashed changes.");
       console.error("You may need to resolve conflicts manually.");
       process.exit(1);

@@ -1,6 +1,6 @@
 // The toolbox lock against a real temporary tree: which entries lose their write bit, that unlock gives back only
 // the owner bit, that writers take turns, nest and relock when their work fails, and how a stale lock is cleared.
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -12,9 +12,11 @@ import {
   forceLock,
   lockStatus,
   lockTrees,
+  lockUnlessUserUnlocked,
   releaseWriterLock,
   stateDir,
   takeWriterLock,
+  takeWriterLockSync,
   targetsToolbox,
   treeStatus,
   writablePaths,
@@ -332,7 +334,92 @@ describe("start-up and the user's commands", () => {
   });
 });
 
+describe("lock ownership", () => {
+  it("release with a token leaves a lock that another writer now holds", async () => {
+    const first = await takeWriterLock(root, io(1), 50);
+    expect(first.kind).toBe("took");
+    // The first writer's lock is cleared (the user's --force, or a restart) and a second writer takes a fresh one.
+    clearStaleLock(root);
+    const second = await takeWriterLock(root, io(2, [2]), 50);
+    expect(second.kind).toBe("took");
+    releaseWriterLock(root, (first as { token: string }).token);
+    expect(lockStatus(root, io(2, [2])).lock.present).toBe(true);
+    releaseWriterLock(root, (second as { token: string }).token);
+    expect(lockStatus(root, io(2, [2])).lock.present).toBe(false);
+  });
+
+  it("a release with a token is a no-op when the holder file is gone", async () => {
+    const took = await takeWriterLock(root, io(1), 50);
+    rmSync(join(stateDir(root), "writer.lock.d", "holder"));
+    releaseWriterLock(root, (took as { token: string }).token);
+    expect(lockStatus(root, io(1)).lock.present).toBe(true);
+    clearStaleLock(root);
+    expect(lockStatus(root, io(1)).lock.present).toBe(false);
+  });
+
+  it("a writer whose lock was cleared and retaken leaves the relock to the new holder", () => {
+    lockTrees(root);
+    withUnlockedSync(
+      root,
+      () => {
+        clearStaleLock(root);
+        expect(takeWriterLockSync(root, io(2, [1, 2]), 50).kind).toBe("took");
+      },
+      { io: io(1, [1, 2]) },
+    );
+    // The first writer did not close the set under the second, and did not delete the second's lock.
+    expect(treeStatus(root).every((t) => t.state === "unlocked")).toBe(true);
+    expect(lockStatus(root, io(2, [2])).lock.present).toBe(true);
+  });
+
+  it("status counts a group-writable file as not locked, as the drift check does", () => {
+    lockTrees(root);
+    chmodSync(join(root, "tools", "ts", "tool.ts"), 0o464);
+    expect(treeStatus(root).some((t) => t.state !== "locked")).toBe(true);
+  });
+
+  it("removes a lock directory that has had no holder file for longer than a take needs", async () => {
+    const dir = join(stateDir(root), "writer.lock.d");
+    mkdirSync(dir, { recursive: true });
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(dir, old, old);
+    const took = await takeWriterLock(root, io(1), 50);
+    expect(took.kind).toBe("took");
+    releaseWriterLock(root, (took as { token: string }).token);
+  });
+
+  it("a writer joined inside another's section does not relock the set", async () => {
+    const env: Record<string, string | undefined> = {};
+    lockTrees(root);
+    await withUnlocked(
+      root,
+      async () => {
+        const run = await lockUnlessUserUnlocked(root, io(2, [1, 2], env));
+        expect(run.tally.changed).toBe(0);
+        expect(treeStatus(root).every((t) => t.state === "unlocked")).toBe(true);
+      },
+      { io: io(1, [1, 2], env), signals: false },
+    );
+    expect(treeStatus(root).every((t) => t.state === "locked")).toBe(true);
+  });
+});
+
 describe("withUnlockedSync", () => {
+  it("relocks when the process exits through process.exit, and removes its exit listener otherwise", () => {
+    lockTrees(root);
+    const before = process.listenerCount("exit");
+    withUnlockedSync(root, () => expect(process.listenerCount("exit")).toBe(before + 1), { io: io(1) });
+    expect(process.listenerCount("exit")).toBe(before);
+  });
+
+  it("registers no signal handlers unless asked, since a blocked thread could never run them", () => {
+    lockTrees(root);
+    const before = process.listenerCount("SIGINT");
+    withUnlockedSync(root, () => expect(process.listenerCount("SIGINT")).toBe(before), { io: io(1) });
+    withUnlockedSync(root, () => expect(process.listenerCount("SIGINT")).toBe(before + 1), { io: io(1), signals: true });
+    expect(process.listenerCount("SIGINT")).toBe(before);
+  });
+
   it("opens the set for the work, relocks it and releases the lock", () => {
     lockTrees(root);
     const file = join(root, "tools", "ts", "tool.ts");

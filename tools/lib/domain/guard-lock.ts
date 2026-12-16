@@ -7,7 +7,7 @@
 // State lives in <root>/.runtime/guard-lock/, outside every locked tree:
 //   writer.lock.d/   the writer lock, taken with an atomic mkdir; holder = "<pid> <started>"
 //   user-unlocked    the time of the user's own unlock (epoch seconds); while it exists, writers leave the set open
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { IMPORT_DIRS, lockPlan, lockSet, type LockPlanFs, type LockRoot, type LockRootFs } from "./guard-lock-set.ts";
 
@@ -19,6 +19,8 @@ export const EXIT_RELOCK_INCOMPLETE = 70;
 export const POLL_MS = 200;
 export const WRITER_WAIT_MS = 130_000;
 export const STARTUP_WAIT_MS = 60_000;
+/** How long a lock directory may stand with no holder file before it is treated as abandoned. */
+const ABANDONED_LOCK_MS = 5_000;
 
 /** The real file system the set and the root resolution read. */
 export const realSetFs: LockPlanFs & LockRootFs = {
@@ -200,7 +202,8 @@ export function treeStatus(root: string): { tree: string; state: TreeState }[] {
       const c = counts.get(group);
       if (c === undefined) return;
       c.total++;
-      if ((mode & 0o200) !== 0) c.writable++;
+      // Any write bit counts, so a group- or other-writable entry is not reported as locked.
+      if ((mode & 0o222) !== 0) c.writable++;
     },
     [],
   );
@@ -291,11 +294,28 @@ function attemptTake(root: string, io: LockIo): Take | { kind: "held" } {
     mkdirSync(stateDir(root), { recursive: true, mode: 0o755 });
     mkdirSync(lockDir(root));
     const started = io.now();
-    writeFileSync(holderFile(root), `${io.pid} ${started}\n`);
+    try {
+      writeFileSync(holderFile(root), `${io.pid} ${started}\n`);
+    } catch (e) {
+      // A directory without a holder file would block every later writer with "no holder is recorded": take it back.
+      rmSync(lockDir(root), { recursive: true, force: true });
+      throw e;
+    }
     return { kind: "took", token: `${io.pid}:${started}` };
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") return { kind: "busy", unavailable: true, message: `cannot use ${stateDir(root)}: ${(e as Error).message}` };
+    removeAbandonedLockDir(root);
     return { kind: "held" };
+  }
+}
+
+/** A writer killed between creating the lock directory and writing its holder file leaves a directory no release can match.
+ *  One that has had no holder for longer than a take takes is abandoned; a fresh one belongs to a writer mid-take. */
+function removeAbandonedLockDir(root: string): void {
+  try {
+    if (readHolder(root) === null && Date.now() - statSync(lockDir(root)).mtimeMs > ABANDONED_LOCK_MS) rmSync(lockDir(root), { recursive: true, force: true });
+  } catch {
+    // Gone already, or not ours to inspect: the next attempt decides.
   }
 }
 
@@ -306,7 +326,13 @@ function heldMessage(root: string, io: LockIo, boundMs: number): string {
   return `another writer holds the toolbox lock (${who}) after ${Math.round(boundMs / 1000)} s${hint}`;
 }
 
-export function releaseWriterLock(root: string): void {
+/** Remove the writer lock. With a token, only when that token still holds it: a writer whose lock was cleared and retaken by
+ *  another must not delete the new holder's lock. Without one (container start, the user's `lock --force`) it is unconditional. */
+export function releaseWriterLock(root: string, token?: string): void {
+  if (token !== undefined) {
+    const held = readHolder(root);
+    if (held === null || tokenOf(held) !== token) return;
+  }
   rmSync(lockDir(root), { recursive: true, force: true });
 }
 
@@ -376,17 +402,28 @@ export async function withUnlocked<T>(root: string, fn: () => T | Promise<T>, op
     process.once("SIGTERM", onSignal);
     process.once("SIGINT", onSignal);
   }
+  // A process.exit inside fn would otherwise leave the set open.
+  const onExit = exitRelock(section);
+  process.once("exit", onExit);
   try {
     const value = await fn();
     const tally = section.finish();
     return { value, warnings: tally.failed, foreign: tally.foreign, joined: false };
   } finally {
     section.finish();
+    process.removeListener("exit", onExit);
     if (handle) {
       process.removeListener("SIGTERM", onSignal);
       process.removeListener("SIGINT", onSignal);
     }
   }
+}
+
+/** The exit listener of a writer's section: relock when the process ends early, and say so when the relock is incomplete. */
+function exitRelock(section: { finish(): Tally }): () => void {
+  return () => {
+    for (const failure of section.finish().failed) console.error(`guard-lock: ${failure}`);
+  };
 }
 
 /** withUnlocked for a synchronous writer (git-update, lint-skills): the lock wait blocks the thread. */
@@ -397,7 +434,11 @@ export function withUnlockedSync<T>(root: string, fn: () => T, options: WithUnlo
   if (took.kind === "joined") return { value: fn(), warnings: [], foreign: [], joined: true };
 
   const section = beginUnlocked(root, io, took.token);
-  const handle = options.signals !== false;
+  // Signal handlers cannot run while a synchronous writer blocks the event loop, and registering one would swallow the
+  // default kill, so the sync variant registers none unless a caller asks. The exit listener relocks when the process ends
+  // through process.exit or an uncaught error; a signal kill skips it and leaves the set open and the writer lock held,
+  // which the doctor reports and the user's `lock --force` repairs (a dead holder is never taken over automatically).
+  const handle = options.signals === true;
   const onSignal = (signal: NodeJS.Signals): void => {
     section.finish();
     process.exit(128 + (signal === "SIGINT" ? 2 : 15));
@@ -406,12 +447,15 @@ export function withUnlockedSync<T>(root: string, fn: () => T, options: WithUnlo
     process.once("SIGTERM", onSignal);
     process.once("SIGINT", onSignal);
   }
+  const onExit = exitRelock(section);
+  process.once("exit", onExit);
   try {
     const value = fn();
     const tally = section.finish();
     return { value, warnings: tally.failed, foreign: tally.foreign, joined: false };
   } finally {
     section.finish();
+    process.removeListener("exit", onExit);
     if (handle) {
       process.removeListener("SIGTERM", onSignal);
       process.removeListener("SIGINT", onSignal);
@@ -432,8 +476,11 @@ function beginUnlocked(root: string, io: LockIo, token: string): { finish(): Tal
       done = true;
       if (previous === undefined) delete io.env[HELD_ENV];
       else io.env[HELD_ENV] = previous;
-      if (userUnlockTime(root) === null) tally = lockTrees(root);
-      releaseWriterLock(root);
+      // When the lock was cleared and another writer holds a fresh one, that writer owns the open set and the relock.
+      const held = readHolder(root);
+      const stolen = held !== null && tokenOf(held) !== token;
+      if (!stolen && userUnlockTime(root) === null) tally = lockTrees(root);
+      releaseWriterLock(root, token);
       return tally;
     },
   };
@@ -454,7 +501,7 @@ export async function finalLock(root: string, io: LockIo, waitMs: number = START
   try {
     return { locked: true, tally: lockTrees(root) };
   } finally {
-    releaseWriterLock(root);
+    releaseWriterLock(root, took.token);
   }
 }
 
@@ -477,10 +524,12 @@ export async function forceLock(root: string, io: LockIo): Promise<Tally> {
 async function withUnlockedLock(root: string, io: LockIo): Promise<Tally> {
   const took = await takeWriterLock(root, io, WRITER_WAIT_MS);
   if (took.kind === "busy") throw busyError(took);
+  // A joined caller runs inside another writer's open section; that writer relocks, so locking here would close it mid-write.
+  if (took.kind === "joined") return { changed: 0, foreign: [], failed: [] };
   try {
     return lockTrees(root);
   } finally {
-    if (took.kind === "took") releaseWriterLock(root);
+    releaseWriterLock(root, took.token);
   }
 }
 
