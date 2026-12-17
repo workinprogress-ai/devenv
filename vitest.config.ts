@@ -1,4 +1,14 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig } from "vitest/config";
+
+// Node's compile cache makes every spawned `node tools/ts/<tool>.ts` start about 2.7x faster, and the
+// lane is dominated by those spawns. Setting it here covers every vitest invocation: the workers and
+// their spawned tools inherit it (the hermetic env keeps NODE_* variables). The cache is keyed on the
+// source content, so an edited tool is recompiled, never served stale. A caller's own value wins;
+// NODE_COMPILE_CACHE= (empty) turns it off. The directory must be an ordinary path: Node hangs on one
+// under /proc, and silently ignores an unwritable one.
+process.env["NODE_COMPILE_CACHE"] ??= join(tmpdir(), `devenv-vitest-compile-cache-${process.getuid?.() ?? "user"}`);
 
 export default defineConfig({
   test: {

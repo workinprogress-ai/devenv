@@ -103,8 +103,13 @@ for k in ${spec.split(",").join(" ")}; do
     esac
     sleep 0.6
 done
-sleep 20`;
-  const script = `{ ${driver} ; } | script -qec "${command.replace(/"/g, '\\"')}" /dev/null | sed -e 's/\\x1b\\[[0-9;?]*[a-zA-Z]//g' -e 's/│ *//g' -e 's/  */ /g'; status="\${PIPESTATUS[1]}"`;
+# Hold the pty open until the tool has finished (it touches $DEVENV_TEST_PTY_DONE on exit), up
+# to 20s, so the tool never sees EOF mid-run but a finished run is not waited on.
+for _ in $(seq 100); do [ -e "$DEVENV_TEST_PTY_DONE" ] && break; sleep 0.2; done`;
+  // The command runs in a subshell on its own lines, so one that exits, execs or ends in a
+  // comment still reaches the marker touch that releases the writer above.
+  const wrapped = `(\n${command.replace(/"/g, '\\"')}\n); s=\\$?; touch \\"\\$DEVENV_TEST_PTY_DONE\\"; exit \\$s`;
+  const script = `DEVENV_TEST_PTY_DONE="$(mktemp -u)"; export DEVENV_TEST_PTY_DONE; trap 'rm -f "$DEVENV_TEST_PTY_DONE"' EXIT; { ${driver} ; } | script -qec "${wrapped}" /dev/null | sed -e 's/\\x1b\\[[0-9;?]*[a-zA-Z]//g' -e 's/│ *//g' -e 's/  */ /g'; status="\${PIPESTATUS[1]}"`;
   // PIPESTATUS[1]: sed's exit code must not mask the
   // tool's (sed dies of SIGPIPE when script(1) outlives it — status 141).
   const r = spawnSync("bash", ["-c", `${script}; exit "$status"`], {
