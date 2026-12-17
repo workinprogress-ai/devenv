@@ -46,12 +46,17 @@ readonly MAX_PARALLEL_JOBS=4
 DEFAULT_PARALLEL_JOBS="$(nproc 2>/dev/null || echo 2)"
 readonly DEFAULT_PARALLEL_JOBS
 parallel_jobs=$DEFAULT_PARALLEL_JOBS
+# Opt-in: a base ref makes the runner skip the fork suites when the diff cannot affect them.
+skip_fork_base=""
 
 usage() {
-    echo "Usage: $(basename "$0") [--jobs N] [--sequential]"
+    echo "Usage: $(basename "$0") [--jobs N] [--sequential] [--skip-fork-unless-changed <base-ref>]"
     echo ""
     echo "  --jobs N       Run with N parallel workers (default: nproc, max $MAX_PARALLEL_JOBS)"
     echo "  --sequential   Run without parallelism (workers=1)"
+    echo "  --skip-fork-unless-changed <base-ref>"
+    echo "                 Opt-in: skip the fork suites when nothing in the diff against <base-ref>"
+    echo "                 can affect them. Not the merge gate: the default run stays the full corpus."
 }
 
 while [ $# -gt 0 ]; do
@@ -64,6 +69,11 @@ while [ $# -gt 0 ]; do
         -s|--sequential)
             parallel_jobs=1
             shift
+            ;;
+        --skip-fork-unless-changed)
+            [[ -n "${2:-}" ]] || { echo "ERROR: --skip-fork-unless-changed requires a base ref" >&2; usage >&2; exit 1; }
+            skip_fork_base=$2
+            shift 2
             ;;
         -h|--help)
             usage
@@ -108,6 +118,16 @@ echo "Running vitest lane (tests/ts/)..."
 # invoked from a subdirectory (tools/tests) pnpm's cwd-based resolution fails.
 # The include path is repo-root-relative, so run from the root.
 RUN_ROOT="$(dirname "$DEVENV_TOOLS")"
+if [ -n "$skip_fork_base" ]; then
+    # harness/fork-impact.ts answers "skip: <reason>" or "run: <reason>"; any failure of the check
+    # itself runs everything. Only a clear "skip:" drops the fork suites.
+    fork_verdict="$(node "$DEVENV_TOOLS/tests/ts/harness/fork-impact.ts" "$skip_fork_base" "$RUN_ROOT")" \
+        || fork_verdict="run: the fork impact check failed"
+    echo "Fork suites: $fork_verdict"
+    case "$fork_verdict" in
+        skip:*) vitest_args+=(--exclude 'tools/tests/ts/fork-*.test.ts') ;;
+    esac
+fi
 vitest_start_time=$(date +%s)
 if ! (cd "$RUN_ROOT" && pnpm exec vitest run "${vitest_args[@]}"); then
     end_time=$(date +%s)

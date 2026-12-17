@@ -32,6 +32,15 @@ tmp boilerplate is shared, not per-suite:
 - `useProviderDown()` — puts a `gh` and `az` that exit 1 first on `PATH`,
   for suites whose contract is behaviour when the provider is down.
 - `pathWithStubs(dir)` — the PATH prefix value.
+- `drivePty(command, args, {keys, ...})` (`harness/pty.ts`) / `driveClack(spec,
+  command)` (`harness/fork-fixture.ts`) — drive a tool's pickers and
+  `/dev/tty` prompts through a pty with paced keys. The pty stays open for up
+  to 20s after the last key so a running tool never sees EOF mid-run, but the
+  hold ends as soon as the tool exits; do not add fixed tail sleeps.
+- Fixed waits in the code under test (for example `sleep` between PR steps)
+  are not waited out in tests: put a recording `sleep` stub ahead of the real
+  one on `PATH` (see `cs-references-update-wizard.test.ts`) and assert the
+  delay the tool requested.
 - `tmpDir(prefix)` / `tmpToolboxRoot(prefix, org)` — throwaway fixture
   roots (the latter writes a github-provider `devenv.config`); `rmrf`
   cleans up.
@@ -42,6 +51,48 @@ A suite with behavioral stub modes passes the whole script body via
 boilerplate. `issue-comment-list.test.ts` is the reference migration.
 
 `bash tools/tests/run-devenv-tests.sh` runs the vitest lane — one command is the whole gate; `pnpm test` aliases it.
+
+## Inner-loop runs (seconds, not the gate)
+
+The full lane takes minutes and belongs to the gate. While iterating, run only
+the tests that cover what changed — from the repo root:
+
+- **Changed a tool** (`tools/ts/<tool>.ts`): `pnpm exec vitest run <tool>` — a
+  positional filter matches test file names, so `vitest run issue-comment-list`
+  runs `issue-comment-list.test.ts` in about a second. Tests spawn the tool as
+  a child process instead of importing it, so `vitest related` finds no tests
+  for a tool source file; use the name filter.
+- **Changed an imported module** (for example `tools/lib/**`):
+  `pnpm exec vitest related <file> --run` runs exactly the test files whose
+  import graph reaches that file.
+- **Everything with uncommitted edits**: `pnpm exec vitest run --changed` — the
+  same import-graph selection, driven by `git` (it reports "No changed files
+  found" on a clean tree).
+
+These runs skip the live setup chain (`DEVENV_SETUP_LIVE` is set only by the
+gate script) and keep the `maxWorkers` cap from `vitest.config.ts`. Run the
+full gate before handing work over.
+
+## Node compile cache: spawned tools start faster
+
+Most tests spawn `node tools/ts/<tool>.ts`, and the lane is dominated by those
+starts. `vitest.config.ts` therefore turns on Node's compile cache for every
+vitest run: the workers and the tools they spawn inherit `NODE_COMPILE_CACHE`
+(the hermetic env keeps `NODE_*` variables), and a spawn costs a fraction of an
+uncached start.
+
+- **Where it lives:** `devenv-vitest-compile-cache-<uid>` under the OS temp
+  directory. It persists across runs, so only the first run after a clean temp
+  directory pays the compile cost; deleting it is always safe.
+- **Never stale:** the cache is keyed on the source content, so an edited tool
+  is recompiled. The tests still execute the shipped TypeScript.
+- **Override:** a `NODE_COMPILE_CACHE` already set in the environment wins. Set
+  it to a different ordinary directory to relocate the cache, or to an empty
+  value (`NODE_COMPILE_CACHE= pnpm exec vitest run ...`) to switch it off.
+- **Caveat:** the directory must be an ordinary path. Node silently ignores an
+  unwritable one, but a path under `/proc` makes `node` hang.
+- Suites that build a child env without spreading `process.env` start uncached;
+  correctness is unaffected.
 
 ## Hermetic by construction: tests never reach a provider backend
 
@@ -159,12 +210,40 @@ RUN_LIVE_TESTS=1 SCRATCH_PROJECT=tooling-scratch DEVENV_REPO=<org>/<repo> bats t
 ```bash
 ./tools/tests/run-devenv-tests.sh --jobs 4     # explicit parallelism
 ./tools/tests/run-devenv-tests.sh --sequential # debugging: jobs=1
+./tools/tests/run-devenv-tests.sh --skip-fork-unless-changed origin/master  # opt-in pull-request lane
 ./tools/tests/run-devenv-tests.sh --help
 ```
 
 `--jobs N` accepts a numeric argument; values above the cap are limited with a
 warning. A failing suite exits non-zero in both modes, and the runner echoes
 total duration.
+
+`--skip-fork-unless-changed <base-ref>` is an opt-in lane for pull requests. The
+fork suites (`fork-*.test.ts`) are about a fifth of the lane's file time, and they
+spawn the fork tools instead of importing them, so `vitest related` cannot tell
+whether a change reaches them. The flag asks `harness/fork-impact.ts`, which
+computes the answer from the sources: the relative-import closure of
+`fork-export`, `fork-sync` and `fork-setup`, plus the files they and the tests
+read without importing (the fork surfaces config, the whole harness, the fixture
+config, `vitest.config.ts`, `package.json`, the lockfile and this runner). The
+diff is everything that differs from the merge base with `<base-ref>`: committed,
+staged, unstaged and untracked. When none of it is in that set the runner prints
+`Fork suites: skip: ...` and excludes the fork files; otherwise, or whenever the
+check cannot decide (an unresolvable import, an unknown ref), it prints
+`Fork suites: run: ...` and runs everything.
+
+Limits to know about:
+
+- It is not the merge gate. The default run, and any run on the main branch or on
+  a merge, stays the full corpus; static analysis cannot see a dependency that
+  is created at runtime.
+- It only knows the fork suites. Other tests are not selected by it; the
+  inner-loop commands above remain the way to pick tests for a change.
+- A new runtime-read file for the fork tools belongs in `FORK_FIXED_FILES` in
+  `harness/fork-impact.ts`; the selector's tests fail when a listed path stops
+  existing, not when a new one is missing.
+- Wiring it into CI is a separate decision, outside this repository's test
+  files.
 
 ### Run a specific test file
 

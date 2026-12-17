@@ -2,8 +2,9 @@
 // through a pseudo-terminal from vitest. Keys are paced ~0.6s apart so clack's
 // raw-mode reader has its listener attached; `W` waits 2.5s before a
 // /dev/tty read (the terminal line discipline batches input that arrives
-// before the read starts); the pty stays open 20s after the last key so the
-// tool never sees EOF mid-run.
+// before the read starts); the pty stays open up to 20s after the last key so
+// the tool never sees EOF mid-run — but only while the tool is still running:
+// a tool that has already exited is not waited on.
 
 import { spawn } from "node:child_process";
 
@@ -25,7 +26,8 @@ export interface DriveOptions {
   paceMs?: number;
   /** Initial delay before the first key (default 800). */
   initialDelayMs?: number;
-  /** How long the pty stays open after the last key (default 20_000). */
+  /** Upper bound on how long the pty stays open after the last key (default 20_000);
+   * the hold ends early when the tool exits. */
   tailHoldMs?: number;
   /** Env overrides for the spawned command. */
   env?: Record<string, string>;
@@ -76,13 +78,25 @@ export async function drivePty(command: string, args: string[], options: DriveOp
   child.stdout!.on("data", (d) => { raw += d.toString(); });
   child.stderr!.on("data", (d) => { raw += d.toString(); });
 
-  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+  // Sleeps end early once the child has exited, so pacing and the tail hold
+  // never outlive the tool they exist for.
+  let exited = false;
+  let markExited: () => void = () => undefined;
+  const exitedP = new Promise<void>((r) => { markExited = r; });
+  child.once("exit", () => { exited = true; markExited(); });
+  const sleep = (ms: number): Promise<void> => new Promise((r) => {
+    const t = setTimeout(r, ms);
+    void exitedP.then(() => { clearTimeout(t); r(); });
+  });
+  // A write racing the child's exit fails with EPIPE; that is not a test failure.
+  child.stdin!.on("error", () => undefined);
   const write = (s: string): Promise<void> =>
-    new Promise((r) => child.stdin!.write(s, () => r()));
+    new Promise((r) => { if (exited) r(); else child.stdin!.write(s, () => r()); });
 
   const run = (async (): Promise<void> => {
     await sleep(initialDelayMs);
     for (const k of options.keys) {
+      if (exited) break;
       if (k === "W") {
         await sleep(2500);
         continue;
@@ -92,7 +106,7 @@ export async function drivePty(command: string, args: string[], options: DriveOp
       await sleep(paceMs);
     }
     await sleep(tailHoldMs);
-    child.stdin!.end();
+    if (!exited) child.stdin!.end();
   })();
 
   let timedOut = false;

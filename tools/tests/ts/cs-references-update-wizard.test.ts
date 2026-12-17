@@ -108,6 +108,11 @@ beforeEach(() => {
   mkdirSync(join(TMP, "home"), { recursive: true });
   BIN = join(TMP, "bin");
   mkdirSync(BIN, { recursive: true });
+  // The wizard pauses with `sleep` between PR steps (waiting on the remote).
+  // A recording stub ahead of the real one on PATH keeps those pauses out of
+  // the test's wall time while sleepLog() still shows what was requested.
+  writeFileSync(join(BIN, "sleep"), `#!/usr/bin/env bash\necho "$*" >> "${join(TMP, "sleep.log")}"\nexit 0\n`);
+  spawnSync("chmod", ["+x", join(BIN, "sleep")]);
   // Sandbox DEVENV_ROOT to a github-provider config: provider_extract_url
   // resolves through whichever provider the REAL devenv.config names; every
   // mock below hardcodes github.com URLs.
@@ -143,6 +148,12 @@ beforeEach(() => {
 afterEach(() => {
   rmSync(TMP, { recursive: true, force: true });
 });
+
+// Delays the wizard asked `sleep` for, in order.
+function sleepLog(): string[] {
+  const log = join(TMP, "sleep.log");
+  return existsSync(log) ? readFileSync(log, "utf8").split("\n").filter((l) => l !== "") : [];
+}
 
 function runEntry(args: string[], extraEnv: Record<string, string> = {}): { status: number; out: string } {
   const r = spawnSync("node", [WIZARD_ENTRY, ...args], {
@@ -690,6 +701,16 @@ describe("scripts/cs-references-update-wizard", () => {
     });
     expect(r.status).toBe(0);
     expect(readFileSync(captured, "utf8").trim()).toBe(REPO_DIR);
+    removeShadowGit();
+  });
+
+  it("pauses 3s before creating the PR and 3s after the merge", () => {
+    frameworkChangeSetup();
+    writeFake("pr-create", '#!/usr/bin/env bash\necho "https://github.com/test-org/test-repo/pull/1"\n');
+    shadowGitPush();
+    const r = wizard()([REPO_DIR]);
+    expect(r.status).toBe(0);
+    expect(sleepLog()).toEqual(["3", "3"]);
     removeShadowGit();
   });
 
