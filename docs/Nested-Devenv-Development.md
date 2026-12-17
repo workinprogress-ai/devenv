@@ -59,6 +59,19 @@ refused with a message that points here. See [Command-Guard.md](Command-Guard.md
 The way to change any of it is this nested clone: edit, test and commit in `repos/devenv/`, and the
 running environment picks the change up after it merges and syncs.
 
+The clone itself is not protected: the lock never applies to it, and the agent guard treats a
+checkout under `repos/` as editable, shell and file-edit tools alike, `tools/guard/` included. It
+still protects the running environment that holds the clone, and the few files that can switch the
+guard off (the project settings files, the guard's state and grant files, the Copilot hooks
+directory). If the user-level hook runs the clone's own engine, an edit to `tools/guard/` takes
+effect for the running session at once. See the clone entry in [Command-Guard.md](Command-Guard.md).
+
+A commit never happens in the running environment itself. The git hooks (`pre-commit` and
+`prepare-commit-msg`) run `tools/git-hooks/outer-devenv-gate.sh` first and refuse every commit in a
+devenv checkout that sits directly under `/workspaces`, which the dev container layout fixes for the
+running environment. Nothing lifts that refusal: `DEVENV_GIT_DISABLE_CHECKS` and the WIP lane do not
+apply. A clone under `repos/` is never refused, so commits there work as usual.
+
 For the user, the lock has these consequences:
 
 - A raw `git pull`, `git checkout` or `pnpm install` run in the running environment (not in a clone)

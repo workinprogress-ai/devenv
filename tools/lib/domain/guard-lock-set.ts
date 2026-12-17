@@ -121,11 +121,21 @@ export type LockRoot = { ok: true; root: string } | { ok: false; reason: string 
 export function resolveLockRoot(candidate: string, fs: LockRootFs): LockRoot {
   if (candidate === "") return { ok: false, reason: "no toolbox root was given" };
   const root = fs.realpath(resolve(candidate));
-  const parent = dirname(root);
-  if (basename(parent) === "repos" && fs.exists(join(dirname(parent), ".devcontainer"))) {
+  if (enclosingToolboxRoot(root, fs) !== null) {
     return { ok: false, reason: `${root} is a clone under repos/, not the toolbox instance; the lock never applies to a clone` };
   }
   return { ok: true, root };
+}
+
+/**
+ * The toolbox instance that holds a clone, or null when the path is not a clone. A clone is a directory whose parent is named
+ * repos and whose grandparent holds a .devcontainer directory; the grandparent is the enclosing toolbox. The path must already be
+ * absolute with its links resolved.
+ */
+export function enclosingToolboxRoot(path: string, fs: Pick<LockRootFs, "exists">): string | null {
+  const parent = dirname(path);
+  const outer = dirname(parent);
+  return basename(parent) === "repos" && fs.exists(join(outer, ".devcontainer")) ? outer : null;
 }
 
 /**

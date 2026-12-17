@@ -48,6 +48,8 @@ export interface ScopeContext {
   startDir?: string | undefined;
   policy: ScopePolicy;
   realpath: RealPath;
+  /** A toolbox root to protect as it stands, with no clone mapping; the seam for judging a layout other than the live one. */
+  toolboxRoot?: string | undefined;
 }
 
 // git global options that take a separate value (the value is not the subcommand).

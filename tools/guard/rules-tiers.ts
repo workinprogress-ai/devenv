@@ -464,6 +464,7 @@ export function evaluate(invocations: readonly Invocation[], ctx: RuleContext): 
     realpath: (p) => (ctx.scope.realpath as (p: string) => string)(p),
     env: process.env,
     workspaceRoot: ctx.scope.workspace?.root,
+    toolboxRoot: ctx.scope.toolboxRoot,
     vars: literalAssignments(ctx.command),
   };
   if (all.some((inv) => touchesProhibitedPath(inv, world))) return { reason: GUARD_PATH_DENY };

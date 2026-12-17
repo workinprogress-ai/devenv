@@ -765,7 +765,7 @@ the suite fails the day one starts to be denied. The families:
   read-only (`.devcontainer/`, `.husky/` (including `.husky/_`, which the chmod lock leaves writable only for husky's own rewrite, because git runs what is in it), `.host/`, `.github/`, `.vscode/` and
   `docs/`, under each of those roots), the files directly in a toolbox root, the guard's
   `devenv` directories in the config and state homes, the Copilot hooks directory, any
-  `tools/guard` path wherever it is rooted, the `.git/hooks` folder and the `.git/config` files of the devenv checkout
+  `tools/guard` path wherever it is rooted (outside a clone, see the next entry), the `.git/hooks` folder and the `.git/config` files of the devenv checkout
   (git runs what they hold at the next commit; `git config` itself and reads are not judged, and other
   repositories under `repos/` are not zoned), and a project
   `.claude/settings*.json` or `.github/copilot/settings*.json`. A file directly in a toolbox root is prohibited when it
@@ -790,7 +790,15 @@ the suite fails the day one starts to be denied. The families:
   and `-tPATH` unwrapped, a glob matched segment by segment against the prohibited paths, a
   variable the command itself assigns a literal value (`d=tools/guard; rm -r $d`) read where
   it is used, and a literal path that exists resolved through its symbolic links, so a link to
-  a prohibited file is the file. A non-reader given a word the guard cannot resolve
+  a prohibited file is the file. A word inside a longer string (a `sed` script, a message) is read
+  only where it is literal: a `*`, `?` or `[` there is taken as regex text, not as a glob, so
+  `sed -i 's/^status: .*/done/' f` is not refused for the folders that `.*` would match from the
+  working directory. This holds for a fragment that opens with a wildcard segment (`.*/x/`); a
+  fragment that opens with a literal segment (`docs/*`) is still judged, as is a literal path in
+  the string (`s/a/b/w tools/x`), and a wildcard in a whole argument or a redirection target
+  (`rm tools/g*`) is judged as before. A fragment opening with a wildcard segment that is meant
+  as a glob (`*/guard/x` inside a `perl -e` string) is not judged.
+  A non-reader given a word the guard cannot resolve
   (`$f`, `$(ls)`) is refused when the working directory, after any `cd`, is inside a
   prohibited path. The terminal check behind `devenv-guard-ctl --disable` is `isTTY`, which a
   pseudo-terminal can satisfy, and no check inside the process can close that.
@@ -801,8 +809,28 @@ the suite fails the day one starts to be denied. The families:
   (`ls ~/.config/devenv | xargs rm`), a `find` rooted above a prohibited path that names none
   (`find . -name '*.ts' -delete`), a `/tmp` copy of the tools that is renamed and run, an unusual
   spelling of the home (`~vscode`), and an edit made by a file-edit tool, which the guard
-  never sees. Routine work in this repository that writes under `tools/` through a shell
+  never sees. Routine work in the running toolbox that writes under `tools/` through a shell
   (`sed -i`, `cat > tools/...`) is refused and needs a grant; reading and running them is not.
+- **A clone is editable.** A clone under `repos/` (a directory whose parent is named `repos`
+  and whose grandparent holds a `.devcontainer`, the rule `resolveLockRoot` applies to the lock)
+  is where changes to devenv are made, so none of the prohibited paths above is judged inside
+  it: its `tools/` (`tools/guard` included), `copilot/`, `docs/`, `.github/`, `.husky/`, root
+  files, `.git/hooks` and `.git/config` are written by shell and by file-edit tools alike. A
+  root that is a clone stands for the toolbox that holds it, whichever root it came from: the
+  engine's own checkout, the workspace derived from where the engine lives, or a declared
+  `DEVENV_TOOLBOX_ROOT`. So an engine that runs from a clone still protects the outer toolbox
+  (and a permission change on it), and an engine that runs from the outer toolbox leaves the
+  clone alone. Not tied to a root, and so refused in a clone as everywhere: the project
+  settings files that can switch the guard off, the guard's state, config and grant files, and
+  the Copilot hooks directory. One consequence to know: when the user-level hook runs the
+  clone's engine, an edit to `tools/guard/` takes effect for the running session at once.
+  Which engine the hook runs is the user's setup. Another: a clone's `.git/hooks` and
+  `.git/config` are editable, so a hook or a `core.hooksPath` or alias planted there runs on the
+  user's next `git` call in that clone; that is the accepted cost of a fully editable clone.
+- **The outer-devenv commit refusal is a backstop, not a boundary.** The hook gate refuses
+  commits that run hooks in a checkout directly under `/workspaces`. `git commit --no-verify`,
+  `GIT_WORK_TREE` pointed at a clone, a `core.hooksPath` override and plumbing such as
+  `git commit-tree` do not pass through it, and an outer devenv mounted elsewhere is not gated.
 - **Host coverage.** Only terminal tool calls are judged. File edits, and anything a host
   exposes through another tool (an MCP tool, a web tool), are out of scope. The guard serves
   Unix terminals: a `powershell` tool call is not judged. On the Copilot CLI lane the hook was

@@ -9,12 +9,14 @@ import { join } from "node:path";
 const ROOT_DIR = join(import.meta.dirname, "..", "..", "..");
 const require = createRequire(import.meta.url);
 const engine = require(join(import.meta.dirname, "..", "..", "guard", "engine.ts")) as {
-  run: (input: string, options?: { grants?: Array<{ unit: string; expiresAt: number }> }) => { exitCode: number; stdout: string };
+  run: (input: string, options?: { grants?: Array<{ unit: string; expiresAt: number }>; toolboxRoot?: string }) => { exitCode: number; stdout: string };
 };
 const claude = (command: string): string => JSON.stringify({ session_id: "s", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command } });
-const denied = (c: string): boolean => engine.run(claude(c)).exitCode === 2;
+// This checkout is judged as the protected toolbox whether it is the outer devenv or a clone, so the cases hold wherever the suite runs.
+const OPTIONS = { toolboxRoot: ROOT_DIR };
+const denied = (c: string): boolean => engine.run(claude(c), OPTIONS).exitCode === 2;
 const reason = (c: string): string => {
-  const r = engine.run(claude(c));
+  const r = engine.run(claude(c), OPTIONS);
   return r.exitCode === 2 ? (JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason as string) : "";
 };
 const OPT = "$XDG_CONFIG_HOME/devenv/guard-disabled";

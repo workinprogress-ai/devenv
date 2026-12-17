@@ -67,6 +67,8 @@ export interface RunOptions {
   workspace?: Workspace | null;
   realpath?: RealPath;
   rules?: RuleModule[];
+  /** A toolbox root to protect as it stands, with no clone mapping; without it the engine's own checkout (or the toolbox holding it, for a clone) is protected. */
+  toolboxRoot?: string;
 }
 
 export interface RunResult {
@@ -183,7 +185,7 @@ export function decide(payload: unknown, options: RunOptions): Decision {
   const scopeModule = require("./scope.ts") as typeof ScopeModule;
   const realpath: RealPath = options.realpath !== undefined ? options.realpath : (p) => realpathSync(p);
   const workspace = options.workspace !== undefined ? options.workspace : scopeModule.deriveWorkspaceRoot(import.meta.dirname, realpath);
-  const scope = { workspace, startDir: typeof payload["cwd"] === "string" ? payload["cwd"] : undefined, policy: policy.scope, realpath };
+  const scope = { workspace, startDir: typeof payload["cwd"] === "string" ? payload["cwd"] : undefined, policy: policy.scope, realpath, toolboxRoot: options.toolboxRoot };
 
   const unlistedModule = require("./unlisted.ts") as typeof UnlistedModule;
   const unlisted = options.unlisted !== undefined ? options.unlisted : unlistedModule.readSetting(unlistedModule.unlistedPath(process.env));

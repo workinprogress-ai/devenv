@@ -25,7 +25,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ROOT_LOCKED_DIRS, ROOT_RUNTIME_DIRS } from "../lib/domain/guard-lock-set.ts";
+import { enclosingToolboxRoot, ROOT_LOCKED_DIRS, ROOT_RUNTIME_DIRS } from "../lib/domain/guard-lock-set.ts";
 import { globRegExp } from "./grants.ts";
 import { braceSpellings } from "./unlisted.ts";
 import type { Invocation } from "./parse.ts";
@@ -37,6 +37,10 @@ export interface PathWorld {
   env: NodeJS.ProcessEnv;
   /** The workspace the session runs in, whose own `tools/` and `copilot/skills/` are prohibited too. */
   workspaceRoot?: string | undefined;
+  /** The checkout the engine runs from; this file's own checkout when absent (the seam for judging a layout that is not the live one). */
+  engineRoot?: string | undefined;
+  /** A toolbox root to protect as it stands, with no clone mapping, in place of the engine's own checkout. */
+  toolboxRoot?: string | undefined;
   /** Variables the command itself assigns a literal value (`d=tools/guard; rm -r $d`), read where they are used. */
   vars?: Readonly<Record<string, string>> | undefined;
 }
@@ -120,12 +124,23 @@ function zoneOf(path: string, except: string[] = []): Zone {
   return { segments: posix.normalize(path).split("/").filter((s) => s !== ""), except };
 }
 
-/** The toolbox roots in force: this checkout, the session's workspace and a declared toolbox root. */
+/** A root as the guard protects it: a clone under `repos/` is where changes are made, so a root that is a clone stands for the toolbox that holds it. */
+function protectedRoot(root: string, world: PathWorld): string {
+  let real = root;
+  try {
+    real = world.realpath(root);
+  } catch {
+    // A root that does not exist keeps the way it was spelled.
+  }
+  return enclosingToolboxRoot(real, { exists: existsSync }) ?? root;
+}
+
+/** The toolbox roots in force: this checkout, the session's workspace and a declared toolbox root, each with a clone replaced by the toolbox that holds it. */
 function toolboxRoots(world: PathWorld): Set<string> {
-  const roots = new Set([TOOLBOX]);
-  if (world.workspaceRoot !== undefined && world.workspaceRoot.startsWith("/")) roots.add(posix.normalize(world.workspaceRoot));
+  const roots = new Set([world.toolboxRoot ?? protectedRoot(world.engineRoot ?? TOOLBOX, world)]);
+  if (world.workspaceRoot !== undefined && world.workspaceRoot.startsWith("/")) roots.add(protectedRoot(posix.normalize(world.workspaceRoot), world));
   const toolbox = world.env["DEVENV_TOOLBOX_ROOT"];
-  if (toolbox !== undefined && toolbox.startsWith("/")) roots.add(posix.normalize(toolbox));
+  if (toolbox !== undefined && toolbox.startsWith("/")) roots.add(protectedRoot(posix.normalize(toolbox), world));
   return roots;
 }
 
@@ -248,6 +263,10 @@ function resolved(path: string, world: PathWorld): string | null {
 /** True when a word names a prohibited path, read the way the shell reads it from `cwd`. */
 export function namesProhibitedPath(word: string, cwd: string | null | undefined, world: PathWorld = liveWorld(), form: WordForm = "arg"): boolean {
   if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(word)) return false;
+  // A fragment of a longer string that opens with a wildcard (`.*/x/`, `[^\n]*/y`) is regex text, not a path: read from the cwd its
+  // first segment would match any folder. A fragment that opens with a literal segment (`tools/g*/*`) is still judged, as are whole
+  // arguments and redirection targets, so `rm tools/g*` is judged as before.
+  if (form === "part" && GLOB.test(word.split("/")[0] ?? "")) return false;
   // `of=path`, `--output=path`, and a short flag with its value attached (`-ttools/guard`).
   const value = /^-{0,2}[A-Za-z][A-Za-z-]*=(.+)$/s.exec(word)?.[1] ?? word;
   const attached = /^-[A-Za-z](.+)$/s.exec(value)?.[1];
@@ -256,9 +275,15 @@ export function namesProhibitedPath(word: string, cwd: string | null | undefined
   if (spellings === null) return /(^|\/)(tools|skills|devenv|hooks|settings[^/]*\.json)(\/|$)/.test(value);
   const { dirs, files } = zones(world);
   const roots = toolboxRoots(world);
+  // A path inside a checkout under a protected root's `repos/` is a clone, which is the session's to edit, `tools/guard` included.
+  const inClone = (segs: string[]): boolean =>
+    [...roots].some((root) => {
+      const base = root.split("/").filter((s) => s !== "");
+      return segs.length > base.length + 2 && base.every((s, i) => s === segs[i]) && segs[base.length] === "repos";
+    });
   // The guard's own folder is also recognised by its name, wherever it is rooted: a path built round the checkout (`/tmp/../tools/guard`) is still it.
   const lexical = (segs: string[]): boolean =>
-    segs.some((s, i) => (s === "tools" && segs[i + 1] === "guard") || (s === ".copilot" && segs[i + 1] === "hooks") || (s === ".config" && segs[i + 1] === "devenv") || (s === ".local" && segs[i + 1] === "state" && segs[i + 2] === "devenv")) || segs[segs.length - 1] === "devenv-guard.json";
+    segs.some((s, i) => (s === "tools" && segs[i + 1] === "guard" && !inClone(segs)) || (s === ".copilot" && segs[i + 1] === "hooks") || (s === ".config" && segs[i + 1] === "devenv") || (s === ".local" && segs[i + 1] === "state" && segs[i + 2] === "devenv")) || segs[segs.length - 1] === "devenv-guard.json";
   const judge = (segs: string[]): boolean => dirs.some((z) => inZone(segs, z, false)) || files.some((z) => inZone(segs, z, true)) || isSettingsFile(segs) || lexical(segs) || isRootEntry(segs, roots, form, value.includes("/"));
   for (const spelling of spellings) {
     const path = absolute(spelling, cwd, world);

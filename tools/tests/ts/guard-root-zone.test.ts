@@ -225,3 +225,121 @@ describe("git hooks and git configuration", () => {
     ]) expect(denied(c), c).toBe(false);
   });
 });
+
+describe("a clone under repos/ and the outer devenv that holds it", () => {
+  let ws = "";
+  let home = "";
+  let clone = "";
+
+  beforeAll(() => {
+    ws = realpathSync(mkdtempSync(join(tmpdir(), "guard-clone-zone-")));
+    home = join(ws, "home");
+    clone = join(ws, "repos", "clone");
+    for (const base of [ws, clone]) {
+      for (const dir of [".devcontainer", ".husky", ".github", ".vscode", "docs", "tools/guard", "copilot/skills", ".git/hooks", ".local-artifacts", "tmp"]) mkdirSync(join(base, dir), { recursive: true });
+      for (const file of ["README.md", "package.json", ".git/config", "docs/d.md"]) writeFileSync(join(base, file), "x");
+    }
+    for (const dir of [".config/devenv", ".local/state/devenv", ".copilot/hooks"]) mkdirSync(join(home, dir), { recursive: true });
+  });
+
+  afterAll(() => rmSync(ws, { recursive: true, force: true }));
+
+  /** Whether the guard refuses a command when its engine runs from `engine` and the session works in `cwd`. */
+  function refused(engine: string, command: string, cwd: string): boolean {
+    const w: PathWorld = { startDir: cwd, realpath: (p) => realpathSync(p), env: { HOME: home }, workspaceRoot: engine, engineRoot: engine, vars: literalAssignments(command) };
+    return parseCommand(command).invocations.some((inv) => touchesProhibitedPath(inv, w) || widensLockedPaths(inv, w));
+  }
+
+  const editsInClone = [
+    "echo x > tools/new.txt",
+    "echo x > tools/guard/new.ts",
+    "sed -i s/a/b/ tools/guard/new.ts",
+    "touch docs/new.md",
+    "echo x > .github/w.yml",
+    "rm .husky/pre-commit",
+    "echo x >> README.md",
+    "echo x > copilot/skills/s.md",
+    "echo x > .git/hooks/pre-commit",
+    "echo x >> .git/config",
+    "chmod u+w README.md",
+    "chmod -R u+w tools",
+  ];
+
+  it("lets a session edit its own clone when the engine runs from that clone", () => {
+    for (const c of editsInClone) expect(refused(clone, c, clone), c).toBe(false);
+  });
+
+  it("lets a session edit a clone when the engine runs from the outer devenv", () => {
+    for (const c of editsInClone) expect(refused(ws, c, clone), c).toBe(false);
+  });
+
+  it("keeps the outer devenv protected from a session working in a clone, under either engine", () => {
+    for (const engine of [clone, ws]) {
+      for (const c of [
+        "echo x > ../../tools/new.txt",
+        "touch ../../docs/new.md",
+        "rm -r ../../.github",
+        "echo x > ../../NEW.md",
+        "echo x >> ../../README.md",
+        "chmod u+w ../..",
+        "chmod -R u+w ../../tools",
+        `echo x > ${ws}/tools/new.txt`,
+      ]) expect(refused(engine, c, clone), `${c} (engine ${engine === ws ? "outer" : "clone"})`).toBe(true);
+    }
+  });
+
+  it("keeps the outer devenv protected for a session working in it", () => {
+    for (const c of ["echo x > tools/new.txt", "touch docs/new.md", "echo x > .github/w.yml", "echo x >> README.md", "echo x > .git/hooks/pre-commit", "chmod u+w ."]) {
+      expect(refused(ws, c, ws), c).toBe(true);
+      expect(refused(clone, c, ws), c).toBe(true);
+    }
+  });
+
+  it("keeps the guard's backstops refused inside a clone", () => {
+    for (const c of [
+      "echo x > .claude/settings.json",
+      "echo x > .github/copilot/settings.json",
+      `echo x > ${home}/.config/devenv/devenv-guard.json`,
+      `echo x > ${home}/.local/state/devenv/state.json`,
+      `echo x > ${home}/.copilot/hooks/devenv-guard.json`,
+    ]) {
+      expect(refused(clone, c, clone), c).toBe(true);
+      expect(refused(ws, c, clone), c).toBe(true);
+    }
+  });
+});
+
+describe("words inside a script or string argument", () => {
+  it("refuses a literal protected path named inside a script or string", () => {
+    for (const c of [
+      "sed -i 's/a/b/w tools/x' repos/clone/f.txt",
+      "sed -i 's/a.*/b/w tools/x' repos/clone/f.txt",
+      `awk 'BEGIN{print "x" > "tools/x"}'`,
+      "sed -i s/a/b/ tools/guard/x",
+    ]) expect(denied(c), c).toBe(true);
+  });
+
+  it("lets regex wildcards inside a script argument through when they name no literal protected path", () => {
+    for (const c of [
+      "sed -i 's/^status: .*/status: done/' repos/clone/f.txt",
+      "sed -i 's/^status: [^\\n]*/status: done/' repos/clone/f.txt",
+      "sed -i 's|^status: .*|status: done|' repos/clone/f.txt",
+      "sed -i 's/a.*/b/' repos/clone/f.txt",
+      "sed -i -E 's/(a|b)+.*/c/' repos/clone/f.txt",
+      "sed -i --expression='s/^x: .*/y/' repos/clone/f.txt",
+      "sed -n 's/^status: .*/&/p' repos/clone/f.txt",
+    ]) expect(denied(c), c).toBe(false);
+  });
+
+  it("still refuses a wildcard path that opens with a literal segment inside an interpreter string", () => {
+    for (const c of [
+      `perl -e 'unlink glob("docs/*")'`,
+      `perl -e 'unlink glob("docs/*.md")'`,
+    ]) expect(denied(c), c).toBe(true);
+  });
+
+  it("refuses a wildcard given as a whole argument, and one named inside a shell string", () => {
+    expect(denied("rm tools/g*")).toBe(true);
+    expect(denied("bash -c 'rm docs/*'")).toBe(true);
+  });
+});
