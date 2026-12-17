@@ -1,3 +1,5 @@
+# The outer devenv refuses every commit; nothing below (WIP lane, skip flag) can lift it.
+bash "$(dirname "$0")/../tools/git-hooks/outer-devenv-gate.sh" || exit 1
 # >>> devenv wip-gate >>>
 # devenv WIP gate — enforces: only a WIP commit may follow a WIP commit.
 # Run 'git-unwip' to clear WIP state before real commits.

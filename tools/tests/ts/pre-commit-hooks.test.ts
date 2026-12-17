@@ -1,6 +1,7 @@
 // Tests for the git hooks and their husky/commitlint configuration.
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
+import { resolveLockRoot } from "../../lib/domain/guard-lock-set.ts";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -111,6 +112,8 @@ describe("husky pre-commit type and lint gates", () => {
       sh("git init -q", dir);
       mkdirSync(join(dir, ".husky"));
       copyFileSync(join(ROOT, ".husky/pre-commit"), join(dir, ".husky/pre-commit"));
+      mkdirSync(join(dir, "tools/git-hooks"), { recursive: true });
+      copyFileSync(join(ROOT, "tools/git-hooks/outer-devenv-gate.sh"), join(dir, "tools/git-hooks/outer-devenv-gate.sh"));
       mkdirSync(join(dir, "bin"));
       writeFileSync(join(dir, "bin/npx"), `#!/bin/sh\necho "$@" >> '${join(dir, "npx.log")}'\n`, { mode: 0o755 });
       mkdirSync(join(dir, dirname(file)), { recursive: true });
@@ -151,5 +154,66 @@ describe("husky pre-commit type and lint gates", () => {
     const r = runHookStaging("notes/readme.txt");
     expect(r.status).toBe(0);
     expect(r.npxCalls).toEqual([]);
+  });
+});
+
+describe("the outer devenv refuses every commit", () => {
+  const GATE = join(ROOT, "tools/git-hooks/outer-devenv-gate.sh");
+  const dirs: string[] = [];
+  const base = mkdtempSync(join(tmpdir(), "outer-gate-"));
+  dirs.push(base);
+  afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+  /** A git repository at `path` under the fixture, with a .devcontainer folder as a devenv checkout has. */
+  function repoAt(path: string): string {
+    const dir = join(base, path);
+    mkdirSync(join(dir, ".devcontainer"), { recursive: true });
+    sh("git init -q", dir);
+    return dir;
+  }
+
+  const workspaces = join(base, "workspaces");
+  // The gate takes the directory that holds the outer devenv as its one argument; the hooks pass none, so it is /workspaces.
+  const gate = (cwd: string, env: Record<string, string> = {}): { status: number; out: string } => {
+    const r = spawnSync("bash", [GATE, workspaces], { cwd, encoding: "utf8", env: { ...process.env, ...env } });
+    return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
+  };
+
+  it("refuses a commit in a devenv checkout directly under the workspaces folder, with the reason", () => {
+    const r = gate(repoAt("workspaces/devenv-x"));
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/outer devenv/i);
+    expect(r.out).toMatch(/repos\//);
+  });
+
+  it("does not let DEVENV_GIT_DISABLE_CHECKS or a WIP-style environment skip the refusal", () => {
+    const outer = repoAt("workspaces/devenv-y");
+    for (const env of [{ DEVENV_GIT_DISABLE_CHECKS: "1" }, { DEVENV_GIT_DISABLE_CHECKS: "true" }, { DEVENV_GIT_WIP: "1" }]) {
+      expect(gate(outer, env).status, JSON.stringify(env)).toBe(1);
+    }
+  });
+
+  it("lets a commit through in a clone under repos/ and in a checkout elsewhere", () => {
+    expect(gate(repoAt("workspaces/devenv-x/repos/clone")).status).toBe(0);
+    expect(gate(repoAt("home/src/devenv")).status).toBe(0);
+  });
+
+  it("never refuses what resolveLockRoot calls a clone", () => {
+    const fs = { exists: (p: string) => existsSync(p), realpath: (p: string) => p };
+    for (const path of ["workspaces/devenv-x", "workspaces/devenv-x/repos/clone", "home/src/devenv", "workspaces/devenv-x/repos/other"]) {
+      const dir = repoAt(path);
+      const isClone = !resolveLockRoot(dir, fs).ok;
+      if (isClone) expect(gate(dir).status, path).toBe(0);
+    }
+    expect(resolveLockRoot(join(base, "workspaces/devenv-x/repos/clone"), { exists: (p) => existsSync(p), realpath: (p) => p }).ok).toBe(false);
+  });
+
+  it("runs before the checks a flag can skip, in the pre-commit and prepare-commit-msg hooks", () => {
+    const pre = readFileSync(join(ROOT, ".husky/pre-commit"), "utf8");
+    expect(pre.indexOf("outer-devenv-gate")).toBeGreaterThanOrEqual(0);
+    expect(pre.indexOf("outer-devenv-gate")).toBeLessThan(pre.indexOf("DEVENV_GIT_DISABLE_CHECKS"));
+    const prepare = readFileSync(join(ROOT, ".husky/prepare-commit-msg"), "utf8");
+    expect(prepare.indexOf("outer-devenv-gate")).toBeGreaterThanOrEqual(0);
+    expect(prepare.indexOf("outer-devenv-gate")).toBeLessThan(prepare.indexOf('exec "'));
   });
 });
