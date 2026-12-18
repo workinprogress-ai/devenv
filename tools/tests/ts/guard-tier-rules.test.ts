@@ -180,6 +180,101 @@ describe("guard/rules-tiers: raw git mutations are prohibited, and the deny name
       expect(v.denied, `${c} → ${v.reason}`).toBe(false);
     }
   });
+
+  it("allows the non-mutating history, inspection and plumbing reads", () => {
+    const reads = [
+      "git describe --tags",
+      "git describe --always --dirty",
+      "git shortlog -sn HEAD",
+      "git whatchanged -3",
+      "git name-rev HEAD",
+      "git show-ref --heads",
+      "git count-objects -v",
+      "git var -l",
+      "git var GIT_COMMITTER_IDENT",
+      "git show-branch --more=3",
+      "git diff-tree -r HEAD",
+      "git diff-index HEAD",
+      "git diff-files --stat",
+      "git annotate f",
+      "git check-ref-format refs/heads/x",
+      "git check-attr -a f",
+      "git check-mailmap alice@example.com",
+      "git verify-commit HEAD",
+      "git verify-tag v1",
+      "git patch-id",
+      "git get-tar-commit-id",
+      "git notes list",
+      "git notes show HEAD",
+      "git stash show -p",
+      "git submodule status",
+      "git submodule summary",
+      "git bisect log",
+      "git sparse-checkout list",
+      "git bundle verify repo.bundle",
+      "git bundle list-heads repo.bundle",
+      "git reflog",
+      "git reflog --date=iso",
+      "git reflog show -n 20 master",
+      "git remote show origin",
+      "git remote show -n origin",
+      "git remote",
+      "git branch -vv",
+      "git branch -v --sort=-committerdate",
+      "git branch --no-merged=main",
+      "git branch --merged",
+      "git tag -n",
+      "git tag -n --sort=-creatordate",
+      "git tag --no-contains=HEAD",
+      "git config --list",
+      "git config -l",
+      "git config --list --show-origin",
+      "git config --get-all remote.origin.fetch",
+      "git config --get-regexp ^remote\\.",
+      "git -C repos/x describe --tags",
+      "git --no-pager log -1",
+    ];
+    for (const c of reads) {
+      const v = verdict(c);
+      expect(v.denied, `${c} → ${v.reason}`).toBe(false);
+    }
+  });
+
+  it("still denies the mutations hidden next to those reads", () => {
+    const mutations = [
+      "git reflog expire --all",
+      "git reflog delete HEAD@{1}",
+      "git branch -D feat",
+      "git branch -m old new",
+      "git branch --set-upstream-to=origin/x",
+      "git branch -f main HEAD~1",
+      "git tag -d v1",
+      "git tag -a v2 -m x",
+      "git tag v2",
+      "git config --unset user.name",
+      "git config --add alias.x y",
+      "git config --list --global x",
+      "git config --get-all a b c",
+      "git notes add -m x",
+      "git notes remove HEAD",
+      "git stash drop",
+      "git stash pop",
+      "git submodule update --init",
+      "git submodule foreach git gc",
+      "git sparse-checkout set src",
+      "git bundle create repo.bundle HEAD",
+      "git bisect start",
+      "git bisect reset",
+      "git remote add o url",
+      "git remote remove o",
+      "git remote show -n origin extra positional",
+    ];
+    for (const c of mutations) {
+      const v = verdict(c);
+      expect(v.denied, c).toBe(true);
+      expect(v.reason, c).toContain("no sanctioned substitute");
+    }
+  });
 });
 
 describe("guard/rules-tiers: provider CLIs follow their descriptor", () => {
