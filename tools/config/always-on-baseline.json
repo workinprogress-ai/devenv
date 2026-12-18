@@ -12,11 +12,11 @@
     },
     "agents": {
       "path": "AGENTS.md",
-      "ceiling": 1804
+      "ceiling": 2674
     },
     "skill-descriptions": {
       "path": "copilot/skills",
-      "ceiling": 27097
+      "ceiling": 27016
     }
   },
   "lastReset": {

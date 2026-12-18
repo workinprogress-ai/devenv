@@ -3,7 +3,7 @@
 // (devenv descriptors win over repo manifests), and the unknown contract.
 // No real repos are read — all manifest fixtures are written to a temp
 // directory and passed as the explicit repos root.
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +16,16 @@ import {
 } from "../../lib/domain/repo-manifests.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "repo-manifests-"));
+
+// The fixtures below are invalid on purpose; the reader's skip warnings are expected and
+// asserted where a test cares about them. Silence them here so the suite output stays clean.
+let stderr: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+  stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+});
+afterEach(() => {
+  stderr.mockRestore();
+});
 
 function writeManifest(reposRootDir: string, repo: string, yaml: string): string {
   const dir = join(reposRootDir, repo, ".devenv");

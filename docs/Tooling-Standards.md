@@ -798,6 +798,13 @@ from its own location, so each repository, including each fork, is measured
 against its own baseline. A repository with no baseline file gets a warning, not
 a failure.
 
+Because a bare `lint-skills` scans the checkout the tool lives in, it can differ
+from the repository the shell is in (for example the workspace-root checkout
+while editing a clone under `repos/`). Every run prints the root it scanned, and
+a bare run from a different skills repository warns on stderr (the exit status
+is unchanged). To check the repository you are working in, run `lint-skills .`
+from its root.
+
 When SK013 fails, first move the new text into the skill that needs it. When the
 growth is deliberate, reset the ceilings on purpose:
 
