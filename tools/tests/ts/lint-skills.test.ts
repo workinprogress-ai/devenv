@@ -929,4 +929,72 @@ describe("skill-total report", () => {
   });
 });
 
+// Root resolution: a bare run scans the checkout the script lives in, not the
+// repository the shell happens to be in; an explicit path always wins.
+describe("lint-skills root resolution", () => {
+  const REPO_ROOT = join(__dirname, "../../..");
+
+  function runBare(cwd: string): { status: number; out: string } {
+    const r = spawnSync("node", [SCRIPT], { cwd, encoding: "utf8", timeout: 60_000 });
+    return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
+  }
+
+  // workDir becomes a second, unrelated git checkout carrying its own skills tree.
+  function makeSecondCheckout(): void {
+    for (const args of [["init", "-q", "."], ["config", "user.email", "t@t"], ["config", "user.name", "t"], ["commit", "-q", "--allow-empty", "-m", "init"]]) {
+      const r = spawnSync("git", ["-C", workDir, ...args], { encoding: "utf8" });
+      if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+    }
+  }
+
+  it("a bare run reports on the script's own checkout whatever the cwd", () => {
+    makeSecondCheckout();
+    const fromSecond = runBare(workDir);
+    const fromScriptRepo = runBare(REPO_ROOT);
+    expect(fromSecond.status).toBe(fromScriptRepo.status);
+    expect(fromSecond.out).toContain("lint-skills:");
+  });
+
+  it("a bare run from a different skills repo warns on stderr and leaves the exit status alone", () => {
+    makeSecondCheckout();
+    const fromSecond = runBare(workDir);
+    const fromScriptRepo = runBare(REPO_ROOT);
+    expect(fromSecond.out).toContain("WARNING scanning");
+    expect(fromSecond.out).toContain(workDir);
+    expect(fromSecond.out).toContain("lint-skills .");
+    expect(fromSecond.status).toBe(fromScriptRepo.status);
+  });
+
+  it("a bare run inside the script's own repository does not warn", () => {
+    expect(runBare(REPO_ROOT).out).not.toContain("WARNING scanning");
+  });
+
+  it("a bare run from a directory that is not a skills repository does not warn", () => {
+    expect(runBare(tmpdir()).out).not.toContain("WARNING scanning");
+  });
+
+  it("every run reports the root it scanned", () => {
+    makeSecondCheckout();
+    expect(runBare(REPO_ROOT).out).toContain(`scanned ${REPO_ROOT}`);
+    expect(runLint().out).toContain(`scanned ${workDir}`);
+  });
+
+  it("a relative path such as . resolves against the cwd and reports clean on a clean tree", () => {
+    makeSecondCheckout();
+    const r = spawnSync("node", [SCRIPT, "."], { cwd: workDir, encoding: "utf8", timeout: 60_000 });
+    const out = (r.stdout ?? "") + (r.stderr ?? "");
+    expect(r.status).toBe(0);
+    expect(out).toContain(`scanned ${workDir}`);
+    expect(out).not.toContain("WARNING scanning");
+  });
+
+  it("an explicit path scans that path, not the script's checkout or the cwd", () => {
+    makeSecondCheckout();
+    const r = spawnSync("node", [SCRIPT, workDir], { cwd: REPO_ROOT, encoding: "utf8", timeout: 60_000 });
+    expect(r.status).toBe(0);
+    expect((r.stdout ?? "") + (r.stderr ?? "")).toContain("0 failure(s)");
+    expect((r.stdout ?? "") + (r.stderr ?? "")).not.toContain("WARNING scanning");
+  });
+});
+
 void existsSync;

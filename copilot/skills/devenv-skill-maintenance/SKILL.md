@@ -105,7 +105,9 @@ A devenv issue describing a skill-system problem is a first-class intake: fetch 
 
 ## Repair process
 
-1. **Run `lint-skills` before touching anything** and record its findings as part of the
+1. **Run `lint-skills .` from the repository root before touching anything** (a bare run
+   scans the checkout the tool lives in, which may be a different tree; the output names
+   the scanned root) and record its findings as part of the
    problem set — it is this skill's required pre-repair validator. Re-run it after the repair;
    the repair is not complete until it exits clean (or the remaining findings are explicitly
    waived by the user, with reasons).

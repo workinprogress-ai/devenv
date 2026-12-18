@@ -4,8 +4,8 @@
 // fails on warnings).
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 
 import { load } from "js-yaml";
 
@@ -89,6 +89,10 @@ Checks:
 
 Exit 0 = clean (warnings allowed); exit 1 = any failure.
 
+With no PATH, the checkout this tool lives in is scanned (the scanned root is
+printed). If the shell is in a different skills repository, a warning on stderr
+says so; run "lint-skills ." from a repository root to check that tree.
+
 Options:
   --reset-always-on     Set every always-on ceiling to its measured size and write
                         tools/config/always-on-baseline.json. Lowering is free;
@@ -102,6 +106,7 @@ ${usageCommonFlags({ noDryRun: true, noDevenv: true })}`);
 const SCRIPT_VERSION = "1.2.0";
 const defaultRoot = selfRoot(import.meta.url);
 let repoRoot = "";
+let rootGiven = false;
 let resetAlwaysOn = false;
 let resetReason: string | undefined;
 try {
@@ -120,7 +125,8 @@ try {
     console.error(`SK-FAIL multiple paths given: ${cli.positionals.join(" ")}`);
     process.exit(1);
   }
-  repoRoot = cli.positionals[0] ?? defaultRoot;
+  repoRoot = resolve(cli.positionals[0] ?? defaultRoot);
+  rootGiven = cli.positionals.length > 0;
   resetAlwaysOn = cli.values["reset-always-on"] === true;
   resetReason = cli.values["reason"] as string | undefined;
   if (resetReason !== undefined && !resetAlwaysOn) {
@@ -151,6 +157,22 @@ if (existsSync(join(repoRoot, "copilot", "skills")) && statSync(join(repoRoot, "
   process.exit(1);
 }
 const registry = join(skillsDir, "devenv-help", "references", "skills-registry.md");
+
+// A bare run scans the checkout this script lives in, not the repository the
+// shell is in. When the two differ, a verdict on one tree is easily read as a
+// verdict on the other, so say so (stderr only; the exit status is unaffected).
+if (!rootGiven) {
+  const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
+  if (top.status === 0 && top.stdout.trim()) {
+    const cwdRepo = realpathSync(top.stdout.trim());
+    if (existsSync(join(cwdRepo, "copilot", "skills")) && cwdRepo !== realpathSync(repoRoot)) {
+      console.error(
+        `lint-skills: WARNING scanning ${repoRoot}, not the repository you are in (${cwdRepo}). ` +
+          "Run `lint-skills .` from the repository root to check that tree.",
+      );
+    }
+  }
+}
 
 function skillDirs(): string[] {
   return readdirSync(skillsDir)
@@ -793,6 +815,7 @@ function skillsMarkdownTotal(dir: string): { bytes: number; files: number } {
 }
 
 // --- summary --------------------------------------------------------------------
+console.log(`lint-skills: scanned ${repoRoot}`);
 console.log(`lint-skills: ${failures} failure(s), ${warnings} warning(s)`);
 const strict = process.env["SK_LINT_STRICT"] === "1";
 process.exit(failures > 0 || (strict && warnings > 0) ? 1 : 0);
