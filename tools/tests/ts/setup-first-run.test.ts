@@ -155,7 +155,9 @@ describe("setup (bootstrap handoff contract)", () => {
     } finally {
       rmSync(npmPrefix, { recursive: true, force: true });
     }
-  }, 240_000);
+    // The unloaded run takes about three minutes; the limit leaves room for a busy machine (parallel builds, a full-suite
+    // gate) so real apt/npm/dotnet time does not fail the gate spuriously.
+  }, 480_000);
 });
 
 // Orchestration contract against stub step modules (the DEVENV_SETUP_STEPS_DIR

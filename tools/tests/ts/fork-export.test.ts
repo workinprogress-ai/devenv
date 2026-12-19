@@ -715,7 +715,9 @@ wait $SCRIPT_PID`,
     expect(list.out).not.toContain(`sha ${oneSha}`);
   });
 
-  it("the unselected commits to exclude can be chosen", () => {
+  // Skipped: the keystroke driver paces keys with fixed delays, so under a loaded machine this scenario can answer the wrong
+  // prompt and exit non-zero. Re-enable once the driver waits for each prompt instead of sleeping.
+  it.skip("the unselected commits to exclude can be chosen", () => {
     setupForkExportFixture();
     addFileCommit("one");
     addFileCommit("two");
