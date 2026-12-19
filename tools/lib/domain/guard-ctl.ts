@@ -35,6 +35,8 @@ export interface CtlIo {
   /** Claude Code's user settings file and Copilot's owned hook file. */
   claudeSettings: string;
   copilotHook: string;
+  /** Claude Code's managed settings file, which holds the second copy of the hook. */
+  managedSettings: string;
   /** Run both setup steps (claude-guard, copilot-guard); returns the failed step names. */
   runSteps(): string[];
 }
@@ -61,16 +63,19 @@ Exit codes: 0 done; 1 refused, a step failed, or --status found the hooks out of
 interface Lanes {
   claude: "installed" | "absent" | "unreadable";
   copilot: "installed" | "absent" | "foreign" | "unreadable";
+  managed: Lanes["claude"];
+}
+
+function claudeHook(io: CtlIo, path: string): Lanes["claude"] {
+  try {
+    return guardCommands(parseSettings(io.read(path))).length > 0 ? "installed" : "absent";
+  } catch {
+    // Invalid JSON and a read error alike: the state cannot be told, which is reported, not thrown.
+    return "unreadable";
+  }
 }
 
 function lanes(io: CtlIo): Lanes {
-  let claude: Lanes["claude"];
-  try {
-    claude = guardCommands(parseSettings(io.read(io.claudeSettings))).length > 0 ? "installed" : "absent";
-  } catch {
-    // Invalid JSON and a read error alike: the state cannot be told, which is reported, not thrown.
-    claude = "unreadable";
-  }
   let copilot: Lanes["copilot"];
   try {
     const o = ownershipOf(io.read(io.copilotHook));
@@ -78,7 +83,7 @@ function lanes(io: CtlIo): Lanes {
   } catch {
     copilot = "unreadable";
   }
-  return { claude, copilot };
+  return { claude: claudeHook(io, io.claudeSettings), copilot, managed: claudeHook(io, io.managedSettings) };
 }
 
 function status(io: CtlIo): number {
@@ -86,9 +91,9 @@ function status(io: CtlIo): number {
   const l = lanes(io);
   io.out(`guard: ${off ? "OFF (opt-out file present)" : "ON (default)"}\nopt-out file: ${io.optOutFile}\n`);
   if (io.exists(io.legacyFile)) io.out(`legacy file ${io.legacyFile} is present and ignored\n`);
-  io.out(`claude lane: hook ${l.claude}\ncopilot lane: hook ${l.copilot}\n`);
-  // On wants both hooks; off wants neither. An unreadable or foreign file is not ours to judge as drift.
-  const drift = off ? l.claude === "installed" || l.copilot === "installed" : l.claude === "absent" || l.copilot === "absent";
+  io.out(`claude lane: hook ${l.claude}\nclaude managed lane: hook ${l.managed}\ncopilot lane: hook ${l.copilot}\n`);
+  // On wants both user-level hooks (a missing managed copy is the doctor's to report); off wants none at all. An unreadable or foreign file is not ours to judge as drift.
+  const drift = off ? [l.claude, l.managed, l.copilot].includes("installed") : l.claude === "absent" || l.copilot === "absent";
   if (drift) {
     io.err(`devenv-guard-ctl: the hooks do not match the ${off ? "opt-out" : "default"}: run devenv-guard-ctl ${off ? "--disable" : "--enable"} yourself, or setup claude-guard and setup copilot-guard.\n`);
     return EXIT_REFUSED;

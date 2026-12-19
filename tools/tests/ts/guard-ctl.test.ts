@@ -33,6 +33,7 @@ function world(opts: { terminal?: boolean; typed?: string | null; files?: Record
     remove: (p) => void w.files.delete(p),
     read: (p) => w.files.get(p) ?? null,
     claudeSettings: "/home/.claude/settings.json",
+    managedSettings: "/etc/claude-code/managed-settings.json",
     copilotHook: "/home/.copilot/hooks/devenv-guard.json",
     runSteps: () => {
       w.stepsRun += 1;
@@ -127,6 +128,12 @@ describe("runGuardCtl --status", () => {
   it("reports drift when opted out but a hook remains", () => {
     const { io } = world({ files: { ...ON, [OPT]: "" } });
     expect(runGuardCtl(["--status"], [], io)).toBe(1);
+  });
+  it("reports drift when opted out and only the managed hook remains", () => {
+    const { io, w } = world({ files: { "/etc/claude-code/managed-settings.json": claudeOn, [OPT]: "" } });
+    expect(runGuardCtl(["--status"], [], io)).toBe(1);
+    expect(w.out).toMatch(/claude managed lane: hook installed/);
+    expect(w.err).toMatch(/do not match/);
   });
   it("reports an unreadable lane instead of crashing, and does not count it as drift", () => {
     const { io, w } = world({ files: { [OPT]: "" } });

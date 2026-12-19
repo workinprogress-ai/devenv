@@ -9,7 +9,7 @@ import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { EXIT_MISUSE } from "../lib/core/exit-codes.ts";
-import { optOutPath, settingsPath } from "../lib/domain/claude-guard.ts";
+import { managedSettingsPath, optOutPath, settingsPath } from "../lib/domain/claude-guard.ts";
 import { copilotHome, hookFilePath } from "../lib/domain/copilot-guard.ts";
 import { USAGE, realTerminal, runGuardCtl } from "../lib/domain/guard-ctl.ts";
 
@@ -62,6 +62,7 @@ process.exit(
     remove: (p) => rmSync(p, { force: true }),
     read: (p) => (existsSync(p) ? readFileSync(p, "utf8") : null),
     claudeSettings: settingsPath(home),
+    managedSettings: managedSettingsPath(process.env),
     copilotHook: hookFilePath(copilotHome(process.env, home)),
     runSteps: () =>
       STEPS.filter((s) => spawnSync(process.execPath, [join(here, "setup-steps", `${s}.ts`)], { stdio: "inherit" }).status !== 0),

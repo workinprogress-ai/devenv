@@ -505,7 +505,7 @@ to switch it on.
   ```bash
   devenv-guard-ctl --disable   # asks you to type 'disable'; creates the file, removes both hooks
   devenv-guard-ctl --enable    # removes the file, installs both hooks; asks nothing
-  devenv-guard-ctl --status    # reports the file and each lane's hook; exit 1 when they disagree
+  devenv-guard-ctl --status    # reports the file and each lane's hook, the managed copy too; exit 1 when they disagree
   ```
 
   It runs `setup claude-guard` and `setup copilot-guard` for you; `devenv-guard-doctor` then confirms
