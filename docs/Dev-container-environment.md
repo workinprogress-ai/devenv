@@ -120,6 +120,10 @@ Bootstrap runs both steps with the rest of setup (a rebuild or a lost home resto
 refuses commits made inside an AI session that did not come through `repo-commit`; a commit
 from a normal terminal is never affected. The toolbox's own code (`tools/` subdirectories, `copilot/skills`, and the two copilot imports) is also read-only on disk: a container start locks it, you open it with `devenv-guard-lock unlock` from your own terminal, and the updaters open and relock it around their work. The full contract is in [Command-Guard](Command-Guard.md).
 
+### Claude Code sessions survive a rebuild
+
+The `claude-state` setup step keeps Claude Code's `projects/` (sessions), `file-history/` and `plans/` under `.runtime/claude/` on the workspace volume and links `~/.claude/<folder>` to them, so a rebuilt container finds them again. Data already in a real `~/.claude/<folder>` is merged in first and never overwrites what is there. Credentials, `settings.json` and `sessions/` stay in the home directory; you sign in again after a rebuild.
+
 ### Agent command-line tools
 
 The bootstrap's `copilot-cli` step installs the GitHub Copilot CLI (the `@github/copilot` npm
