@@ -105,10 +105,33 @@ const GRANT_TOOL_DENY =
 const GRANT_FILE_DENY =
   "The guard's grant file is written only by devenv-guard-grant, which is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never write, create, copy, move or remove that file. There is no sanctioned substitute: ask the user to run the tool.";
 
-/** True when the invocation writes the grants file: a redirection onto it, or a word of a program that is not a reader. */
-function writesGrantFile(inv: Invocation): boolean {
-  if (inv.redirects.some((r) => grants.mentionsGrantFile(r))) return true;
-  return !isReading(inv) && inv.args.some((a) => grants.namesGrantFile(a) || grants.mentionsGrantFile(a));
+const MATCHED_WORD_MAX = 120;
+// Characters that could break the line or the reading of the message: control characters (C0, DEL, C1), the Unicode line
+// and paragraph separators, and the bidirectional marks and overrides.
+const UNSAFE_IN_MESSAGE = /[\p{Cc}\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+
+/** The sentence that names the word a refusal matched, so the reader can see what set it off. The word is the command's own
+ *  text, so characters that could break the line or its reading become spaces and backticks become quotes, keeping it one
+ *  well-formed code span; a long word is cut to 120 characters. */
+function matchedWord(word: string): string {
+  const chars = Array.from(word.replace(UNSAFE_IN_MESSAGE, " ").replace(/`/g, "'"));
+  return ` Matched word: \`${chars.length > MATCHED_WORD_MAX ? `${chars.slice(0, MATCHED_WORD_MAX).join("")}…` : chars.join("")}\`.`;
+}
+
+/** A word too long to show whole (a program string, a here-string body) narrowed to the piece that mentions the grants file;
+ *  a word short enough to show is kept whole. */
+function grantFileTrigger(word: string): string {
+  return Array.from(word).length > MATCHED_WORD_MAX ? (grants.grantFileMention(word) ?? word) : word;
+}
+
+/** The word by which the invocation writes the grants file: a redirection onto it, or a word of a program that is not a
+ *  reader; null when it does not. */
+function grantFileWord(inv: Invocation): string | null {
+  const redirect = inv.redirects.find((r) => grants.mentionsGrantFile(r));
+  if (redirect !== undefined) return grantFileTrigger(redirect.replace(/^[0-9]*[<>&|]+/, ""));
+  if (isReading(inv)) return null;
+  const arg = inv.args.find((a) => grants.namesGrantFile(a) || grants.mentionsGrantFile(a));
+  return arg === undefined ? null : grantFileTrigger(arg);
 }
 
 // Programs that take a whole command as one string argument and run it, some of them on a
@@ -356,9 +379,10 @@ const TOOL_EXT = /\.(ts|js|mjs|cjs|sh)$/;
 
 /** The refusal for a glob that could expand to a user-only tool: as the program word, as a word of a string runner
  *  (`script -qc "./tools/devenv-guard-c* --disable"`), as a word of an interpreter, runner or copier, or as a word of another
- *  program that is not a reader. A pattern run directly needs one literal character to be meant; one a program merely carries needs
- *  three, or eight when it names no `tools` directory, so a loose pattern (`guard*` in a build command) is not a call. Only the
- *  part before a script extension counts: `*.ts` names no tool. A program path with a pattern only in a directory name still
+ *  program that is not a reader. A pattern run directly needs to fix one position to be meant; one a program merely carries needs
+ *  three, or eight when it names no `tools` directory, so a loose pattern (`guard*` or `[Acme.Unlisted]*` in a build command) is
+ *  not a call. A position is a literal character, a `?` or a whole bracket expression (`grants.globPositions`). Only the part before a
+ *  script extension counts: `*.ts` names no tool. A program path with a pattern only in a directory name still
  *  runs the tool its last word names. */
 function globbedGuardTool(inv: Invocation): string | null {
   const words: Array<{ word: string; need: number }> = [];
@@ -372,16 +396,16 @@ function globbedGuardTool(inv: Invocation): string | null {
     const base = word.slice(word.lastIndexOf("/") + 1);
     if (!/[?*[]/.test(base)) {
       // The program word itself, with a pattern only in its directory: the shell runs the tool the last word names.
-      if (inv.program === null && word === inv.programPath) for (const t of GLOB_TOOL_NAMES) if (t.names(base)) return t.reason;
+      if (inv.program === null && word === inv.programPath) for (const t of GLOB_TOOL_NAMES) if (t.names(base)) return t.reason + matchedWord(word);
       continue;
     }
-    const literal = base.replace(TOOL_EXT, "").replace(/[*[\]]/g, "").length;
+    const positions = grants.globPositions(base.replace(TOOL_EXT, ""), { countQuestionMarks: true });
     const dir = word.slice(0, Math.max(0, word.lastIndexOf("/")));
     const inTools = /(^|\/)tools(\/ts)?$/.test(dir);
-    if (literal < (inTools ? Math.min(need, 2) : need)) continue;
+    if (positions < (inTools ? Math.min(need, 2) : need)) continue;
     const re = globRegExp(base);
     if (re === null) continue;
-    for (const t of GLOB_TOOL_NAMES) if ([t.name, ...["ts", "js", "mjs", "cjs", "sh"].map((e) => `${t.name}.${e}`)].some((n) => re.test(n))) return need === 1 ? t.reason : GLOB_DENY + t.reason;
+    for (const t of GLOB_TOOL_NAMES) if ([t.name, ...["ts", "js", "mjs", "cjs", "sh"].map((e) => `${t.name}.${e}`)].some((n) => re.test(n))) return (need === 1 ? t.reason : GLOB_DENY + t.reason) + matchedWord(word);
   }
   return null;
 }
@@ -451,7 +475,10 @@ function judgeUnlisted(invocations: readonly Invocation[], ctx: RuleContext): Ru
 export function evaluate(invocations: readonly Invocation[], ctx: RuleContext): RuleVerdict | null {
   const all = [...invocations, ...wrappedInvocations(invocations)];
   if (all.some(runsGrantTool)) return { reason: GRANT_TOOL_DENY };
-  if (all.some(writesGrantFile)) return { reason: GRANT_FILE_DENY };
+  for (const inv of all) {
+    const word = grantFileWord(inv);
+    if (word !== null) return { reason: GRANT_FILE_DENY + matchedWord(word) };
+  }
   if (all.some(changesUnlistedSetting)) return { reason: UNLISTED_TOOL_DENY };
   if (all.some(runsCtlTool)) return { reason: CTL_TOOL_DENY };
   if (all.some(runsLockTool)) return { reason: LOCK_TOOL_DENY };

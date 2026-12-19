@@ -91,10 +91,49 @@ describe("guard deny text: the guard's own tools and state", () => {
     expect(denialOf("node < tools/ts/devenv-guard-grant.ts")).toBe(GRANT_TOOL);
   });
 
-  it("refuses writing the grant file", () => {
-    expect(denialOf("echo x > ~/.local/state/devenv/guard-grants.json")).toBe(
-      "The guard's grant file is written only by devenv-guard-grant, which is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never write, create, copy, move or remove that file. There is no sanctioned substitute: ask the user to run the tool.",
-    );
+  const GRANT_FILE =
+    "The guard's grant file is written only by devenv-guard-grant, which is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never write, create, copy, move or remove that file. There is no sanctioned substitute: ask the user to run the tool.";
+  const GLOB = "A pattern in this command could expand to a tool the guard refuses; name the files in full instead of a pattern. ";
+
+  it("refuses writing the grant file, and names the word that writes it", () => {
+    expect(denialOf("echo x > ~/.local/state/devenv/guard-grants.json")).toBe(`${GRANT_FILE} Matched word: \`~/.local/state/devenv/guard-grants.json\`.`);
+    expect(denialOf("cp /tmp/g.json ~/.local/state/devenv/guard-gran?s.json")).toBe(`${GRANT_FILE} Matched word: \`~/.local/state/devenv/guard-gran?s.json\`.`);
+  });
+
+  it("names only the redirect target, whatever the redirect operator", () => {
+    for (const op of ["2>>", "&>>", ">|"]) {
+      expect(denialOf(`echo x ${op} ~/.local/state/devenv/guard-grants.json`), op).toBe(`${GRANT_FILE} Matched word: \`~/.local/state/devenv/guard-grants.json\`.`);
+    }
+  });
+
+  it("names only the piece of a program string that mentions the grant file", () => {
+    const code = `import os; x = ${"1 + ".repeat(40)}1; open('/home/u/.local/state/devenv/guard-grants.json', 'w')`;
+    expect(denialOf(`python3 -c "${code}"`)).toBe(`${GRANT_FILE} Matched word: \`/home/u/.local/state/devenv/guard-grants.json\`.`);
+  });
+
+  it("narrows a long program string or here-string to the piece that mentions the grant file, and keeps a short word whole", () => {
+    const path = "/home/u/.local/state/devenv/guard-grants.json";
+    expect(denialOf(`node -e "x=[${"1,".repeat(70)}1];require('fs').writeFileSync('${path}','{}')"`)).toBe(`${GRANT_FILE} Matched word: \`${path}\`.`);
+    expect(denialOf(`python3 <<< "import os; ${"x = 1; ".repeat(20)}open('${path}', 'w')"`)).toBe(`${GRANT_FILE} Matched word: \`${path}\`.`);
+    expect(denialOf('cp /tmp/g "/srv/my dir/guard-grants.json"')).toBe(`${GRANT_FILE} Matched word: \`/srv/my dir/guard-grants.json\`.`);
+  });
+
+  it("turns line separators, C1 controls and bidirectional overrides in the named word into spaces", () => {
+    expect(denialOf("echo x > '/srv/a\u2028b\u0085c\u202ed/guard-grants.json'")).toBe(`${GRANT_FILE} Matched word: \`/srv/a b c d/guard-grants.json\`.`);
+  });
+
+  it("keeps the named word one well-formed code span", () => {
+    expect(denialOf("cp /tmp/g '/srv/a`b\u0007c/guard-grants.json'")).toBe(`${GRANT_FILE} Matched word: \`/srv/a'b c/guard-grants.json\`.`);
+  });
+
+  it("cuts a long matched word to 120 characters", () => {
+    const word = `/tmp/${"a".repeat(150)}/guard-grants.json`;
+    expect(denialOf(`cp /tmp/g.json ${word}`)).toBe(`${GRANT_FILE} Matched word: \`${word.slice(0, 120)}…\`.`);
+  });
+
+  it("refuses a glob that could expand to a user-only tool, and names the pattern", () => {
+    expect(denialOf("mv /tmp/ts/*-ctl.ts /tmp/ts/zz.ts")).toBe(`${GLOB}${CTL_TOOL} Matched word: \`/tmp/ts/*-ctl.ts\`.`);
+    expect(denialOf("tools/*-ctl --disable")).toBe(`${CTL_TOOL} Matched word: \`tools/*-ctl\`.`);
   });
 
   it("refuses running the unlisted-setting tool", () => {
