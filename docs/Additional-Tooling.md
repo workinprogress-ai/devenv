@@ -2721,6 +2721,20 @@ Gets the current public IP address of the machine.
 get-public-ip
 ```
 
+### `devenv-get-provider-token`
+
+Prints the token of the configured git provider, for a program that has to hand it on. `envctl` uses it on local clusters to create the image pull secret.
+
+```bash
+devenv-get-provider-token --print
+```
+
+Without `--print` it shows usage and reads nothing. On GitHub the token is `GH_TOKEN` when `[provider] token_env_allowlist` in `devenv.config` names it, otherwise the one `gh` has stored. On Azure it is `AZURE_PAT` when set, otherwise the stored PAT.
+
+A successful run writes the token and a newline to stdout and nothing else. With no token it exits 1 with empty stdout, and messages go to stderr.
+
+The token can write to repositories and workflows, so the [command guard](./Command-Guard.md) refuses the command to AI sessions unless you grant it. The guard judges command names: it does not see an interpreter run on the tool's file, or a program such as `envctl` running the tool itself.
+
 ## Configuration Management
 
 ### `install-extras`
@@ -3591,6 +3605,7 @@ The following convenience aliases are available in the dev container:
 **Utilities:**
 
 - `get-public-ip` - Get current public IP
+- `devenv-get-provider-token` - Print the git provider token for a program that needs it (refused to AI sessions without a grant)
 - `key-update-provider` - Rotate the git provider credential (keychain import + credential helper)
 - `key-update-tailscale` - Update Tailscale auth key
 - `key-update-do` - Update Digital Ocean API token

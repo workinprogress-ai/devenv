@@ -51,6 +51,10 @@ Clusters are disposable by design — state you care about belongs in the app's
 persistence layer, not in a local cluster. Deleting and recreating is the
 standard reset.
 
+## Image pulls
+
+A cluster managed by `envctl` pulls private images with the git provider token. On a local cluster `envctl` takes it from `GHC_PAT` when set, otherwise from [`devenv-get-provider-token`](./Additional-Tooling.md#devenv-get-provider-token), and failing that asks for it. The pull credential needs no secrets file or key; a `git` placement or a platform release secret still does. The token ends up in a secret inside the cluster; set `GHC_PAT` to a narrower one if that matters.
+
 ## Working with a cluster
 
 - `kube-set-context` lists/switches contexts — k3d contexts appear as

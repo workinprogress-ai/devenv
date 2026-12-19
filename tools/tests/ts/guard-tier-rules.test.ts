@@ -606,3 +606,18 @@ describe("guard/rules-tiers: dual-use clients and common programs are declared, 
     }
   });
 });
+
+// Spellings that hand the file to an interpreter (`node tools/ts/…`, `bash tools/…`) are
+// outside the guard, as for every other tool: it judges command names, not script files.
+describe("guard/rules-tiers: printing the provider token is closed to agents and grantable", () => {
+  it.each([
+    "devenv-get-provider-token --print",
+    "tools/devenv-get-provider-token --print",
+    'TOKEN="$(devenv-get-provider-token --print)"',
+    "bash -c 'devenv-get-provider-token --print'",
+  ])("%s is refused with a grant line", (command) => {
+    const v = verdict(command);
+    expect(v.denied).toBe(true);
+    expect(v.reason).toContain("devenv-guard-grant devenv-get-provider-token");
+  });
+});

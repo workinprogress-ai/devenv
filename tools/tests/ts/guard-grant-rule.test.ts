@@ -52,6 +52,13 @@ describe("guard/rules-tiers: a grant opens its unit and nothing else", () => {
     expect(denied("az repos pr list", [grant("az pipelines")])).toBe(true);
   });
 
+  it("printing the provider token is opened by its own grant only", () => {
+    const command = "devenv-get-provider-token --print";
+    expect(denied(command)).toBe(true);
+    expect(denied(command, [grant("devenv-get-provider-token")])).toBe(false);
+    expect(denied(command, [grant("kubectl")])).toBe(true);
+  });
+
   it("a grant for one command does not open another", () => {
     expect(denied("gh pr merge 5", [grant("kubectl")])).toBe(true);
     expect(denied("kubectl delete pod x", [grant("gh")])).toBe(true);

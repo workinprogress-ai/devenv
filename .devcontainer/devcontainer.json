@@ -183,6 +183,7 @@
                     "/^devenv-channel-promote --help$/": true,
                     "/^devenv-desktop-menu-add-folder --help$/": true,
                     "/^devenv-desktop-menu-add-shortcut --help$/": true,
+                    "/^devenv-get-provider-token --help$/": true,
                     "/^devenv-guard-doctor --help$/": true,
                     "/^devenv-marker-check --help$/": true,
                     "/^devenv-memory-watch --help$/": true,

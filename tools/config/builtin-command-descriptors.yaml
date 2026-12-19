@@ -710,6 +710,11 @@ commands:
     tier: read-only
     summary: "Print the machine's public IP address."
     note: retrieve the public IP with fallbacks
+  - name: devenv-get-provider-token
+    tier: prohibited
+    grantable: true
+    summary: "Print the git provider token for a program that needs it."
+    note: prints a credential that can write to repositories and workflows; no agent path without a grant
   - name: debug-sync-services-config
     tier: mutating
     summary: "Sync an app's service configuration repository for local debugging."
