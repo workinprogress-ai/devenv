@@ -159,6 +159,23 @@ describe("scripts/debug-point-services", () => {
       expect(endpointsOf(file)["reqord.audit"]).toBe("http://localhost:5501/");
     });
 
+    it("matches capitalised keys in any casing and keeps baseline URLs lowercase", () => {
+      const { file } = ready();
+      seedGitopsRepo("reqord", { "reqord.audit": 5501, "Reqord.identity": 5502, "Reqord.projects": 5503 });
+      const capitalised = {
+        "reqord.audit": BASELINE_ENDPOINTS["reqord.audit"],
+        "Reqord.identity": BASELINE_ENDPOINTS["reqord.identity"],
+        "Reqord.projects": BASELINE_ENDPOINTS["reqord.projects"],
+      };
+      for (const name of ["service.reqord.projects", "reqord.projects", "Reqord.projects", "projects"]) {
+        writeFileSync(file, `${JSON.stringify({ Endpoints: capitalised }, null, 2)}\n`);
+        const r = runToolHere([name]);
+        expect(r.status).toBe(0);
+        expect(r.out).not.toContain("local edits");
+        expect(endpointsOf(file)).toEqual({ ...capitalised, "Reqord.projects": "http://localhost:5503/" });
+      }
+    });
+
     it("is idempotent — re-running the same argv is a no-op", () => {
       const { file } = ready();
       runToolHere(["reqord.audit", "reqord.identity"]);

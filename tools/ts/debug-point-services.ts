@@ -283,7 +283,8 @@ function serviceKey(input: string): string {
 // --- the baseline (derived convention; the snapshot is the reset oracle) ---
 
 function baselineUrl(key: string): string {
-  const component = `service-${key.replaceAll(".", "-")}`;
+  // Keys carry the service identifier's own casing; component names are lowercase.
+  const component = `service-${key.toLowerCase().replaceAll(".", "-")}`;
   return `http://internal.local.reqord.dev:8081/services/${component}/`;
 }
 
@@ -291,15 +292,19 @@ function baselineUrl(key: string): string {
 
 const wanted = positionals.map(serviceKey);
 
+// Names match in any casing: keys are case-sensitive service identifiers,
+// while repo names are lowercase.
+const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
 // Ambiguity: a partial name matching several master-list keys refuses.
 const resolved: Array<[string, number]> = [];
 for (const raw of wanted) {
-  const exact = masterPorts[raw];
+  const exact = Object.entries(masterPorts).find(([k]) => sameName(k, raw));
   if (exact !== undefined) {
-    resolved.push([raw, exact]);
+    resolved.push(exact);
     continue;
   }
-  const candidates = Object.keys(masterPorts).filter((k) => k.includes(raw));
+  const candidates = Object.keys(masterPorts).filter((k) => k.toLowerCase().includes(raw.toLowerCase()));
   if (candidates.length === 1) {
     const candidate = candidates[0];
     const port = candidate !== undefined ? masterPorts[candidate] : undefined;
@@ -314,7 +319,7 @@ for (const raw of wanted) {
   }
   // Unique match nowhere: an unlisted service (in the synced file but not
   // the master list) — the master list is the port source; never guess.
-  const inEndpoints = readEndpoints()[raw] !== undefined;
+  const inEndpoints = Object.keys(readEndpoints()).some((k) => sameName(k, raw));
   logError(
     inEndpoints
       ? `'${raw}' is not in the master list (${portsFile}) — add it there before redirecting it.`
