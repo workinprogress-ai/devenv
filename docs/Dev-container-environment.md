@@ -61,8 +61,10 @@ Valid values, in ascending order of severity:
 
 When multiple commits are pulled at once, the highest-ranked action across all of
 them is applied. The scan range after a rewritten-history update is bounded by the
-pre-rewrite tip (recorded in the reflog), so a trailer from a commit the rewrite
-replaced cannot fire a second time.
+pre-rewrite tip (recorded in the reflog), and a commit the rewrite only replayed
+(same patch, author, author date and action as one you already had) is skipped,
+so its trailer does not fire a second time. A commit whose patch or action
+changed counts as new, and nothing is skipped when the rewrite removed a commit.
 
 **Format** — add the trailer as a standalone line at the end of the commit body, separated from the subject by a blank line:
 

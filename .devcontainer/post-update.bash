@@ -33,6 +33,49 @@ devenv_action_priority() {
     esac
 }
 
+# The Devenv-Action values of the commits NEW_REF has and OLD_REF lacks. After a
+# rewritten history that range holds replayed copies of commits already pulled.
+# A commit is skipped as such a copy only when one old-side commit has the same
+# author, author date, Devenv-Action and patch, whitespace included: a replay
+# keeps all of them, while an amend that changes any still counts. Nothing is
+# skipped when the rewrite removed a commit (a revert the user had pulled, say):
+# what they pulled no longer describes their container.
+_devenv_patch_id() {
+    local out
+    out=$(git show --no-color --no-relative --no-show-signature --no-ext-diff --no-textconv --format='commit %H' "$1" 2>/dev/null | git patch-id --verbatim 2>/dev/null) || return 1
+    printf '%s' "${out%% *}"
+}
+
+_devenv_new_actions() {
+    local mark sha seen incoming meta old_sha old_meta old_id new_id copy removed=""
+    local key='%an%x1f%at%x1f%(trailers:key=Devenv-Action,valueonly,separator=%x2C)'
+    seen=$(git log --no-show-signature --format="%H%x1e$key" "${2}..${1}" 2>/dev/null)
+    # Two commits can share author and second, so presence is judged by subject too.
+    incoming=$(git log --no-show-signature --format='%an%x1f%at%x1f%s' "${1}..${2}" 2>/dev/null)
+    while IFS= read -r old_meta; do
+        if [ -n "$old_meta" ] && ! grep -qxF -- "$old_meta" <<<"$incoming"; then
+            removed=1
+        fi
+    done < <(git log --no-show-signature --format='%an%x1f%at%x1f%s' "${2}..${1}" 2>/dev/null)
+    git log --no-show-signature --right-only --cherry-mark --format='%m %H' "${1}...${2}" 2>/dev/null |
+    while read -r mark sha; do
+        if [ "$mark" = "=" ] && [ -z "$removed" ]; then
+            copy=""
+            meta=$(git log -1 --no-show-signature --format="$key" "$sha")
+            while IFS=$'\x1e' read -r old_sha old_meta; do
+                [ "$old_meta" = "$meta" ] || continue
+                if old_id=$(_devenv_patch_id "$old_sha") && new_id=$(_devenv_patch_id "$sha") && [ "$old_id" = "$new_id" ] &&
+                    { [ -n "$new_id" ] || git diff-tree --quiet -r "${sha}^" "$sha" 2>/dev/null; }; then
+                    copy=1
+                    break
+                fi
+            done <<<"$seen"
+            [ -n "$copy" ] && continue
+        fi
+        git log -1 --no-show-signature --format='%(trailers:key=Devenv-Action,valueonly)' "$sha"
+    done
+}
+
 # Print the highest-priority action named by a Devenv-Action trailer in OLD_REF..NEW_REF
 # (NEW_REF defaults to HEAD), or "nothing" when there is none.
 #
@@ -46,7 +89,7 @@ devenv_highest_action() {
             best="$action"
             best_pri="$pri"
         fi
-    done < <(git log "${old_ref}..${new_ref}" --format='%(trailers:key=Devenv-Action,valueonly)' 2>/dev/null \
+    done < <(_devenv_new_actions "$old_ref" "$new_ref" \
              | tr '[:upper:]' '[:lower:]' \
              | grep -v '^$')
     echo "$best"

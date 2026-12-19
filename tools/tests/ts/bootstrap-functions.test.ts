@@ -672,7 +672,8 @@ describe("bootstrap: provisioning (copilot)", () => {
 
 describe("bootstrap: devenv-update flow", () => {
   it("devenv-update parses Devenv-Action trailers from pulled commit range", () => {
-    expect(src(POST_UPDATE)).toMatch(/git log "\$\{old_ref\}\.\.\$\{new_ref\}" --format=.*Devenv-Action/);
+    expect(src(POST_UPDATE)).toMatch(/_devenv_new_actions "\$old_ref" "\$new_ref"/);
+    expect(src(POST_UPDATE)).toMatch(/git log --no-show-signature --right-only --cherry-mark .*"\$\{1\}\.\.\.\$\{2\}"/);
   });
 
   it("devenv-update always prints a post-update action recommendation", () => {

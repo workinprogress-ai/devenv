@@ -711,3 +711,114 @@ describe("devenv-update --version / --tag (pinning)", () => {
     expect(branch(root)).toBe("master");
   });
 });
+
+describe("post-update trailer scan", () => {
+  const SCAN = fileURLToPath(new URL("../../../.devcontainer/post-update.bash", import.meta.url));
+  const env = (): NodeJS.ProcessEnv => ({ ...process.env, ...IDENTITY, HOME: tmpPath() });
+  const git = (...args: string[]): string =>
+    (spawnSync("git", args, { cwd: tmpPath("scan"), encoding: "utf8", env: env() }).stdout ?? "").trim();
+  const commit = (message: string, file?: string): string => {
+    if (file !== undefined) {
+      writeFileSync(tmpPath("scan", file), `${file}\n`);
+      git("add", file);
+    }
+    git("commit", "-q", "--allow-empty", "-m", message);
+    return git("rev-parse", "HEAD");
+  };
+  const highest = (oldRef: string, newRef: string): string =>
+    (spawnSync("bash", ["-c", `source "${SCAN}"; devenv_highest_action ${oldRef} ${newRef}`], {
+      cwd: tmpPath("scan"),
+      encoding: "utf8",
+      env: env(),
+    }).stdout ?? "").trim();
+
+  // `old` is what the user holds; `rewritten` replays the same change on a new base.
+  function rewrittenHistory(): { old: string; rewritten: () => string } {
+    mkdirSync(tmpPath("scan"), { recursive: true });
+    git("init", "-q", "-b", "master");
+    const base = commit("base");
+    const seen = commit("feat: seen\n\nDevenv-Action: recreate", "seen.txt");
+    git("checkout", "-q", "-b", "other", base);
+    commit("fix: hotfix", "hotfix.txt");
+    git("cherry-pick", seen);
+    return { old: seen, rewritten: () => git("rev-parse", "HEAD") };
+  }
+
+  it("does not fire again for a commit that was only replayed", () => {
+    const h = rewrittenHistory();
+    expect(highest(h.old, h.rewritten())).toBe("nothing");
+  });
+
+  it("fires for a new commit, including an empty trailer-only one", () => {
+    const h = rewrittenHistory();
+    commit("chore: new\n\nDevenv-Action: restart", "new.txt");
+    expect(highest(h.old, h.rewritten())).toBe("restart");
+    commit("chore: rebuild\n\nDevenv-Action: bootstrap");
+    expect(highest(h.old, h.rewritten())).toBe("bootstrap");
+  });
+
+  it("counts an empty commit even when the old side has an empty one too", () => {
+    mkdirSync(tmpPath("scan"), { recursive: true });
+    git("init", "-q", "-b", "master");
+    const base = commit("base");
+    const old = commit("chore: old empty");
+    git("checkout", "-q", "-b", "other", base);
+    expect(highest(old, commit("chore: new empty\n\nDevenv-Action: bootstrap"))).toBe("bootstrap");
+  });
+
+  it("fires for an amended commit that gained an action, with the patch unchanged", () => {
+    const h = rewrittenHistory();
+    git("commit", "-q", "--amend", "-m", "feat: seen", "-m", "Devenv-Action: bootstrap");
+    expect(highest(h.old, h.rewritten())).toBe("bootstrap");
+  });
+
+  it("fires for an amend that only re-indents, keeping the action", () => {
+    const h = rewrittenHistory();
+    writeFileSync(tmpPath("scan", "seen.txt"), "  seen.txt\n");
+    git("add", "seen.txt");
+    git("commit", "-q", "--amend", "--no-edit");
+    expect(highest(h.old, h.rewritten())).toBe("recreate");
+  });
+
+  it("still tells copies from re-indents when git is configured to always colour", () => {
+    const h = rewrittenHistory();
+    git("config", "color.ui", "always");
+    expect(highest(h.old, h.rewritten())).toBe("nothing");
+    writeFileSync(tmpPath("scan", "seen.txt"), "  seen.txt\n");
+    git("add", "seen.txt");
+    git("commit", "-q", "--amend", "--no-edit");
+    expect(highest(h.old, h.rewritten())).toBe("recreate");
+  });
+
+  it("asks again when the rewrite removed a revert that carried an action", () => {
+    const h = rewrittenHistory();
+    git("checkout", "-q", "master");
+    git("revert", "--no-edit", h.old);
+    git("commit", "-q", "--amend", "-m", "revert: seen", "-m", "Devenv-Action: bootstrap");
+    const reverted = git("rev-parse", "HEAD");
+    git("checkout", "-q", "other");
+    expect(highest(reverted, h.rewritten())).toBe("recreate");
+  });
+
+  it("asks again when the rewrite removed a plain revert", () => {
+    const h = rewrittenHistory();
+    git("checkout", "-q", "master");
+    git("revert", "--no-edit", h.old);
+    const reverted = git("rev-parse", "HEAD");
+    git("checkout", "-q", "other");
+    expect(highest(reverted, h.rewritten())).toBe("recreate");
+  });
+
+  it("is not misled by signature display being switched on", () => {
+    const h = rewrittenHistory();
+    git("config", "log.showSignature", "true");
+    expect(highest(h.old, h.rewritten())).toBe("nothing");
+  });
+
+  it("scans a plain fast-forward range as before", () => {
+    mkdirSync(tmpPath("scan"), { recursive: true });
+    git("init", "-q", "-b", "master");
+    const base = commit("base");
+    expect(highest(base, commit("feat: x\n\nDevenv-Action: restart", "x.txt"))).toBe("restart");
+  });
+});
