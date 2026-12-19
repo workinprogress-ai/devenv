@@ -150,4 +150,24 @@ The run stops without a plan, changing nothing, when:
 - building the second result conflicts. The tool names the commit;
 - a tag sits on a commit that would be rewritten.
 
-To get past a difference or a conflict, rebase the source branch onto the destination branch in a clone, settle each commit, push it, then promote.
+A difference or a conflict can be repaired with [`--fix`](#repairing-a-stopped-promotion). For the other stops, rebase the source branch onto the destination branch in a clone, settle each commit, push it, then promote.
+
+### Repairing a stopped promotion
+
+```bash
+devenv-channel-promote canary beta --fix
+```
+
+`--fix` rewrites the **source** branch onto the destination with your decisions, so that the promotion afterwards is a plain fast-forward. It never moves the destination and never touches your checkout. It needs a terminal, and is not combined with `--push`, `--pick` or `--select`.
+
+1. It says why the promotion stops and asks before doing anything.
+2. It creates a local branch `backup/<source>-<sha>` at the source's current tip.
+3. On a conflict it names the commit and files and gives a temporary worktree. Resolve there, `git add` the files (new ones too: it does not go on while a file is untracked, ignored files included), and choose Continue. The commit keeps its message, author and `Change-Id`. Choosing Quit discards what you resolved.
+4. When the two results differ, it shows the difference and asks once about the whole of it: keep what would ship, add the source's version as one new commit, edit the files, or quit. A new commit gets a `Change-Id` and `Devenv-Action: nothing`; its first line decides the release type. In the folder for editing, a new file that an ignore rule matches is not accepted until you delete it or `git add -f` it.
+5. It shows what changes on the source, and what the destination gets on the next promotion. When the second result could not be built (the destination's own commits conflict with the source), it says that nothing was compared: your resolution is then what decides.
+6. If the next promotion would change any file on the destination, it lists the files and asks whether that is right. Enter means no.
+7. It asks again and pushes the source alone. The push fails if the source moved meanwhile. It prints the command that restores the backup, to use before you promote, and the promote command to run next.
+
+Before step 6 the result is kept on a local branch `repair/<source>-<sha>`, so it survives a no, a refused push or a closed terminal; a successful push removes the branch. When the result is not pushed, the tool prints the command that pushes it and the one that restores the backup after that.
+
+`--fix` does not handle repeated `Change-Id`s, merge commits, tags at risk or a lost `Devenv-Action`; it stops on those before asking anything.

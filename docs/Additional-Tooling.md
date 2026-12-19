@@ -2953,6 +2953,10 @@ side gives the same files, and `--push` rewrites the source and fast-forwards
 the destination in one all-or-nothing push. It exits 4 on a conflict, a refused push
 or when the plan cannot be made safely.
 
+`--fix` guides you past a conflict or differing results by rewriting the source
+branch only, after asking and making a backup branch
+([repairing a stopped promotion](./Channels.md#repairing-a-stopped-promotion)).
+
 `--pick <sha|a..b>` promotes only those source commits, as new commits on the
 destination, and leaves the source untouched; `--select` chooses them from a
 terminal checklist

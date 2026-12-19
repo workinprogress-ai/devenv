@@ -2,6 +2,7 @@
 // against throwaway origin fixtures. The channel set is also pinned against
 // the bash lane's declaration (.devcontainer/channel-helpers.bash) so the two
 // cannot drift — they are the same model in two languages.
+import { drivePty } from "./harness/pty.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -239,6 +240,42 @@ describe("devenv-channel-promote", () => {
       expectMisuse(["--pick", `${sha("origin/channels/canary")}..${canary}`], "is not a range");
       const ok = runTool(["canary", "beta", "--pick", `${beta}..${canary}`]);
       expect(ok.out).toContain("Planned promotion: beta <- canary (pick)");
+    });
+  });
+
+  describe("--fix", () => {
+    const originRefs = (): string => git(["for-each-ref"], ORIGIN).out;
+    const fix = (): Promise<{ status: number; out: string }> =>
+      drivePty("node", [SCRIPT, "canary", "beta", "--fix"], { keys: [], cwd: CLONE });
+
+    it("is refused without a terminal and with --push, --pick or --select", () => {
+      const refused = (args: string[], message: string): void => {
+        const r = runTool(["canary", "beta", "--fix", ...args]);
+        expect(r.out).toContain(message);
+        expect(r.status).toBe(2);
+      };
+      refused([], "needs a terminal");
+      for (const flag of [["--push"], ["--select"], ["--pick", "HEAD"]]) refused(flag, "cannot be combined");
+    });
+
+    it("says there is nothing to repair when the promotion would go through", async () => {
+      expect((await fix()).out).toContain("Nothing to repair");
+      advanceOnOrigin("channels/beta", "beta beyond canary");
+      const r = await fix();
+      expect(r.out).toContain("Nothing to repair");
+      expect(r.status).toBe(0);
+    });
+
+    it("stops before asking on what it does not handle", async () => {
+      advanceOnOrigin("channels/beta", "beta beyond canary");
+      git(["fetch", "-q", "origin"], CLONE);
+      git(["tag", "v-on-canary", "origin/channels/canary"], CLONE);
+      git(["push", "-q", "origin", "v-on-canary"], CLONE);
+      const before = originRefs();
+      const r = await fix();
+      expect(r.out).toContain("would orphan these tags: v-on-canary");
+      expect(r.status).toBe(4);
+      expect(originRefs()).toBe(before);
     });
   });
 

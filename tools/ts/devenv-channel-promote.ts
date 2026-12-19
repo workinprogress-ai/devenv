@@ -6,7 +6,8 @@
 //              fast-forwarded. When it has commits the source lacks, the
 //              source is replayed on top of it and rewritten in the same
 //              all-or-nothing push. Default prints the plan; --push performs
-//              it.
+//              it. --fix repairs a promotion that stops, rewriting the source
+//              alone.
 //              Never touches the working tree or the checked-out branch:
 //              a user on the channel updates afterwards via devenv-update.
 // Requirements: Node >= 23.6 (native type-stripping execution)
@@ -16,16 +17,20 @@ import { errorMessage } from "../lib/core/logging.ts";
 import { logError, logInfo } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { gitCheck } from "../lib/core/git.ts";
+import { changeIdGenerate } from "../lib/core/change-id.ts";
 import { EXIT_API_FAILURE, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
-import { isInteractive, multiSelect } from "../lib/ui/prompts.ts";
+import { confirm, isInteractive, multiSelect, select as choose, text } from "../lib/ui/prompts.ts";
 import { constants } from "node:os";
 import {
   ReplayInterrupted,
   buildBothWays,
   buildDifference,
   chooseCommits,
+  commitTree,
   differingPairs,
   duplicateChangeIds,
+  editFiles,
+  ensureBackupBranch,
   pairCommits,
   pickCandidates,
   pushRefUpdates,
@@ -33,9 +38,13 @@ import {
   renderPlan,
   replayCommits,
   tagsOrphanedByRewrite,
+  type Conflict,
+  type DroppedCommit,
+  type Pairing,
   type PromotionPlan,
   type RefusedCommit,
   type ReplayResult,
+  type TwoWayResult,
 } from "../lib/domain/channel-replay.ts";
 
 assertNodeFloor();
@@ -56,6 +65,7 @@ function isChannel(name: string): name is Channel {
 const SCRIPT_VERSION = "1.0.0";
 
 const USAGE_TEXT = `Usage: devenv-channel-promote <source> <destination> [--pick <commits>... | --select] [--push]
+       devenv-channel-promote <source> <destination> --fix
 
 Advance the destination release channel to the source channel (canary -> beta,
 beta -> master). The destination is only ever fast-forwarded.
@@ -83,6 +93,9 @@ ${usageCommonFlags({ noDryRun: true, noDevenv: true })}
     --select                    Choose the source commits from a terminal
                                 checklist, then promote them as --pick does
                                 (needs a terminal; not with --pick)
+    --fix                       Repair a promotion that stops on a conflict or on
+                                differing results (needs a terminal; not with
+                                --push, --pick or --select)
 
 Exit codes: ${EXIT_MISUSE} bad input (including a commit that cannot be promoted);
 ${EXIT_API_FAILURE} a safety refusal or a failed git or push operation.
@@ -103,6 +116,7 @@ interface Args {
   /** --pick tokens, split on commas: single commits or a..b ranges. */
   pick: string[];
   select: boolean;
+  fix: boolean;
 }
 
 function misuse(message: string): never {
@@ -125,6 +139,7 @@ function parseArgs(): Args {
   let push = false;
   let pickValues: string[] = [];
   let select = false;
+  let fix = false;
   let positionals: string[] = [];
   try {
     const cli = toolCli({
@@ -136,6 +151,7 @@ function parseArgs(): Args {
         push: { type: "boolean", default: false },
         pick: { type: "string", multiple: true },
         select: { type: "boolean", default: false },
+        fix: { type: "boolean", default: false },
       },
       rejectEmptyValues: true,
     });
@@ -144,6 +160,7 @@ function parseArgs(): Args {
     const pick: unknown = cli.values["pick"];
     pickValues = Array.isArray(pick) ? (pick as string[]) : [];
     select = cli.values["select"] === true;
+    fix = cli.values["fix"] === true;
     positionals = cli.positionals;
   } catch (err) {
     logError(errorMessage(err));
@@ -157,8 +174,8 @@ function parseArgs(): Args {
   }
   const pick = splitPickTokens(pickValues);
   if (pick.length > 0 && select) misuse("--pick and --select cannot be combined");
-  // TODO:DEVENV[Plan-channel-promote-001]: parse --fix here, refusing --push, --pick and --select with it — remove when --fix is implemented
-  return { source: positionals[0] ?? "", destination: positionals[1] ?? "", push, pick, select };
+  if (fix && (push || pick.length > 0 || select)) misuse("--fix cannot be combined with --push, --pick or --select");
+  return { source: positionals[0] ?? "", destination: positionals[1] ?? "", push, pick, select, fix };
 }
 
 const commitLabel = (c: { sha: string; subject: string }): string => `${c.sha.slice(0, 12)} ${c.subject}`;
@@ -286,13 +303,14 @@ async function pickPromotion(source: Channel, destination: Channel, sourceTip: s
   logInfo("Users on the destination channel get the change via devenv-update.");
 }
 
-// The destination has commits the source lacks: replay the source onto it and
-// show what that does. With push, rewrite the source and fast-forward the
-// destination to the replayed tip; without, no ref changes.
-async function reconcile(source: Channel, destination: Channel, sourceTip: string, destinationTip: string, push: boolean): Promise<void> {
+const useFix = (source: Channel, destination: Channel): string =>
+  `To repair this with guidance, run in a terminal: devenv-channel-promote ${source} ${destination} --fix`;
+
+// The two sides' commits paired, unless something in them cannot be promoted or
+// rewritten however the content is settled.
+function pairOrStop(source: Channel, destination: Channel, sourceTip: string, destinationTip: string): Pairing {
   const pairing = pairCommits(null, sourceTip, destinationTip);
-  const { replay, dropped, refused } = pairing;
-  const problems = refusals(refused, destination);
+  const problems = refusals(pairing.refused, destination);
   const tags = tagsOrphanedByRewrite(null, sourceTip, destinationTip);
   if (tags.length > 0) {
     problems.push(`rewriting ${source} would orphan these tags: ${tags.join(", ")}`);
@@ -304,25 +322,260 @@ async function reconcile(source: Channel, destination: Channel, sourceTip: strin
     );
     process.exit(EXIT_API_FAILURE);
   }
+  return pairing;
+}
+
+type Stopped = Exclude<TwoWayResult, { ok: true }>;
+
+// Why the two builds do not allow the promotion, one line or block each.
+function stopReasons(source: Channel, destination: Channel, built: Stopped, dropped: DroppedCommit[]): string[] {
+  if (built.reason === "conflict") {
+    const sha = built.conflictSha;
+    const subject = gitCheck(null, ["log", "-1", "--no-show-signature", "--format=%s", sha]).out.trim();
+    const what = built.side === "check"
+      ? `Replaying the commits only ${destination} has onto ${source} conflicts at`
+      : `Replaying ${source} onto ${destination} conflicts at`;
+    return [`${what} ${commitLabel({ sha, subject })}`];
+  }
+  return [
+    `Replaying ${source} onto ${destination} and ${destination} onto ${source} gives different files: ${built.files.join(", ")}`,
+    ...differingPairs(null, dropped).map(
+      (p) => `paired, but not the same patch: ${commitLabel(p.source)} and ${commitLabel(p.destination)} (on ${destination})`,
+    ),
+    `What ${source}'s side has compared with what would ship:`,
+    buildDifference(null, built.tip, built.checkTip),
+  ];
+}
+
+function quitRepair(backup: string | null): never {
+  logInfo(`Quit: nothing was changed on origin.${backup === null ? "" : ` The backup branch ${backup} can be deleted.`}`);
+  process.exit(0);
+}
+
+// Repair a promotion that would stop, by rewriting the source only. What cannot
+// be repaired stops here the same way it stops a promotion, before anything is
+// asked.
+async function fixPromotion(source: Channel, destination: Channel, sourceTip: string, destinationTip: string): Promise<void> {
+  const nothing = (): void => logInfo(`Nothing to repair: ${source} can be promoted to ${destination} as it is.`);
+  if (gitCheck(null, ["merge-base", "--is-ancestor", destinationTip, sourceTip]).ok) {
+    stopOnRepeats(source, destination, sourceTip, destinationTip);
+    nothing();
+    return;
+  }
+  const pairing = pairOrStop(source, destination, sourceTip, destinationTip);
+  const built = await buildBothWays(null, sourceTip, destinationTip, pairing);
+  if (built.ok) {
+    nothing();
+    return;
+  }
+  const branch = channelBranch(source);
+  const reasons = stopReasons(source, destination, built, pairing.dropped);
+  logInfo(`${source} cannot be promoted to ${destination}: ${reasons[0]}`);
+  logInfo(`--fix rewrites ${branch} onto ${channelBranch(destination)}. ${channelBranch(destination)} is not changed.`);
+  logInfo("If you quit, any conflicts you have resolved are lost.");
+  if (!(await confirm({ message: "Repair it?", fallback: false, initialValue: false }))) quitRepair(null);
+
+  const backup = `backup/${source}-${sourceTip.slice(0, 12)}`;
+  if (!ensureBackupBranch(null, backup, sourceTip)) {
+    logError(`the branch ${backup} exists and is on another commit; rename or delete it, then run --fix again.`);
+    process.exit(EXIT_API_FAILURE);
+  }
+  logInfo(`Backup: ${backup} (local branch)`);
+
+  let result = built;
+  let remaining = reasons.slice(1);
+  if (built.reason === "conflict" && built.side === "result") {
+    const rebuilt = await buildBothWays(null, sourceTip, destinationTip, pairing, settleConflict);
+    if (rebuilt.ok) {
+      await pushRepair({ source, destination, sourceTip, destinationTip, newTip: rebuilt.tip, backup, verified: true });
+      return;
+    }
+    // Still conflicting while being applied: the user gave up.
+    if (rebuilt.reason === "conflict" && rebuilt.side === "result") quitRepair(backup);
+    result = rebuilt;
+    remaining = stopReasons(source, destination, rebuilt, pairing.dropped);
+  }
+
+  for (const line of remaining) logInfo(line);
+  if (!("tip" in result)) quitRepair(backup);
+  if (result.reason === "conflict") {
+    logInfo("What would ship, compared with now:");
+    logInfo(buildDifference(null, sourceTip, result.tip) || "no file changes");
+  }
+  const newTip = await settleFiles(source, destination, result, backup);
+  await pushRepair({ source, destination, sourceTip, destinationTip, newTip, backup, verified: result.reason === "differs" });
+}
+
+// The commit the source should end at when the builds differ: what would ship,
+// with the source's version or the user's edit on top when they ask for it.
+async function settleFiles(source: Channel, destination: Channel, built: Extract<Stopped, { tip: string }>, backup: string): Promise<string> {
+  const theirs = built.reason === "differs" ? built.checkTip : null;
+  const choice = await choose<"keep" | "source" | "edit" | "quit">({
+    message: `Which files should ${source} have?`,
+    options: [
+      { value: "keep", label: "Keep what would ship" },
+      ...(theirs === null ? [] : [{ value: "source" as const, label: `Add ${source}'s version as one new commit` }]),
+      { value: "edit", label: "Edit the files" },
+      { value: "quit", label: "Quit" },
+    ],
+    fallback: "quit",
+  });
+  if (choice === "keep") return built.tip;
+  if (choice === "source" && theirs !== null) {
+    return commitTree(null, `${theirs}^{tree}`, built.tip, await repairMessage(`fix: keep ${source}'s version when reconciling with ${destination}`));
+  }
+  if (choice !== "edit") quitRepair(backup);
+
+  const tree = await editFiles(null, built.tip, async (dir, problem) => {
+    if (problem === undefined) {
+      logInfo(`Edit the files in ${dir}; they start as what would ship.`);
+      if (theirs !== null) logInfo(`To compare with ${source}'s version there: git diff ${theirs.slice(0, 12)}`);
+    } else {
+      logInfo(`Not accepted: ${problem}`);
+    }
+    return askToContinue("Continue when the files are as you want them");
+  });
+  if (tree === null) quitRepair(backup);
+  const shipped = gitCheck(null, ["rev-parse", `${built.tip}^{tree}`]).out.trim();
+  if (tree === shipped) return built.tip;
+  return commitTree(null, tree, built.tip, await repairMessage(`fix: settle the files when reconciling ${source} with ${destination}`));
+}
+
+// A new commit needs a release type and a Change-Id of its own; nothing adds or
+// checks them here, where hooks do not run.
+async function repairMessage(suggested: string): Promise<string> {
+  const valid = /^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test|major|minor|patch)(\([^)]+\))?!?: \S/;
+  let subject: string;
+  for (;;) {
+    subject = (await text({ message: `First line of the new commit (Enter keeps: ${suggested})`, fallback: suggested })).trim();
+    if (valid.test(subject) && subject.length <= 100) break;
+    logInfo("Give a first line like 'fix: subject', of at most 100 characters.");
+  }
+  const id = changeIdGenerate();
+  if (id === null) throw new Error("could not generate a Change-Id");
+  return `${subject}\n\nDevenv-Action: nothing\nChange-Id: ${id}\n`;
+}
+
+async function askToContinue(message: string): Promise<boolean> {
+  const answer = await choose<"continue" | "quit">({
+    message,
+    options: [
+      { value: "continue", label: "Continue" },
+      { value: "quit", label: "Quit" },
+    ],
+    fallback: "quit",
+  });
+  return answer === "continue";
+}
+
+async function settleConflict({ sha, dir, files, problem }: Conflict): Promise<boolean> {
+  if (problem === undefined) {
+    const subject = gitCheck(null, ["log", "-1", "--no-show-signature", "--format=%s", sha]).out.trim();
+    logInfo(`Conflict applying ${commitLabel({ sha, subject })}, in: ${files.join(", ")}`);
+    logInfo(`Resolve it in ${dir} and \`git add\` the files.`);
+  } else {
+    logInfo(`Not resolved yet: ${problem}`);
+  }
+  return askToContinue("Continue when the files are resolved");
+}
+
+interface Repair {
+  source: Channel;
+  destination: Channel;
+  sourceTip: string;
+  destinationTip: string;
+  newTip: string;
+  backup: string;
+  /** Both ways of combining the channels were built and compared. */
+  verified: boolean;
+}
+
+// Keep the result on a local branch before anything is asked: it can hold
+// resolved conflicts, and the terminal can close at a question. Returns the
+// branch, or the commit when the branch cannot be made.
+function saveResult({ source, newTip }: Repair): string {
+  const name = `repair/${source}-${newTip.slice(0, 12)}`;
+  try {
+    if (ensureBackupBranch(null, name, newTip)) return name;
+  } catch (err) {
+    logInfo(`Could not create the branch ${name}: ${errorMessage(err)}`);
+  }
+  return newTip;
+}
+
+const reportKept = (kept: string): void =>
+  logInfo(kept.startsWith("repair/") ? `The result is kept on the local branch ${kept}.` : `The result is commit ${kept}.`);
+
+// Show what the repair changes on the source and what the destination then
+// gets, ask, and push the source alone.
+async function pushRepair(repair: Repair): Promise<void> {
+  const { source, destination, sourceTip, destinationTip, newTip, backup, verified } = repair;
+  const branch = channelBranch(source);
+  const target = channelBranch(destination);
+  logInfo(`What changes on ${branch} compared with now:`);
+  logInfo(buildDifference(null, sourceTip, newTip) || "no file changes");
+  logInfo(`What ${target} gets on the next promotion, compared with now:`);
+  logInfo(buildDifference(null, destinationTip, newTip) || "no file changes");
+  if (!verified) {
+    logInfo(`Not verified: the changes only ${destination} has do not apply to ${source}, so nothing was compared. Check that they are still there.`);
+  }
+  const kept = saveResult(repair);
+  const lease = (tip: string): string => `--force-with-lease=refs/heads/${branch}:${tip}`;
+  const restore = `git push ${lease(newTip)} origin ${backup}:refs/heads/${branch}`;
+  // How to push a result that was not pushed, and how to undo that.
+  const reportUnpushed = (): void => {
+    reportKept(kept);
+    logInfo(`Push it, if ${branch} has not moved:  git push ${lease(sourceTip)} origin ${kept}:refs/heads/${branch}`);
+    logInfo(`Restore after that (before you promote):  ${restore}`);
+    logInfo(`Keep the backup branch ${backup} while you may want either.`);
+  };
+  const stop = (): never => {
+    reportUnpushed();
+    return quitRepair(null);
+  };
+  // Every file counts: which of the destination's changes a file holds cannot
+  // be told from commit names or patches.
+  const changed = gitCheck(null, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", destinationTip, newTip]);
+  if (!changed.ok) throw new Error("git diff-tree failed for the destination");
+  const files = changed.out.split("\0").filter((p) => p !== "");
+  if (files.length > 0) {
+    logInfo(`The next promotion changes these files on ${target}: ${files.join(", ")}`);
+    if (!(await confirm({ message: `Is it right for ${target} to change in those files?`, fallback: false, initialValue: false }))) stop();
+  }
+  if (!(await confirm({ message: `Push ${branch}?`, fallback: false, initialValue: false }))) stop();
+
+  const pushed = pushRefUpdates(null, "origin", [{ branch, oldTip: sourceTip, newTip, rewrite: true }]);
+  if (!pushed.ok) {
+    logError(`push refused; no channel was changed.\n${pushed.message}`);
+    reportUnpushed();
+    logInfo(`If ${branch} has moved, run --fix again.`);
+    process.exit(EXIT_API_FAILURE);
+  }
+  // The result is on origin now.
+  if (kept.startsWith("repair/")) gitCheck(null, ["branch", "--quiet", "-D", kept]);
+  logInfo(`Repaired: ${branch} is now at ${newTip.slice(0, 12)}; update a local copy of it with git-update.`);
+  logInfo(`Restore (before you promote):  ${restore}`);
+  logInfo(`Next:     devenv-channel-promote ${source} ${destination} --push`);
+}
+
+function stopOnRepeats(source: Channel, destination: Channel, sourceTip: string, destinationTip: string): void {
+  const repeated = duplicateChangeIds(null, destinationTip, sourceTip);
+  if (repeated.length === 0) return;
+  logError(`cannot promote ${source} to ${destination}; nothing was changed.\n${refusals(repeated, destination).join("\n")}`);
+  process.exit(EXIT_API_FAILURE);
+}
+
+// The destination has commits the source lacks: replay the source onto it and
+// show what that does. With push, rewrite the source and fast-forward the
+// destination to the replayed tip; without, no ref changes.
+async function reconcile(source: Channel, destination: Channel, sourceTip: string, destinationTip: string, push: boolean): Promise<void> {
+  const pairing = pairOrStop(source, destination, sourceTip, destinationTip);
+  const { replay, dropped } = pairing;
 
   const built = await buildBothWays(null, sourceTip, destinationTip, pairing);
   if (!built.ok && (built.reason === "differs" || built.side === "check")) {
-    const why: string[] = [];
-    if (built.reason === "differs") {
-      why.push(
-        `Replaying ${source} onto ${destination} and ${destination} onto ${source} gives different files: ${built.files.join(", ")}`,
-        ...differingPairs(null, dropped).map(
-          (p) => `paired, but not the same patch: ${commitLabel(p.source)} and ${commitLabel(p.destination)} (on ${destination})`,
-        ),
-        `What ${source}'s side has compared with what would ship:`,
-        buildDifference(null, built.tip, built.checkTip),
-      );
-    } else {
-      const sha = built.conflictSha;
-      const subject = gitCheck(null, ["log", "-1", "--no-show-signature", "--format=%s", sha]).out.trim();
-      why.push(`Replaying the commits only ${destination} has onto ${source} conflicts at ${commitLabel({ sha, subject })}`);
-    }
-    logError(`cannot reconcile ${source} with ${destination}; nothing was changed.\n${why.join("\n")}\n${byHand(source, destination)}`);
+    const why = stopReasons(source, destination, built, dropped);
+    logError(`cannot reconcile ${source} with ${destination}; nothing was changed.\n${why.join("\n")}\n${useFix(source, destination)}`);
     process.exit(EXIT_API_FAILURE);
   }
   const trial: ReplayResult = built.ok ? built : { ok: false, conflictSha: built.conflictSha };
@@ -344,7 +597,10 @@ async function reconcile(source: Channel, destination: Channel, sourceTip: strin
   for (const line of renderPlan(plan)) {
     if (!(push && line.startsWith("Push with:"))) logInfo(line);
   }
-  if (!trial.ok) process.exit(EXIT_API_FAILURE);
+  if (!trial.ok) {
+    logError(useFix(source, destination));
+    process.exit(EXIT_API_FAILURE);
+  }
   if (!push) return;
 
   const updates = refUpdates(plan);
@@ -365,7 +621,7 @@ async function reconcile(source: Channel, destination: Channel, sourceTip: strin
 }
 
 async function main(): Promise<void> {
-  const { source, destination, push, pick, select } = parseArgs();
+  const { source, destination, push, pick, select, fix } = parseArgs();
 
   if (!isChannel(source) || !isChannel(destination)) {
     const bad = !isChannel(source) ? source : destination;
@@ -382,6 +638,7 @@ async function main(): Promise<void> {
   }
 
   if (select && !isInteractive()) misuse("--select needs a terminal; use --pick <commits> instead");
+  if (fix && !isInteractive()) misuse("--fix needs a terminal: it asks before changing anything");
 
   // Fetch first: the decision must be made against the remote's current tips,
   // not stale remote-tracking refs.
@@ -406,6 +663,11 @@ async function main(): Promise<void> {
   if (dstTip === null) {
     logError(`destination channel branch '${channelBranch(destination)}' does not exist on origin — create it first (see docs/Channels.md)`);
     process.exit(EXIT_API_FAILURE);
+  }
+
+  if (fix) {
+    await fixPromotion(source, destination, srcTip, dstTip);
+    return;
   }
 
   // Choosing commits comes before the fast-forward check: a diverged
@@ -438,11 +700,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const repeated = duplicateChangeIds(null, dstTip, srcTip);
-  if (repeated.length > 0) {
-    logError(`cannot promote ${source} to ${destination}; nothing was changed.\n${refusals(repeated, destination).join("\n")}`);
-    process.exit(EXIT_API_FAILURE);
-  }
+  stopOnRepeats(source, destination, srcTip, dstTip);
 
   if (!push) {
     logInfo(`Planned promotion: ${destination} <- ${source}`);

@@ -46,7 +46,22 @@ export interface ReplayRequest {
   commits: string[];
   /** Picks cite their source (`-x`); reconcile replays keep messages byte-for-byte. */
   citeSource: boolean;
+  /** Asked to settle a conflict in the replay's worktree; without it, or on
+   * false, the replay ends at the conflict. */
+  onConflict?: ResolveConflict;
 }
+
+export interface Conflict {
+  /** The commit being applied. */
+  sha: string;
+  /** The worktree to resolve it in. */
+  dir: string;
+  files: string[];
+  /** Why the last answer was not accepted. */
+  problem?: string;
+}
+
+export type ResolveConflict = (conflict: Conflict) => Promise<boolean>;
 
 export type ReplayResult = { ok: true; tip: string; emptied: string[] } | { ok: false; conflictSha: string };
 
@@ -385,22 +400,23 @@ export type TwoWayResult =
   /** `emptied` are source commits left out because they add nothing. */
   | { ok: true; tip: string; emptied: string[] }
   /** `side` names the build that conflicted: the result, or the check of it. */
-  | { ok: false; reason: "conflict"; side: "result" | "check"; conflictSha: string }
+  | { ok: false; reason: "conflict"; side: "result"; conflictSha: string }
+  | { ok: false; reason: "conflict"; side: "check"; conflictSha: string; tip: string }
   | { ok: false; reason: "differs"; tip: string; checkTip: string; files: string[] };
 
 /** Build the promotion's result (the destination plus the unpaired source
  * commits), then build it again from the other side (the source plus the unpaired
  * destination commits). Only identical files prove that neither side loses
  * anything. */
-export async function buildBothWays(repo: string | null, sourceTip: string, destinationTip: string, pairing: Pairing): Promise<TwoWayResult> {
+export async function buildBothWays(repo: string | null, sourceTip: string, destinationTip: string, pairing: Pairing, onConflict?: ResolveConflict): Promise<TwoWayResult> {
   const shas = (commits: CommitInfo[]): string[] => commits.map((c) => c.sha);
-  const result = await replayCommits({ repo, baseRef: destinationTip, commits: shas(pairing.replay), citeSource: false });
+  const result = await replayCommits({ repo, baseRef: destinationTip, commits: shas(pairing.replay), citeSource: false, ...(onConflict === undefined ? {} : { onConflict }) });
   if (!result.ok) return { ok: false, reason: "conflict", side: "result", conflictSha: result.conflictSha };
   // A source with no commits of its own has nothing the result could lose.
   if (run(repo, ["merge-base", "--is-ancestor", sourceTip, destinationTip]).status === 0) return { ok: true, tip: result.tip, emptied: result.emptied };
 
   const check = await replayCommits({ repo, baseRef: sourceTip, commits: shas(pairing.destinationOnly), citeSource: false });
-  if (!check.ok) return { ok: false, reason: "conflict", side: "check", conflictSha: check.conflictSha };
+  if (!check.ok) return { ok: false, reason: "conflict", side: "check", conflictSha: check.conflictSha, tip: result.tip };
   const files = nulList(read(repo, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", result.tip, check.tip]));
   return files.length === 0 ? { ok: true, tip: result.tip, emptied: result.emptied } : { ok: false, reason: "differs", tip: result.tip, checkTip: check.tip, files };
 }
@@ -421,32 +437,103 @@ const SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 const REPLAY_CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "commit.cleanup=verbatim", "-c", "rerere.enabled=false",
   "-c", "merge.renames=true", "-c", "merge.directoryRenames=conflict", "-c", "diff.renames=true"];
 
-/** Apply commits on a base in a temporary worktree; the user's tree is untouched. */
-// TODO:DEVENV[Plan-channel-promote-001]: keep the worktree on a conflict so the user can resolve it and continue — remove when --fix is implemented
-export async function replayCommits(request: ReplayRequest): Promise<ReplayResult> {
-  const { repo, baseRef, commits, citeSource } = request;
+const CONFLICT_MARKER = "^(<<<<<<<|>>>>>>>)( |$)";
+
+// Files that would be left behind with the worktree, ignored ones included.
+function untrackedProblem(dir: string): string | undefined {
+  const files = nulList(read(dir, ["ls-files", "-z", "--others"]));
+  return files.length === 0 ? undefined : `untracked files; delete what does not belong, and \`git add -f\` only what is meant for the commit: ${files.join(", ")}`;
+}
+
+// Why the worktree does not yet hold a resolution of the conflict.
+function unresolved(dir: string, before: string, files: string[]): string | undefined {
+  const picking = run(dir, ["rev-parse", "--verify", "--quiet", "CHERRY_PICK_HEAD"]).status === 0;
+  if (!picking && read(dir, ["rev-parse", "HEAD"]).trim() === before) {
+    return "the cherry-pick was abandoned in the worktree; quit and run --fix again";
+  }
+  const unmerged = nulList(read(dir, ["diff", "-z", "--name-only", "--diff-filter=U"]));
+  if (unmerged.length > 0) return `still unmerged: ${unmerged.join(", ")}`;
+  if (run(dir, ["diff", "--quiet"]).status !== 0) return "some changes are not staged; `git add` them";
+  const untracked = untrackedProblem(dir);
+  if (untracked !== undefined) return untracked;
+  const marked = run(dir, ["grep", "--cached", "-l", "-E", CONFLICT_MARKER, "--", ...files]);
+  if (marked.status === 0) return `conflict markers remain in: ${marked.out.trim().split("\n").join(", ")}`;
+  return undefined;
+}
+
+// Wait for the conflict to be settled, then commit what the worktree holds with
+// the message and author of `sha`. False when the user gives up.
+async function resolveInPlace(sha: string, dir: string, before: string, onConflict: ResolveConflict, stopped: Promise<boolean>): Promise<boolean> {
+  const files = nulList(read(dir, ["diff", "-z", "--name-only", "--diff-filter=U"]));
+  let problem: string | undefined;
+  do {
+    if (!(await Promise.race([onConflict({ sha, dir, files, ...(problem === undefined ? {} : { problem }) }), stopped]))) return false;
+    problem = unresolved(dir, before, files);
+  } while (problem !== undefined);
+  // The user may have committed in the worktree; only the content is taken.
+  read(dir, ["reset", "--quiet", "--soft", before]);
+  read(dir, [...REPLAY_CONFIG, "commit", "--quiet", "--allow-empty", "-C", sha]);
+  return true;
+}
+
+interface Worktree {
+  dir: string;
+  /** The signal received so far; the work should end then. */
+  interrupted: () => NodeJS.Signals | null;
+  /** Resolves false on a signal, to race against a question to the user. */
+  stopped: Promise<boolean>;
+}
+
+// Run `work` in a temporary worktree at `baseRef`. The worktree is removed
+// however the work ends, and a signal is raised once it is gone.
+async function inWorktree<T>(repo: string | null, baseRef: string, prefix: string, work: (tree: Worktree) => Promise<T>): Promise<T> {
   let interrupted: NodeJS.Signals | null = null;
+  let stop: (go: false) => void = () => undefined;
+  const stopped = new Promise<boolean>((resolve) => {
+    stop = resolve;
+  });
   const onSignal = (signal: NodeJS.Signals): void => {
     interrupted = signal;
+    stop(false);
   };
   for (const signal of SIGNALS) process.on(signal, onSignal);
-  const dir = mkdtempSync(join(tmpdir(), "channel-replay-"));
-  const emptied: string[] = [];
-  const isEmpty = (at: string, sha: string): boolean => run(dir, ["diff-tree", "--quiet", "-r", `${at}^`, sha]).status === 0;
+  const dir = mkdtempSync(join(tmpdir(), prefix));
   try {
     read(repo, [...REPLAY_CONFIG, "worktree", "add", "--quiet", "--detach", dir, baseRef]);
+    const result = await work({ dir, interrupted: () => interrupted, stopped });
+    // Signal handlers only run between event-loop turns.
+    await nextTurn();
+    await nextTurn();
+    if (interrupted !== null) throw new ReplayInterrupted(interrupted);
+    return result;
+  } finally {
+    run(repo, ["worktree", "remove", "--force", dir]);
+    rmSync(dir, { recursive: true, force: true });
+    for (const signal of SIGNALS) process.off(signal, onSignal);
+  }
+}
+
+/** Apply commits on a base in a temporary worktree; the user's tree is untouched. */
+export async function replayCommits(request: ReplayRequest): Promise<ReplayResult> {
+  const { repo, baseRef, commits, citeSource, onConflict } = request;
+  return inWorktree(repo, baseRef, "channel-replay-", async ({ dir, interrupted, stopped }): Promise<ReplayResult> => {
+    const emptied: string[] = [];
+    const isEmpty = (at: string, sha: string): boolean => run(dir, ["diff-tree", "--quiet", "-r", `${at}^`, sha]).status === 0;
+    let killed: NodeJS.Signals | null = null;
     for (const sha of commits) {
+      const before = read(dir, ["rev-parse", "HEAD"]).trim();
       const pick = run(dir, [...REPLAY_CONFIG, "cherry-pick", "--allow-empty", "--keep-redundant-commits", ...(citeSource ? ["-x"] : []), sha]);
-      // Signal handlers only run between event-loop turns.
       await nextTurn();
       await nextTurn();
-      interrupted ??= pick.signal;
-      if (interrupted !== null) break;
+      killed = pick.signal;
+      if (killed !== null || interrupted() !== null) break;
       if (pick.status !== 0) {
         if (read(dir, ["diff", "--name-only", "--diff-filter=U"]).trim() === "") {
           throw new Error(`cherry-pick of ${sha} failed: ${pick.err.trim()}`);
         }
-        return { ok: false, conflictSha: sha };
+        const settled = onConflict !== undefined && (await resolveInPlace(sha, dir, before, onConflict, stopped));
+        if (interrupted() !== null) break;
+        if (!settled) return { ok: false, conflictSha: sha };
       }
       // A commit that became empty here would be released as one that says it
       // changes something; one written empty, or carrying an action, is kept.
@@ -455,15 +542,44 @@ export async function replayCommits(request: ReplayRequest): Promise<ReplayResul
         emptied.push(sha);
       }
     }
-    await nextTurn();
-    await nextTurn();
-    if (interrupted !== null) throw new ReplayInterrupted(interrupted);
+    // git itself was killed by a signal this process did not get.
+    if (killed !== null && interrupted() === null) throw new ReplayInterrupted(killed);
     return { ok: true, tip: read(dir, ["rev-parse", "HEAD"]).trim(), emptied };
-  } finally {
-    run(repo, ["worktree", "remove", "--force", dir]);
-    rmSync(dir, { recursive: true, force: true });
-    for (const signal of SIGNALS) process.off(signal, onSignal);
-  }
+  });
+}
+
+/** Let the user edit the files of `baseRef` in a temporary worktree and return
+ * the tree they leave; null when they give up. `onReady` is asked again, with
+ * the problem, while conflict markers or unadded ignored files remain. */
+export async function editFiles(repo: string | null, baseRef: string, onReady: (dir: string, problem?: string) => Promise<boolean>): Promise<string | null> {
+  return inWorktree(repo, baseRef, "channel-edit-", async ({ dir, stopped }) => {
+    let problem: string | undefined;
+    for (;;) {
+      if (!(await Promise.race([onReady(dir, problem), stopped]))) return null;
+      read(dir, ["add", "--all"]);
+      // Only ignored files are still untracked here.
+      problem = untrackedProblem(dir);
+      if (problem !== undefined) continue;
+      const changed = nulList(read(dir, ["diff", "--cached", "-z", "--name-only", "--no-renames", baseRef]));
+      const marked = changed.length === 0 ? null : run(dir, ["grep", "--cached", "-l", "-E", CONFLICT_MARKER, "--", ...changed]);
+      if (marked?.status !== 0) return read(dir, ["write-tree"]).trim();
+      problem = `conflict markers remain in: ${marked.out.trim().split("\n").join(", ")}`;
+    }
+  });
+}
+
+/** A commit of `tree` on `parent`, by the configured user. */
+export function commitTree(repo: string | null, tree: string, parent: string, message: string): string {
+  return read(repo, ["commit-tree", tree, "-p", parent, "-m", message]).trim();
+}
+
+/** A local branch at `sha` to restore from. False when the name is already on
+ * another commit. */
+export function ensureBackupBranch(repo: string | null, name: string, sha: string): boolean {
+  const at = run(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${name}`]);
+  if (at.status === 0) return at.out.trim() === sha;
+  read(repo, ["branch", "--no-track", name, sha]);
+  return true;
 }
 
 export interface PushResult {

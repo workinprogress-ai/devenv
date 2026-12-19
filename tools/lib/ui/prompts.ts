@@ -42,10 +42,11 @@ function toClackOptions<T>(options: SelectOption<T>[]): ClackSelectOptions<T>["o
   ) as ClackSelectOptions<T>["options"];
 }
 
-/** Yes/no confirmation. Resolves `fallback` when non-interactive or cancelled. */
-export async function confirm(opts: PromptOptions<boolean>): Promise<boolean> {
+/** Yes/no confirmation. Resolves `fallback` when non-interactive or cancelled.
+ * Enter takes `initialValue` (yes, unless given). */
+export async function confirm(opts: PromptOptions<boolean> & { initialValue?: boolean }): Promise<boolean> {
   if (!isInteractive()) return opts.fallback;
-  const v = await p.confirm({ message: opts.message });
+  const v = await p.confirm({ message: opts.message, initialValue: opts.initialValue ?? true });
   if (p.isCancel(v)) return opts.fallback;
   return v;
 }
