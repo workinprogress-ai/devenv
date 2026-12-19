@@ -16,19 +16,22 @@ import { errorMessage } from "../lib/core/logging.ts";
 import { logError, logInfo } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { gitCheck } from "../lib/core/git.ts";
-import { EXIT_API_FAILURE, EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
-import { isInteractive } from "../lib/ui/prompts.ts";
+import { EXIT_API_FAILURE, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
+import { isInteractive, multiSelect } from "../lib/ui/prompts.ts";
 import { constants } from "node:os";
 import {
   ReplayInterrupted,
   buildBothWays,
   buildDifference,
+  chooseCommits,
   differingPairs,
   duplicateChangeIds,
   pairCommits,
+  pickCandidates,
   pushRefUpdates,
   refUpdates,
   renderPlan,
+  replayCommits,
   tagsOrphanedByRewrite,
   type PromotionPlan,
   type RefusedCommit,
@@ -78,7 +81,8 @@ ${usageCommonFlags({ noDryRun: true, noDevenv: true })}
     --pick <sha|a..b>           Promote only these source commits (repeatable or
                                 comma-separated)
     --select                    Choose the source commits from a terminal
-                                checklist (needs a terminal; not with --pick)
+                                checklist, then promote them as --pick does
+                                (needs a terminal; not with --pick)
 
 Exit codes: ${EXIT_MISUSE} bad input (including a commit that cannot be promoted);
 ${EXIT_API_FAILURE} a safety refusal or a failed git or push operation.
@@ -157,30 +161,6 @@ function parseArgs(): Args {
   return { source: positionals[0] ?? "", destination: positionals[1] ?? "", push, pick, select };
 }
 
-// Each token must name commits that the source has and the destination lacks.
-// For a range only the newer end has to be promotable; the older end is the
-// exclusive lower bound and may well be on the destination.
-// TODO:DEVENV[Plan-channel-promote-001]: expand ranges, order by history and refuse commits already paired on the destination — remove when pick promotion is implemented
-function checkPickable(tokens: string[], srcTip: string, dstTip: string, source: Channel, destination: Channel): void {
-  const commitOf = (name: string): string => {
-    const r = gitCheck(null, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${name}^{commit}`]);
-    if (!r.ok) misuse(`--pick: '${name}' does not name a commit`);
-    return r.out.trim();
-  };
-  const isAncestor = (older: string, newer: string): boolean =>
-    gitCheck(null, ["merge-base", "--is-ancestor", older, newer]).ok;
-
-  for (const token of tokens) {
-    const ends = token.split("..").map(commitOf);
-    const newest = ends[ends.length - 1] ?? "";
-    if (!isAncestor(newest, srcTip)) misuse(`--pick: '${token}' is not on ${source}`);
-    if (isAncestor(newest, dstTip)) misuse(`--pick: '${token}' is already on ${destination}`);
-    if (ends.length === 2 && !isAncestor(ends[0] ?? "", newest)) {
-      misuse(`--pick: '${token}' is not a range: the first commit is not an ancestor of the second`);
-    }
-  }
-}
-
 const commitLabel = (c: { sha: string; subject: string }): string => `${c.sha.slice(0, 12)} ${c.subject}`;
 
 function refusalText(c: RefusedCommit, destination: Channel): string {
@@ -206,6 +186,105 @@ function refusals(refused: RefusedCommit[], destination: Channel): string[] {
 const byHand = (source: Channel, destination: Channel): string =>
   `To get past this by hand, rebase ${channelBranch(source)} onto ${channelBranch(destination)} in a clone, ` +
   "settle each commit, push it, then promote.";
+
+// The commits of `dstTip..srcTip` the tokens name. A commit named on its own
+// must be one to promote; a range takes those of its commits that are, so its
+// older end is only the exclusive lower bound and may be on the destination.
+function namedCommits(tokens: string[], srcTip: string, dstTip: string, source: Channel, destination: Channel): { shas: Set<string>; singles: Map<string, string> } {
+  const commitOf = (name: string): string => {
+    const r = gitCheck(null, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${name}^{commit}`]);
+    if (!r.ok) misuse(`--pick: '${name}' does not name a commit`);
+    return r.out.trim();
+  };
+  const isAncestor = (older: string, newer: string): boolean =>
+    gitCheck(null, ["merge-base", "--is-ancestor", older, newer]).ok;
+
+  const shas = new Set<string>();
+  const singles = new Map<string, string>();
+  for (const token of tokens) {
+    const ends = token.split("..").map(commitOf);
+    const newest = ends[ends.length - 1] ?? "";
+    if (!isAncestor(newest, srcTip)) misuse(`--pick: '${token}' is not on ${source}`);
+    if (isAncestor(newest, dstTip)) misuse(`--pick: '${token}' is already on ${destination}`);
+    if (ends.length === 1) {
+      singles.set(newest, token);
+      shas.add(newest);
+      continue;
+    }
+    if (!isAncestor(ends[0] ?? "", newest)) {
+      misuse(`--pick: '${token}' is not a range: the first commit is not an ancestor of the second`);
+    }
+    const range = gitCheck(null, ["rev-list", `${ends[0]}..${newest}`, `^${dstTip}`]);
+    if (!range.ok) throw new Error(`git rev-list failed for --pick '${token}'`);
+    for (const sha of range.out.split("\n").filter((l) => l !== "")) shas.add(sha);
+  }
+  return { shas, singles };
+}
+
+// Copy the chosen source commits onto the destination, in source history order.
+// The source is left alone; with push, the destination is fast-forwarded.
+async function pickPromotion(source: Channel, destination: Channel, sourceTip: string, destinationTip: string, tokens: string[], push: boolean): Promise<void> {
+  const { shas, singles } = namedCommits(tokens, sourceTip, destinationTip, source, destination);
+  const pairing = pairCommits(null, sourceTip, destinationTip);
+
+  const held = pairing.dropped.filter((c) => shas.has(c.sha));
+  const named = held.find((c) => singles.has(c.sha));
+  if (named !== undefined) {
+    misuse(`--pick: '${singles.get(named.sha)}' is already on ${destination}, as ${(named.counterpartSha ?? "").slice(0, 12)}`);
+  }
+  const blocked = pairing.refused.filter((c) => shas.has(c.sha) && c.reason !== "duplicate-change-id");
+  // Only what is picked can repeat a Change-Id.
+  const picked = new Set(shas);
+  for (const c of [...held, ...blocked]) picked.delete(c.sha);
+  const problems = refusals([...blocked, ...duplicateChangeIds(null, destinationTip, sourceTip, picked)], destination);
+  if (problems.length > 0) {
+    logError(`cannot pick from ${source} to ${destination}; nothing was changed.\n${problems.join("\n")}`);
+    process.exit(EXIT_API_FAILURE);
+  }
+
+  const order = gitCheck(null, ["rev-list", "--reverse", "--topo-order", `${destinationTip}..${sourceTip}`]);
+  if (!order.ok) throw new Error("git rev-list failed for the source commits");
+  const commits = order.out.split("\n").filter((sha) => picked.has(sha));
+  if (commits.length === 0) misuse(`--pick: nothing to promote; ${destination} already holds what was named`);
+  const subject = (sha: string): string => gitCheck(null, ["log", "-1", "--no-show-signature", "--format=%s", sha]).out.trim();
+
+  const trial = await replayCommits({ repo: null, baseRef: destinationTip, commits, citeSource: true });
+  const emptied = new Set(trial.ok ? trial.emptied : []);
+  const info = (sha: string): { sha: string; subject: string } => ({ sha, subject: subject(sha) });
+  const plan: PromotionPlan = {
+    mode: "pick",
+    source,
+    destination,
+    sourceBranch: channelBranch(source),
+    destinationBranch: channelBranch(destination),
+    sourceTip,
+    destinationTip,
+    commits: commits.filter((sha) => !emptied.has(sha)).map(info),
+    dropped: [...held, ...commits.filter((sha) => emptied.has(sha)).map((sha) => ({ ...info(sha), reason: "no-change" as const }))],
+    trial,
+  };
+  for (const line of renderPlan(plan)) {
+    if (!(push && line.startsWith("Push with:"))) logInfo(line);
+  }
+  if (!trial.ok) {
+    logError(`${commitLabel(info(trial.conflictSha))} does not apply to ${destination}; nothing was changed.`);
+    process.exit(EXIT_API_FAILURE);
+  }
+  const updates = refUpdates(plan);
+  if (updates.length === 0) {
+    logInfo(`Nothing to push: ${destination} already has these changes.`);
+    return;
+  }
+  if (!push) return;
+
+  const pushed = pushRefUpdates(null, "origin", updates);
+  if (!pushed.ok) {
+    logError(`push refused; no channel was changed.\n${pushed.message}`);
+    process.exit(EXIT_API_FAILURE);
+  }
+  logInfo(`Promoted: ${plan.commits.length} picked commit(s) are on ${destination}, now at ${trial.tip.slice(0, 12)}.`);
+  logInfo("Users on the destination channel get the change via devenv-update.");
+}
 
 // The destination has commits the source lacks: replay the source onto it and
 // show what that does. With push, rewrite the source and fast-forward the
@@ -331,11 +410,20 @@ async function main(): Promise<void> {
 
   // Choosing commits comes before the fast-forward check: a diverged
   // destination is the normal case for promoting a hotfix on its own.
-  if (pick.length > 0 || select) {
-    checkPickable(pick, srcTip, dstTip, source, destination);
-    // TODO:DEVENV[Plan-channel-promote-001]: stop here so that --pick --push can never promote the whole source — remove when pick promotion is implemented
-    logError("--pick and --select are not available yet; nothing was changed.");
-    process.exit(EXIT_GENERAL_ERROR);
+  if (pick.length > 0) {
+    await pickPromotion(source, destination, srcTip, dstTip, pick, push);
+    return;
+  }
+  if (select) {
+    const candidates = pickCandidates(null, srcTip, dstTip);
+    const release = push && destination === "master" ? " (this publishes a release)" : "";
+    const chosen = candidates.length === 0 ? [] : await chooseCommits(candidates, `Commits to promote from ${source} to ${destination}${release}`, multiSelect);
+    if (chosen.length === 0) {
+      logInfo(candidates.length === 0 ? `${destination} already holds everything on ${source}; nothing to select.` : "Nothing selected; nothing was changed.");
+      return;
+    }
+    await pickPromotion(source, destination, srcTip, dstTip, chosen, push);
+    return;
   }
 
   // Fast-forward check: the source tip must descend from the destination tip.

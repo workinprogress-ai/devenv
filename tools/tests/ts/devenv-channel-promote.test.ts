@@ -191,7 +191,6 @@ describe("devenv-channel-promote", () => {
   });
 
   describe("--pick and --select input", () => {
-    const originBranch = (branch: string): string => git(["rev-parse", `refs/heads/${branch}`], ORIGIN).out.trim();
     const sha = (ref: string): string => git(["rev-parse", ref], CLONE).out.trim();
     const expectMisuse = (args: string[], message: string): void => {
       const r = runTool(["canary", "beta", ...args]);
@@ -239,16 +238,7 @@ describe("devenv-channel-promote", () => {
       git(["fetch", "-q", "origin"], CLONE);
       expectMisuse(["--pick", `${sha("origin/channels/canary")}..${canary}`], "is not a range");
       const ok = runTool(["canary", "beta", "--pick", `${beta}..${canary}`]);
-      expect(ok.out).toContain("not available yet");
-    });
-
-    it("a valid --pick on a diverged destination stops without pushing anything", () => {
-      advanceOnOrigin("channels/beta", "beta beyond canary");
-      const before = [originBranch("channels/beta"), originBranch("channels/canary")];
-      const r = runTool(["canary", "beta", "--pick", sha("channels/canary"), "--push"]);
-      expect(r.status).toBe(1);
-      expect(r.out).toContain("not available yet");
-      expect([originBranch("channels/beta"), originBranch("channels/canary")]).toEqual(before);
+      expect(ok.out).toContain("Planned promotion: beta <- canary (pick)");
     });
   });
 

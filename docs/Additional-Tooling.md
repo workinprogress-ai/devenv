@@ -2953,6 +2953,11 @@ side gives the same files, and `--push` rewrites the source and fast-forwards
 the destination in one all-or-nothing push. It exits 4 on a conflict, a refused push
 or when the plan cannot be made safely.
 
+`--pick <sha|a..b>` promotes only those source commits, as new commits on the
+destination, and leaves the source untouched; `--select` chooses them from a
+terminal checklist
+([promoting single commits](./Channels.md#promoting-single-commits)).
+
 See [Channels](./Channels.md) for the promotion workflow.
 
 ### `devenv-add-env-vars`

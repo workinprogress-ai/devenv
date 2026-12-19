@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createChannelFixture, type ChannelFixture } from "./harness/channel-promote-fixtures.ts";
+import { chooseCommits, pickCandidates } from "../../lib/domain/channel-replay.ts";
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 60_000 });
 
@@ -443,5 +444,125 @@ describe("promotions that stop", () => {
       git(["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
     });
     expect(stops("canary", "beta")).toContain("merge commit");
+  });
+});
+
+describe("--select's checklist", () => {
+  it("offers what the destination lacks, in history order, and returns the choice", async () => {
+    const a = change(CANARY, "feat: a", { a: "a\n" });
+    const b = change(CANARY, `feat: b\n\n${id("Twice")}`, { b: "b\n" });
+    const c = change(CANARY, `feat: c\n\n${id("Twice")}`, { c: "c\n" });
+    pick(BETA, a);
+    git(["fetch", "-q", "origin"]);
+    const candidates = pickCandidates(fx.clone, `origin/${CANARY}`, `origin/${BETA}`);
+    expect(candidates.map((x) => x.sha)).toEqual([b, c]);
+    const offered: string[] = [];
+    const chosen = await chooseCommits(candidates, "which?", async (prompt) => {
+      offered.push(...prompt.options.map((o) => o.label));
+      return prompt.options.slice(1).map((o) => o.value);
+    });
+    expect(offered).toEqual([`${b.slice(0, 12)} feat: b`, `${c.slice(0, 12)} feat: c`]);
+    expect(chosen).toEqual([c]);
+  });
+
+  it("takes nothing when cancelled", async () => {
+    await expect(chooseCommits([{ sha: "a".repeat(40), subject: "s" }], "which?", async (p) => p.fallback)).resolves.toEqual([]);
+  });
+});
+
+describe("--pick", () => {
+  const picking = (source: string, destination: string, values: string, ...more: string[]) =>
+    tool([source, destination, "--pick", values, ...more]);
+  const refs = (): string => fx.git(["for-each-ref"], fx.origin).out;
+  const message = (ref: string): string => fx.git(["log", "-1", "--format=%B", ref], fx.origin).out;
+
+  it("copies the named commits in history order, with the source untouched", () => {
+    const a = change(CANARY, `feat: a\n\n${id("PickA")}`, { a: "a\n" });
+    change(CANARY, "feat: left", { left: "l\n" });
+    const c = change(CANARY, "feat: c", { c: "c\n" });
+    const canary = fx.originTip(CANARY);
+    const r = picking("canary", "master", `${c},${a}`, "--push");
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("publishes a release");
+    expect(history(MASTER)).toEqual(["feat: a", "feat: c"]);
+    expect(message(`${MASTER}~1`)).toContain(`${id("PickA")}\n(cherry picked from commit ${a})`);
+    expect(file(MASTER, "left")).toBe("(absent)");
+    expect(fx.originTip(CANARY)).toBe(canary);
+  });
+
+  it("changes nothing without --push and prints the command that would", () => {
+    const a = change(CANARY, "feat: a", { a: "a\n" });
+    const before = refs();
+    const r = picking("canary", "beta", a);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain(`canary beta --pick ${a.slice(0, 12)} --push`);
+    expect(refs()).toBe(before);
+  });
+
+  it("takes from a range what the destination lacks, and a full promotion then drops the originals", () => {
+    const a = change(CANARY, "feat: a", { a: "a\n" });
+    const b = change(CANARY, "feat: b", { b: "b\n" });
+    change(CANARY, "feat: c", { c: "c\n" });
+    expect(picking("canary", "beta", a, "--push").status).toBe(0);
+    const r = picking("canary", "beta", `${a}~1..${b}`, "--push");
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("[cited]");
+    expect(history(BETA)).toEqual(["feat: a", "feat: b"]);
+    const out = promote("canary", "beta");
+    expect(out.match(/\[cited\]/g)).toHaveLength(2);
+    expect(history(BETA)).toEqual(["feat: a", "feat: b", "feat: c"]);
+  });
+
+  it.each(["Change-Id", "patch"])("keeps a hotfix picked to master once through both later promotions, matched by %s", (how) => {
+    const trailer = how === "Change-Id" ? `\n\n${id("Hot")}` : "";
+    change(CANARY, "feat: before", { before: "b\n" });
+    const hot = change(CANARY, `fix: hot${trailer}`, { hot: "h\n" });
+    expect(picking("canary", "master", hot, "--push").status).toBe(0);
+    change(BETA, "fix: beta only", { o: "o\n" });
+    promote("canary", "beta");
+    promote("beta", "master");
+    expect(history(MASTER).filter((m) => m === "fix: hot")).toHaveLength(1);
+    expect(history(MASTER).sort()).toEqual(["feat: before", "fix: beta only", "fix: hot"]);
+  });
+
+  it("refuses a commit the destination already has a copy of", () => {
+    const a = change(CANARY, "feat: a", { a: "a\n" });
+    pick(BETA, a);
+    const r = picking("canary", "beta", a, "--push");
+    expect(r.status, r.out).toBe(2);
+    expect(r.out).toContain("is already on beta");
+  });
+
+  it("stops at a commit that does not apply, changing nothing", () => {
+    change(CANARY, "feat: two", { "t.txt": text({ 2: "TWO" }) });
+    const later = change(CANARY, "feat: two again", { "t.txt": text({ 2: "AGAIN" }) });
+    const before = refs();
+    const r = picking("canary", "beta", later, "--push");
+    expect(r.status, r.out).toBe(4);
+    expect(r.out).toContain("feat: two again does not apply to beta");
+    expect(refs()).toBe(before);
+  });
+
+  it("refuses two picks that share a Change-Id, but takes one of them", () => {
+    const one = change(CANARY, `feat: one\n\n${id("Twice")}`, { one: "1\n" });
+    const two = change(CANARY, `feat: two\n\n${id("Twice")}`, { two: "2\n" });
+    const r = picking("canary", "beta", `${one},${two}`, "--push");
+    expect(r.status, r.out).toBe(4);
+    expect(r.out).toContain("share a Change-Id");
+    expect(picking("canary", "beta", two, "--push").status).toBe(0);
+    expect(history(BETA)).toEqual(["feat: two"]);
+  });
+
+  it("refuses a merge commit", () => {
+    on(CANARY, () => {
+      git(["checkout", "-q", "-b", "side"]);
+      write({ side: "s\n" }, "feat: side");
+      git(["checkout", "-q", CANARY]);
+      git(["merge", "-q", "--no-ff", "side", "-m", "merge side"]);
+      git(["branch", "-q", "-D", "side"]);
+    });
+    const r = picking("canary", "beta", fx.originTip(CANARY), "--push");
+    expect(r.status, r.out).toBe(4);
+    expect(r.out).toContain("merge commit");
   });
 });

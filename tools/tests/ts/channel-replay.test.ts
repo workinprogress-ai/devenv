@@ -48,8 +48,13 @@ describe("renderPlan", () => {
       `  Refs: master fast-forwards to ${short("f")}`,
       "  Trial replay: applies cleanly",
       "  Note: pushing to master publishes a release",
-      "Push with: devenv-channel-promote canary master --push",
+      `Push with: devenv-channel-promote canary master --pick ${short("c")} --push`,
     ]);
+  });
+
+  it("offers no push command for a pick whose commits add nothing", () => {
+    const lines = renderPlan(plan({ mode: "pick", commits: [], dropped: [] }));
+    expect(lines.some((l) => l.startsWith("Push with:"))).toBe(false);
   });
 
   it("a conflicting trial names the commit and offers no refs or push command", () => {

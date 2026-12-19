@@ -105,6 +105,21 @@ A promotion never merges and never rewrites the destination, so a tag on the des
 
 See [Additional Tooling](./Additional-Tooling.md) for the tool's full contract.
 
+### Promoting single commits
+
+To release a hotfix without the rest of a channel, name the commits:
+
+```bash
+devenv-channel-promote canary master --pick <sha>          # print the plan
+devenv-channel-promote canary master --pick <sha> --push   # copy it onto master
+```
+
+`--pick` takes commits and `<older>..<newer>` ranges, repeated or comma-separated, and applies them in the source's order. Each becomes a new commit on the destination that cites its original (`cherry picked from commit`), and the source branch is not touched. A later full promotion recognises the copies and drops the originals, which makes it a [reconcile](#reconcile-plan).
+
+`--select` offers the source commits the destination does not have as a terminal checklist and promotes the chosen ones the same way. It needs a terminal; choosing nothing changes nothing, and without `--push` the plan shows the `--pick` command that would push the choice.
+
+A single commit that is already on the destination is refused; a range skips such commits and lists them. A merge commit, a repeated `Change-Id` or a commit that does not apply stops the run with nothing changed. A pick is not checked from both sides, so make sure the chosen commits work without the ones left behind.
+
 ### Reconcile plan
 
 For diverged channels the plan shows what replaying the source onto the destination would do. Without `--push` it changes no ref. The replay runs in a temporary worktree (with git hooks off), so your checkout is not touched.

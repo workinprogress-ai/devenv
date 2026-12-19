@@ -124,7 +124,11 @@ export function renderPlan(plan: PromotionPlan): string[] {
 
   lines.push(`  Trial replay: ${plan.trial.ok ? "applies cleanly" : `conflicts at ${short(plan.trial.conflictSha)}`}`);
   if (plan.destination === "master") lines.push("  Note: pushing to master publishes a release");
-  if (plan.trial.ok) lines.push(`Push with: devenv-channel-promote ${plan.source} ${plan.destination} --push`);
+  // A pick whose commits add nothing has nothing to push.
+  if (plan.trial.ok && !(plan.mode === "pick" && plan.commits.length === 0)) {
+    const picked = plan.mode === "pick" ? ` --pick ${plan.commits.map((c) => short(c.sha)).join(",")}` : "";
+    lines.push(`Push with: devenv-channel-promote ${plan.source} ${plan.destination}${picked} --push`);
+  }
   return lines;
 }
 
@@ -238,10 +242,11 @@ function repeatedChangeIds(repo: string | null, baseRef: string, added: LogEntry
   return repeats;
 }
 
-/** The commits `tip` adds to `baseRef` whose Change-Id another commit of the
- * resulting history has, for a promotion that replays nothing. */
-export function duplicateChangeIds(repo: string | null, baseRef: string, tip: string): RefusedCommit[] {
-  const added = log(repo, [`${baseRef}..${tip}`]);
+/** The commits `tip` adds to `baseRef`, or those of them in `only`, whose
+ * Change-Id another commit of the resulting history has: for a promotion that
+ * replays nothing, or only what was picked. */
+export function duplicateChangeIds(repo: string | null, baseRef: string, tip: string, only?: ReadonlySet<string>): RefusedCommit[] {
+  const added = log(repo, [`${baseRef}..${tip}`]).filter((c) => only === undefined || only.has(c.sha));
   const repeats = repeatedChangeIds(repo, baseRef, added);
   return added.flatMap((c) => {
     const counterpart = repeats.get(c.sha);
@@ -259,6 +264,28 @@ export interface Pairing {
   /** Destination commits the source does not hold, in history order. */
   destinationOnly: CommitInfo[];
   refused: RefusedCommit[];
+}
+
+/** The source commits there are to choose from, in history order: those the
+ * destination has no copy of. Two that share a Change-Id are both offered, as
+ * picking one of them is fine. */
+export function pickCandidates(repo: string | null, sourceRef: string, destinationRef: string): CommitInfo[] {
+  const { replay, refused } = pairCommits(repo, sourceRef, destinationRef);
+  const offered = new Map([...replay, ...refused.filter((c) => c.reason === "duplicate-change-id")].map((c) => [c.sha, c.subject]));
+  return read(repo, ["rev-list", "--reverse", "--topo-order", `${destinationRef}..${sourceRef}`])
+    .split("\n")
+    .flatMap((sha) => {
+      const subject = offered.get(sha);
+      return subject === undefined ? [] : [{ sha, subject }];
+    });
+}
+
+/** Asks which of the options to take; `fallback` when the user cancels. */
+export type Choose = (prompt: { message: string; options: { value: string; label: string }[]; fallback: string[] }) => Promise<string[]>;
+
+/** The shas the user chooses among the candidates; none when cancelled. */
+export function chooseCommits(candidates: CommitInfo[], message: string, choose: Choose): Promise<string[]> {
+  return choose({ message, options: candidates.map((c) => ({ value: c.sha, label: `${short(c.sha)} ${c.subject}` })), fallback: [] });
 }
 
 /** Decide which commits of the two sides are the same change: a citation of the
