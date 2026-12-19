@@ -72,6 +72,9 @@ beforeEach(() => {
   process.env.HOME = join(TMP, "home");
   mkdirSync(process.env.HOME, { recursive: true });
   copyFileSync(fixtureConfig, join(process.env.HOME, ".gitconfig"));
+  // The sync takes the toolbox writer lock: a temporary toolbox, never the running one's.
+  vi.stubEnv("DEVENV_TOOLBOX_ROOT", join(TMP, "toolbox"));
+  mkdirSync(join(TMP, "toolbox"));
   errors = [];
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => {
@@ -81,6 +84,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   if (savedHome === undefined) delete process.env.HOME;
   else process.env.HOME = savedHome;
   rmSync(TMP, { recursive: true, force: true });

@@ -126,6 +126,9 @@ export function applyHermeticEnv(): void {
   process.env["DEVENV_TEST_FIXTURE_DIR"] = dir;
   process.env["HOME"] = join(dir, "home");
   process.env["DEVENV_ROOT"] = join(dir, "root");
+  // The guard's managed settings file is global and written through sudo, which a fake HOME does not
+  // contain: a test that runs the setup step would re-install the hook on the host.
+  process.env["DEVENV_CLAUDE_MANAGED_SETTINGS"] = join(dir, "managed-settings.json");
   // A tool that clones or updates a repo refreshes the command guard's tier snapshot; no test lets
   // one rewrite the snapshot the whole run shares. A suite that tests the refresh clears this itself.
   process.env["DEVENV_NO_SNAPSHOT_REFRESH"] = "1";

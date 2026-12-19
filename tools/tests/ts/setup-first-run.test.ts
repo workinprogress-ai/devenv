@@ -81,10 +81,9 @@ describe("setup (bootstrap handoff contract)", () => {
   });
 
   it.skipIf(!process.env.DEVENV_SETUP_LIVE)("--all runs every step in order and completes in this container", () => {
-    // This container's toolbox (workspace root) has satisfied .setup seeds +
-    // provider auth, so the full sequence succeeds: all 31 steps report ok.
-    // The dev clone itself is seedless — provisioning targets the toolbox,
-    // so the test passes the chain's handoff env explicitly, exactly as the
+    // The sequence runs for real and every step reports ok, except
+    // tool-symlinks: it points the system-wide /bin/editor at the toolbox it
+    // provisions. The test passes the chain's handoff env explicitly, as the
     // bootstrap's run_setup_first_run does.
     //
     // npm's global prefix is redirected into a throwaway directory: the
@@ -113,12 +112,16 @@ describe("setup (bootstrap handoff contract)", () => {
     // dotnet, side-repo fetches), so the plain `vitest run` inner loop
     // skips it — the stubbed suite below keeps orchestration coverage
     // there. `--all` still runs in CI, pre-push, and the gate script.
-    const toolbox = process.env.DEVENV_TOOLBOX_ROOT ?? "/workspaces/devenv";
-    if (!existsSync(join(toolbox, ".setup", "email.txt"))) {
-      // Seeds live in the real toolbox; a rebuilt container before first
-      // `setup` would not have them. Skip rather than fail spuriously.
-      return;
-    }
+    // Only a set-up devenv container can run the chain; its seeds are the sign. They are not read further.
+    if (!existsSync("/workspaces/devenv/.setup/email.txt")) return;
+    // The chain provisions the checkout under test, never the running devenv. A clone has no seeds:
+    // placeholders stand in, and only the ones written here are removed again.
+    const seedDir = join(REPO_ROOT, ".setup");
+    mkdirSync(seedDir, { recursive: true });
+    const seeded = [["name.txt", "Test User"], ["email.txt", "test@example.com"]]
+      .map(([name, value]) => [join(seedDir, name!), value!] as const)
+      .filter(([file]) => !existsSync(file));
+    for (const [file, value] of seeded) writeFileSync(file, `${value}\n`);
     const npmPrefix = mkdtempSync(join(tmpdir(), "sfr-npm-prefix-"));
     try {
       const shimDir = process.env["DEVENV_TEST_FIXTURE_DIR"] ? join(process.env["DEVENV_TEST_FIXTURE_DIR"], "canary-bin") : "";
@@ -131,13 +134,13 @@ describe("setup (bootstrap handoff contract)", () => {
       const realNodeOptions = canaryFlag
         ? (process.env["NODE_OPTIONS"] ?? "").split(" ").filter((f) => f !== canaryFlag).join(" ")
         : (process.env["NODE_OPTIONS"] ?? "");
-      const r = spawnSync("node", [TOOL, "--all", "--json"], {
+      const r = spawnSync("node", [TOOL, "--all", "--skip", "tool-symlinks", "--json"], {
         encoding: "utf8",
         input: "",
         stdio: ["pipe", "pipe", "pipe"],
         env: {
           ...process.env,
-          DEVENV_TOOLBOX_ROOT: toolbox,
+          DEVENV_TOOLBOX_ROOT: REPO_ROOT,
           NPM_CONFIG_PREFIX: npmPrefix,
           PATH: realPath,
           ...(realNodeOptions ? { NODE_OPTIONS: realNodeOptions } : { NODE_OPTIONS: "" }),
@@ -148,12 +151,13 @@ describe("setup (bootstrap handoff contract)", () => {
       expect(status).toBe(0);
       const results = JSON.parse(stdout) as { step: string; status: string }[];
       const listed = runTool(["--list"]).stdout.trim().split("\n").map((l) => l.split(/\s+/)[0]);
-      expect(results.map((x) => x.step)).toEqual(listed);
+      expect(results.map((x) => x.step)).toEqual(listed.filter((n) => n !== "tool-symlinks"));
       expect(results.every((x) => x.status === "ok")).toBe(true);
       expect(results[0]?.step).toBe("guard-open");
       expect(results[results.length - 1]?.step).toBe("guard-lock");
     } finally {
       rmSync(npmPrefix, { recursive: true, force: true });
+      for (const [file] of seeded) rmSync(file, { force: true });
     }
     // The unloaded run takes about three minutes; the limit leaves room for a busy machine (parallel builds, a full-suite
     // gate) so real apt/npm/dotnet time does not fail the gate spuriously.

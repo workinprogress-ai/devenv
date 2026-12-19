@@ -17,6 +17,7 @@ import {
   parseSettings,
   removeGuard,
   settingsPath,
+  managedSettingsPath,
 } from "../../lib/domain/claude-guard.ts";
 import { runOfflineCanary } from "../../lib/domain/guard-canary.ts";
 
@@ -441,5 +442,11 @@ describe("claude-guard: the setup step as a process", () => {
     run(w.env);
     expect(w.settings.startsWith(scratch)).toBe(true);
     expect(w.optOut.startsWith(scratch)).toBe(true);
+  });
+});
+
+describe("the test harness", () => {
+  it("keeps every test's managed settings inside the fixture, never in /etc", () => {
+    expect(managedSettingsPath(process.env)).toBe(join(process.env["DEVENV_TEST_FIXTURE_DIR"] as string, "managed-settings.json"));
   });
 });
