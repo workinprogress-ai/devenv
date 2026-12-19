@@ -77,6 +77,7 @@ const PROVISION_STEPS: ProvisionStep[] = [
   { kind: "provision", name: "git-config", description: "configure git identity and hooks", module: "git-config.ts" },
   { kind: "provision", name: "instructions-compose", description: "compose the invariants and the rule layers into the one instructions file both hosts load", module: "instructions-compose.ts" },
   { kind: "provision", name: "copilot-instructions", description: "install copilot instructions into ~/.copilot", module: "copilot-instructions.ts" },
+  { kind: "provision", name: "claude-state", description: "keep Claude Code sessions and history under .runtime/claude so they survive a rebuild", module: "claude-state.ts" },
   { kind: "provision", name: "claude-integration", description: "install Claude Code integration into ~/.claude", module: "claude-integration.ts" },
   { kind: "provision", name: "instructions-links-check", description: "warn when a host instructions link does not resolve to the composed file", module: "instructions-links-check.ts" },
   { kind: "provision", name: "guard-snapshot", description: "write the command guard's tier snapshot from the descriptor layers", module: "guard-snapshot.ts" },
