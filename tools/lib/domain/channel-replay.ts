@@ -1,0 +1,408 @@
+// channel-replay.ts — the model behind release-channel promotion: which source
+// commits to carry over, the result of replaying them, the ref updates that
+// follow, and the plan text shown before anything is pushed.
+//
+// The destination channel is only ever fast-forwarded. A reconcile rewrites
+// the source branch (the less released side); a pick leaves it alone.
+//
+// Strip-only compatible: no parameter properties, enums, or namespaces.
+
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { SPAWN_MAX_BUFFER, assertSpawnCompleted } from "../core/spawn.ts";
+
+export interface CommitInfo {
+  sha: string;
+  subject: string;
+}
+
+/** How a source commit was paired with its destination copy. */
+export type DropReason = "same-patch" | "cited" | "same-change-id";
+
+export interface DroppedCommit extends CommitInfo {
+  reason: DropReason;
+  /** The destination commit that accounts for it. */
+  counterpartSha?: string;
+}
+
+/** Why a source commit stops the whole promotion. */
+export type RefusalReason = "duplicate-change-id" | "action-lost" | "merge-commit";
+
+export interface RefusedCommit extends CommitInfo {
+  reason: RefusalReason;
+  /** The destination commit it was matched with. */
+  counterpart?: CommitInfo;
+}
+
+export interface ReplayRequest {
+  /** Repository directory; null means the current one. */
+  repo: string | null;
+  /** The commit the replay starts from (the destination tip). */
+  baseRef: string;
+  /** Shas to apply, in order. */
+  commits: string[];
+  /** Picks cite their source (`-x`); reconcile replays keep messages byte-for-byte. */
+  citeSource: boolean;
+}
+
+export type ReplayResult = { ok: true; tip: string } | { ok: false; conflictSha: string };
+
+export type PromotionMode = "reconcile" | "pick";
+
+export interface PromotionPlan {
+  mode: PromotionMode;
+  /** Channel names (master, beta, canary). */
+  source: string;
+  destination: string;
+  sourceBranch: string;
+  destinationBranch: string;
+  /** The inspected origin tips the plan was made against. */
+  sourceTip: string;
+  destinationTip: string;
+  /** Commits replayed (reconcile) or picked (pick). */
+  commits: CommitInfo[];
+  dropped: DroppedCommit[];
+  /** Destination commits the source gets by being moved onto the result. */
+  received?: CommitInfo[];
+  trial: ReplayResult;
+  /** The source has nothing of its own, so moving it is a plain fast-forward. */
+  sourceBehind?: boolean;
+}
+
+export interface RefUpdate {
+  branch: string;
+  oldTip: string;
+  newTip: string;
+  /** A rewrite is not a fast-forward and needs a lease pinned to oldTip. */
+  rewrite: boolean;
+}
+
+/** The ref updates a plan would push; empty when the replay conflicted. */
+export function refUpdates(plan: PromotionPlan): RefUpdate[] {
+  if (!plan.trial.ok) return [];
+  const newTip = plan.trial.tip;
+  const updates: RefUpdate[] = [];
+  if (plan.mode === "reconcile") {
+    updates.push({ branch: plan.sourceBranch, oldTip: plan.sourceTip, newTip, rewrite: plan.sourceBehind !== true });
+  }
+  updates.push({ branch: plan.destinationBranch, oldTip: plan.destinationTip, newTip, rewrite: false });
+  return updates.filter((u) => u.oldTip !== u.newTip);
+}
+
+const LABEL_WIDTH = 26;
+const DROP_REASON_TEXT: Record<DropReason, string> = { "same-patch": "same patch", cited: "cited", "same-change-id": "same Change-Id" };
+
+const short = (sha: string): string => sha.slice(0, 12);
+
+function rows(label: string, entries: string[]): string[] {
+  return entries.map((entry, i) => `  ${(i === 0 ? label : "").padEnd(LABEL_WIDTH)}${entry}`);
+}
+
+/** The plan output, one string per line. */
+export function renderPlan(plan: PromotionPlan): string[] {
+  const commit = (c: CommitInfo): string => `${short(c.sha)} ${c.subject}`;
+  const lines = [`Planned promotion: ${plan.destination} <- ${plan.source} (${plan.mode})`];
+  lines.push(
+    ...rows(
+      `Drop (already on ${plan.destination}):`,
+      plan.dropped.map((c) => `${commit(c)}   [${DROP_REASON_TEXT[c.reason]}]`),
+    ),
+  );
+  const verb = plan.mode === "pick" ? "Pick" : "Replay";
+  lines.push(...rows(`${verb} onto ${plan.destination}:`, plan.commits.map(commit)));
+  lines.push(...rows(`${plan.source} receives:`, (plan.received ?? []).map(commit)));
+
+  const updates = refUpdates(plan).map((u) =>
+    u.rewrite
+      ? `${u.branch} rewritten ${short(u.oldTip)} -> ${short(u.newTip)}`
+      : `${u.branch} fast-forwards to ${short(u.newTip)}`,
+  );
+  if (updates.length > 0) lines.push(`  Refs: ${updates.join("; ")}`);
+
+  lines.push(`  Trial replay: ${plan.trial.ok ? "applies cleanly" : `conflicts at ${short(plan.trial.conflictSha)}`}`);
+  if (plan.destination === "master") lines.push("  Note: pushing to master publishes a release");
+  if (plan.trial.ok) lines.push(`Push with: devenv-channel-promote ${plan.source} ${plan.destination} --push`);
+  return lines;
+}
+
+function run(repo: string | null, args: string[]): { status: number; out: string; err: string; signal: NodeJS.Signals | null } {
+  const argv = repo ? ["-C", repo, ...args] : args;
+  const r = spawnSync("git", argv, { encoding: "utf8", maxBuffer: SPAWN_MAX_BUFFER });
+  if (r.signal === null) assertSpawnCompleted(r, ["git", ...argv]);
+  return { status: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "", signal: r.signal };
+}
+
+function read(repo: string | null, args: string[]): string {
+  const r = run(repo, args);
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.err.trim()}`);
+  return r.out;
+}
+
+interface LogEntry extends CommitInfo {
+  /** `=` when an equivalent patch is on the other side of the range. */
+  mark: string;
+  merge: boolean;
+  body: string;
+  changeIds: string[];
+  actions: string[];
+}
+
+function log(repo: string | null, args: string[]): LogEntry[] {
+  const format = "%m%x00%H%x00%P%x00%s%x00%B%x00%(trailers:key=Change-Id,valueonly,separator=%x2C)%x00%(trailers:key=Devenv-Action,valueonly,separator=%x2C)%x00";
+  const fields = read(repo, ["log", "--no-show-signature", "--reverse", "--topo-order", `--format=${format}`, ...args]).split("\0");
+  const entries: LogEntry[] = [];
+  const list = (value: string): string[] => value.split(",").map((v) => v.trim()).filter((v) => v !== "");
+  for (let i = 0; i + 6 < fields.length; i += 7) {
+    entries.push({
+      mark: (fields[i] ?? "").trim(),
+      sha: fields[i + 1] ?? "",
+      merge: (fields[i + 2] ?? "").includes(" "),
+      subject: fields[i + 3] ?? "",
+      body: fields[i + 4] ?? "",
+      changeIds: list(fields[i + 5] ?? ""),
+      actions: list((fields[i + 6] ?? "").toLowerCase()),
+    });
+  }
+  return entries;
+}
+
+const CITATION = /^\(cherry picked from commit ([0-9a-f]{40,64})\)$/gm;
+
+// The id of a commit's patch with whitespace significant (git's own matching
+// ignores it); null when the commit has no patch. The diff is passed on as bytes:
+// decoding could merge distinct ones.
+function patchId(repo: string | null, sha: string): string | null {
+  const at = repo ? ["-C", repo] : [];
+  const show = spawnSync("git", [...at, "show", "--no-color", "--no-relative", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--format=commit %H", sha], {
+    maxBuffer: SPAWN_MAX_BUFFER,
+  });
+  assertSpawnCompleted(show, ["git", "show", sha]);
+  const id = spawnSync("git", [...at, "patch-id", "--verbatim"], { input: show.stdout, encoding: "utf8" });
+  assertSpawnCompleted(id, ["git", "patch-id"]);
+  if (show.status !== 0 || id.status !== 0) throw new Error(`git patch-id failed for ${sha}: ${(id.stderr ?? "").trim()}`);
+  return id.stdout.split(" ")[0] || null;
+}
+
+// Commits that would repeat a Change-Id in the history `baseRef` plus `added`,
+// each with the commit it repeats. Repeats already on `baseRef` do not count.
+function repeatedChangeIds(repo: string | null, baseRef: string, added: LogEntry[]): Map<string, CommitInfo> {
+  const repeats = new Map<string, CommitInfo>();
+  if (!added.some((c) => c.changeIds.length > 0)) return repeats;
+  const bearers = new Map<string, CommitInfo[]>();
+  for (const d of [...log(repo, [baseRef]), ...added]) {
+    for (const id of d.changeIds) bearers.set(id, [...(bearers.get(id) ?? []), d]);
+  }
+  for (const c of added) {
+    const other = c.changeIds.flatMap((id) => bearers.get(id) ?? []).find((d) => d.sha !== c.sha);
+    if (other !== undefined) repeats.set(c.sha, { sha: other.sha, subject: other.subject });
+  }
+  return repeats;
+}
+
+/** The commits `tip` adds to `baseRef` whose Change-Id another commit of the
+ * resulting history has, for a promotion that replays nothing. */
+export function duplicateChangeIds(repo: string | null, baseRef: string, tip: string): RefusedCommit[] {
+  const added = log(repo, [`${baseRef}..${tip}`]);
+  const repeats = repeatedChangeIds(repo, baseRef, added);
+  return added.flatMap((c) => {
+    const counterpart = repeats.get(c.sha);
+    return counterpart === undefined ? [] : [{ sha: c.sha, subject: c.subject, reason: "duplicate-change-id" as const, counterpart }];
+  });
+}
+
+const nulList = (out: string): string[] => out.split("\0").filter((v) => v !== "");
+
+export interface Pairing {
+  /** Source commits without a destination copy, in history order. */
+  replay: CommitInfo[];
+  /** Source commits the destination already holds. */
+  dropped: DroppedCommit[];
+  /** Destination commits the source does not hold, in history order. */
+  destinationOnly: CommitInfo[];
+  refused: RefusedCommit[];
+}
+
+/** Decide which commits of the two sides are the same change: a citation of the
+ * source sha, then a shared Change-Id, then the same patch. Each commit is paired
+ * once, except that a squashed commit may cite several. Whether the content of a
+ * pair agrees is for `buildBothWays` to find. */
+export function pairCommits(repo: string | null, sourceRef: string, destinationRef: string): Pairing {
+  const theirs = log(repo, [`${sourceRef}..${destinationRef}`]);
+  const ours = log(repo, ["--cherry-mark", "--right-only", `${destinationRef}...${sourceRef}`]);
+  const open = theirs.filter((d) => !d.merge);
+  const pairs = new Map<string, [DropReason, LogEntry]>();
+  const used = new Set<string>();
+  const pair = (c: LogEntry, reason: DropReason, d: LogEntry): void => {
+    pairs.set(c.sha, [reason, d]);
+    used.add(d.sha);
+  };
+  const unpaired = (): LogEntry[] => ours.filter((c) => !c.merge && !pairs.has(c.sha));
+
+  const citing = new Map(open.flatMap((d) => [...d.body.matchAll(CITATION)].map((m) => [m[1], d] as const)));
+  for (const c of unpaired()) {
+    const d = citing.get(c.sha);
+    if (d !== undefined) pair(c, "cited", d);
+  }
+  const cache = new Map<string, string | null>();
+  const idOf = (sha: string): string | null => {
+    if (!cache.has(sha)) cache.set(sha, patchId(repo, sha));
+    return cache.get(sha) ?? null;
+  };
+  const samePatch = (c: LogEntry, d: LogEntry): boolean => idOf(c.sha) !== null && idOf(c.sha) === idOf(d.sha);
+  // Identical patches are matched first, so the order of the commits cannot
+  // hand one of them another commit's partner.
+  const namesakes = (c: LogEntry): LogEntry[] => open.filter((d) => !used.has(d.sha) && d.changeIds.some((id) => c.changeIds.includes(id)));
+  for (const agrees of [samePatch, () => true]) {
+    for (const c of unpaired()) {
+      const d = namesakes(c).find((other) => agrees(c, other));
+      if (d !== undefined) pair(c, "same-change-id", d);
+    }
+  }
+  // Git matches every empty commit to every other one, so an empty commit (it
+  // may carry only a trailer) is never paired by its patch.
+  const isEmpty = (sha: string): boolean => run(repo, ["diff-tree", "--quiet", "-r", `${sha}^`, sha]).status === 0;
+  for (const c of unpaired()) {
+    if (c.mark !== "=" || isEmpty(c.sha)) continue;
+    const d = open.find((other) => !used.has(other.sha) && samePatch(c, other));
+    if (d !== undefined) pair(c, "same-patch", d);
+  }
+
+  const repeats = repeatedChangeIds(repo, destinationRef, unpaired());
+  const result: Pairing = { replay: [], dropped: [], destinationOnly: [], refused: [] };
+  for (const c of ours) {
+    const info: CommitInfo = { sha: c.sha, subject: c.subject };
+    const found = pairs.get(c.sha);
+    const other = repeats.get(c.sha);
+    if (c.merge) result.refused.push({ ...info, reason: "merge-commit" });
+    else if (found !== undefined) {
+      const [reason, d] = found;
+      // Dropping a commit must not lose an action its destination copy lacks.
+      if (c.actions.some((a) => !d.actions.includes(a))) {
+        result.refused.push({ ...info, reason: "action-lost", counterpart: { sha: d.sha, subject: d.subject } });
+      } else result.dropped.push({ ...info, reason, counterpartSha: d.sha });
+    } else if (other !== undefined) result.refused.push({ ...info, reason: "duplicate-change-id", counterpart: other });
+    else result.replay.push(info);
+  }
+  for (const d of theirs) {
+    const info: CommitInfo = { sha: d.sha, subject: d.subject };
+    if (d.merge) result.refused.push({ ...info, reason: "merge-commit" });
+    else if (!used.has(d.sha)) result.destinationOnly.push(info);
+  }
+  return result;
+}
+
+/** The dropped commits whose patch is not the one their destination copy has:
+ * the likely cause when the two builds differ. */
+export function differingPairs(repo: string | null, dropped: DroppedCommit[]): { source: CommitInfo; destination: CommitInfo }[] {
+  return dropped.flatMap((source) => {
+    const sha = source.counterpartSha;
+    if (sha === undefined || patchId(repo, source.sha) === patchId(repo, sha)) return [];
+    const subject = read(repo, ["log", "-1", "--no-show-signature", "--format=%s", sha]).trim();
+    return [{ source, destination: { sha, subject } }];
+  });
+}
+
+/** What turns the result into the check build, as a patch. */
+export function buildDifference(repo: string | null, tip: string, checkTip: string): string {
+  return read(repo, ["diff", "--no-color", "--no-relative", "--no-ext-diff", "--no-textconv", tip, checkTip]).trimEnd();
+}
+
+export type TwoWayResult =
+  | { ok: true; tip: string }
+  /** `side` names the build that conflicted: the result, or the check of it. */
+  | { ok: false; reason: "conflict"; side: "result" | "check"; conflictSha: string }
+  | { ok: false; reason: "differs"; tip: string; checkTip: string; files: string[] };
+
+/** Build the promotion's result (the destination plus the unpaired source
+ * commits), then build it again from the other side (the source plus the unpaired
+ * destination commits). Only identical files prove that neither side loses
+ * anything. */
+export async function buildBothWays(repo: string | null, sourceTip: string, destinationTip: string, pairing: Pairing): Promise<TwoWayResult> {
+  const shas = (commits: CommitInfo[]): string[] => commits.map((c) => c.sha);
+  const result = await replayCommits({ repo, baseRef: destinationTip, commits: shas(pairing.replay), citeSource: false });
+  if (!result.ok) return { ok: false, reason: "conflict", side: "result", conflictSha: result.conflictSha };
+  // A source with no commits of its own has nothing the result could lose.
+  if (run(repo, ["merge-base", "--is-ancestor", sourceTip, destinationTip]).status === 0) return { ok: true, tip: result.tip };
+
+  const check = await replayCommits({ repo, baseRef: sourceTip, commits: shas(pairing.destinationOnly), citeSource: false });
+  if (!check.ok) return { ok: false, reason: "conflict", side: "check", conflictSha: check.conflictSha };
+  const files = nulList(read(repo, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", result.tip, check.tip]));
+  return files.length === 0 ? { ok: true, tip: result.tip } : { ok: false, reason: "differs", tip: result.tip, checkTip: check.tip, files };
+}
+
+/** A signal arrived during a replay; the temporary worktree is already gone. */
+export class ReplayInterrupted extends Error {
+  signal: NodeJS.Signals;
+  constructor(signal: NodeJS.Signals) {
+    super(`interrupted by ${signal}`);
+    this.signal = signal;
+  }
+}
+
+const SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+
+// Hooks would rewrite messages (and run project tooling on checkout); these
+// commits passed them when they were written.
+const REPLAY_CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "commit.cleanup=verbatim", "-c", "rerere.enabled=false",
+  "-c", "merge.renames=true", "-c", "merge.directoryRenames=conflict", "-c", "diff.renames=true"];
+
+/** Apply commits on a base in a temporary worktree; the user's tree is untouched. */
+// TODO:DEVENV[Plan-channel-promote-001]: keep the worktree on a conflict so the user can resolve it and continue — remove when --fix is implemented
+export async function replayCommits(request: ReplayRequest): Promise<ReplayResult> {
+  const { repo, baseRef, commits, citeSource } = request;
+  let interrupted: NodeJS.Signals | null = null;
+  const onSignal = (signal: NodeJS.Signals): void => {
+    interrupted = signal;
+  };
+  for (const signal of SIGNALS) process.on(signal, onSignal);
+  const dir = mkdtempSync(join(tmpdir(), "channel-replay-"));
+  try {
+    read(repo, [...REPLAY_CONFIG, "worktree", "add", "--quiet", "--detach", dir, baseRef]);
+    for (const sha of commits) {
+      const pick = run(dir, [...REPLAY_CONFIG, "cherry-pick", "--allow-empty", "--keep-redundant-commits", ...(citeSource ? ["-x"] : []), sha]);
+      // Signal handlers only run between event-loop turns.
+      await nextTurn();
+      await nextTurn();
+      interrupted ??= pick.signal;
+      if (interrupted !== null) break;
+      if (pick.status !== 0) {
+        if (read(dir, ["diff", "--name-only", "--diff-filter=U"]).trim() === "") {
+          throw new Error(`cherry-pick of ${sha} failed: ${pick.err.trim()}`);
+        }
+        return { ok: false, conflictSha: sha };
+      }
+    }
+    await nextTurn();
+    await nextTurn();
+    if (interrupted !== null) throw new ReplayInterrupted(interrupted);
+    return { ok: true, tip: read(dir, ["rev-parse", "HEAD"]).trim() };
+  } finally {
+    run(repo, ["worktree", "remove", "--force", dir]);
+    rmSync(dir, { recursive: true, force: true });
+    for (const signal of SIGNALS) process.off(signal, onSignal);
+  }
+}
+
+export interface PushResult {
+  ok: boolean;
+  /** git's report when the push was refused. */
+  message: string;
+}
+
+/** Push every update in one all-or-nothing push; a rewrite is leased to the inspected tip. */
+export function pushRefUpdates(repo: string | null, remote: string, updates: RefUpdate[]): PushResult {
+  // A push with no refspec would fall back to push.default and push the current branch.
+  if (updates.length === 0) return { ok: true, message: "" };
+  const leases = updates.filter((u) => u.rewrite).map((u) => `--force-with-lease=refs/heads/${u.branch}:${u.oldTip}`);
+  const refspecs = updates.map((u) => `${u.newTip}:refs/heads/${u.branch}`);
+  const r = run(repo, ["push", "--atomic", ...leases, remote, ...refspecs]);
+  return { ok: r.status === 0, message: r.err.trim() };
+}
+
+/** Tags reachable from the source but not the destination: a rewrite would orphan them. */
+export function tagsOrphanedByRewrite(repo: string | null, sourceRef: string, destinationRef: string): string[] {
+  return read(repo, ["tag", "--merged", sourceRef, "--no-merged", destinationRef]).split("\n").filter((t) => t !== "");
+}

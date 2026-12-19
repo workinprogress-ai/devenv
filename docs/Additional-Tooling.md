@@ -2927,26 +2927,31 @@ and running multiple channels side by side.
 
 ### `devenv-channel-promote`
 
-Advances one release channel to another, fast-forward only — the maintainers'
-promotion tool (canary → beta, beta → master). The destination branch moves to
-the source channel's tip; the source is untouched, and your working tree and
-checked-out branch are never involved: users on a channel receive the change
-via `devenv-update`.
+Advances one release channel to another — the maintainers' promotion tool
+(canary → beta, beta → master). The destination is only ever fast-forwarded, and
+your working tree and checked-out branch are never involved: users on a channel
+receive the change via `devenv-update`.
 
 ```bash
 devenv-channel-promote canary beta          # print the planned advance
 devenv-channel-promote beta master --push   # perform it
 ```
 
-Default: prints the planned advance and the equivalent push command, changing
-nothing. `--push` performs a normal fast-forward push (`git push origin
-channels/<source>:channels/<destination>`), which the server independently
-rejects if the update would not be a fast-forward.
+Default: prints the plan, changing nothing. When the destination is behind the
+source, `--push` performs a normal fast-forward push and the source is untouched,
+and the server independently rejects the update if it is not a fast-forward. It
+is refused when a promoted commit repeats a `Change-Id`.
 
 Refusals: unknown channel names, wrong argument counts, `master` as a source
-(nothing is more released than master), and a destination channel that is not
-behind the source — each with guidance; a fast-forward check runs after a
-fetch, so the decision is always made against the remote's current tips.
+(nothing is more released than master) — each with guidance. A fetch runs first,
+so the decision is always made against the remote's current tips.
+
+When the destination has commits the source lacks, the tool
+[reconciles](./Channels.md#reconcile-plan) them: the default run prints the plan
+with a trial replay. It goes ahead only when building the result from either
+side gives the same files, and `--push` rewrites the source and fast-forwards
+the destination in one all-or-nothing push. It exits 4 on a conflict, a refused push
+or when the plan cannot be made safely.
 
 See [Channels](./Channels.md) for the promotion workflow.
 

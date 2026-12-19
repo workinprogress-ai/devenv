@@ -1,0 +1,352 @@
+// Promotion outcomes for whole channel histories: what goes ahead, what stops,
+// and what each channel holds afterwards. Every case runs the tool against a
+// throwaway origin.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createChannelFixture, type ChannelFixture } from "./harness/channel-promote-fixtures.ts";
+
+vi.setConfig({ testTimeout: 90_000, hookTimeout: 60_000 });
+
+const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "ts", "devenv-channel-promote.ts");
+
+const CANARY = "channels/canary";
+const BETA = "channels/beta";
+const MASTER = "master";
+
+let TMP = "";
+let fx: ChannelFixture;
+let commits = 0;
+
+beforeEach(() => {
+  TMP = mkdtempSync(join(tmpdir(), "chancase-"));
+  fx = createChannelFixture(join(TMP, "fx"));
+  vi.stubEnv("HOME", join(TMP, "fx", "home"));
+  for (const who of ["AUTHOR", "COMMITTER"]) {
+    vi.stubEnv(`GIT_${who}_NAME`, "t");
+    vi.stubEnv(`GIT_${who}_EMAIL`, "t@example.test");
+  }
+  // master, beta and canary at one commit of a ten-line file.
+  fx.commit("t.txt", text(), "feat: ten lines");
+  git(["push", "-q", "origin", MASTER]);
+  git(["push", "-q", "origin", `${MASTER}:${BETA}`, `${MASTER}:${CANARY}`]);
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(TMP, { recursive: true, force: true });
+});
+
+function text(edits: Record<number, string> = {}): string {
+  return Array.from({ length: 10 }, (_, i) => `${edits[i + 1] ?? `l${i + 1}`}\n`).join("");
+}
+
+/** Run git in the clone, failing loudly; every commit gets its own second so
+ * that two copies of a change never share a sha. */
+function git(args: string[]): string {
+  const date = `2026-02-01T00:${String(Math.floor(commits / 60)).padStart(2, "0")}:${String(commits++ % 60).padStart(2, "0")}Z`;
+  const r = fx.git(args, fx.clone, { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.out}`);
+  return r.out.trim();
+}
+
+/** Do something on a channel of the origin and push the result. */
+function on(branch: string, work: () => void): string {
+  git(["fetch", "-q", "origin"]);
+  git(["checkout", "-q", "-B", branch, `origin/${branch}`]);
+  work();
+  const sha = git(["rev-parse", "HEAD"]);
+  git(["push", "-q", "-f", "origin", branch]);
+  git(["checkout", "-q", "--detach"]);
+  return sha;
+}
+
+function write(files: Record<string, string>, message: string): void {
+  for (const [name, content] of Object.entries(files)) {
+    writeFileSync(join(fx.clone, name), content);
+    git(["add", name]);
+  }
+  git(["commit", "-q", "-m", message]);
+}
+
+const change = (branch: string, message: string, files: Record<string, string>): string =>
+  on(branch, () => write(files, message));
+const pick = (branch: string, sha: string, ...flags: string[]): string =>
+  on(branch, () => void git(["cherry-pick", ...flags, sha]));
+const revert = (branch: string, sha: string): string => on(branch, () => void git(["revert", "--no-edit", sha]));
+
+const tool = (args: string[]): { status: number; out: string } => {
+  const r = spawnSync("node", [SCRIPT, ...args], { cwd: fx.clone, encoding: "utf8", env: process.env });
+  return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
+};
+
+/** Promote and expect it to go ahead. */
+function promote(source: string, destination: string): string {
+  const r = tool([source, destination, "--push"]);
+  expect(r.status, r.out).toBe(0);
+  return r.out;
+}
+
+/** Expect a stop that changes no ref of the origin. */
+function stops(source: string, destination: string): string {
+  const refs = (): string => fx.git(["for-each-ref"], fx.origin).out;
+  const before = refs();
+  const r = tool([source, destination, "--push"]);
+  expect(r.status, r.out).toBe(4);
+  expect(refs()).toBe(before);
+  return r.out;
+}
+
+const file = (branch: string, name = "t.txt"): string => {
+  const r = fx.git(["show", `${branch}:${name}`], fx.origin);
+  return r.status === 0 ? r.out : "(absent)";
+};
+const history = (branch: string): string[] =>
+  fx.git(["log", "--reverse", "--format=%s", branch], fx.origin).out.trim().split("\n").slice(2);
+const holds = (branch: string, ref: string): boolean => fx.git(["merge-base", "--is-ancestor", ref, branch], fx.origin).status === 0;
+const id = (name: string): string => `Change-Id: ${name.padEnd(12, "0")}`;
+
+describe("promotions that go ahead", () => {
+  it("releases after a hotfix alone was picked to master, keeping its tag", () => {
+    change(BETA, "feat: beta work", { "b.txt": "b\n" });
+    git(["push", "-q", "-f", "origin", `origin/${BETA}:refs/heads/${CANARY}`]);
+    change(CANARY, "feat: canary work", { "w.txt": "w\n" });
+    const hotfix = change(CANARY, "fix: hotfix", { "t.txt": text({ 2: "hot" }) });
+    pick(MASTER, hotfix, "-x");
+    on(MASTER, () => void git(["tag", "v1.0.1"]));
+    git(["push", "-q", "origin", "v1.0.1"]);
+    promote("beta", "master");
+    promote("canary", "beta");
+    expect(history(MASTER)).toEqual(["fix: hotfix", "feat: beta work"]);
+    expect(history(BETA)).toEqual(["fix: hotfix", "feat: beta work", "feat: canary work"]);
+    expect(holds(MASTER, "v1.0.1") && holds(BETA, "v1.0.1")).toBe(true);
+    expect(file(BETA)).toBe(text({ 2: "hot" }));
+  });
+
+  it("drops a copy of one commit that sits on both channels under different shas", () => {
+    const shared = change(CANARY, `fix: shared\n\n${id("Shared")}`, { "t.txt": text({ 2: "TWO" }) });
+    pick(BETA, shared);
+    change(CANARY, "feat: more", { "w.txt": "w\n" });
+    promote("canary", "beta");
+    expect(history(BETA)).toEqual(["fix: shared", "feat: more"]);
+  });
+
+  it("follows a release over a hotfix when the source edited a released line again", () => {
+    change(CANARY, `feat: two\n\n${id("Two")}`, { "t.txt": text({ 2: "TWO" }) });
+    promote("canary", "beta");
+    change(CANARY, `feat: two again\n\n${id("Again")}`, { "t.txt": text({ 2: "TWO!" }) });
+    change(MASTER, "fix: hotfix", { "t.txt": text({ 10: "hot" }) });
+    promote("beta", "master");
+    promote("canary", "beta");
+    expect(file(BETA)).toBe(text({ 2: "TWO!", 10: "hot" }));
+    expect(history(BETA)).toEqual(["fix: hotfix", "feat: two", "feat: two again"]);
+  });
+
+  it("follows a release when the source renamed a released file", () => {
+    change(CANARY, `feat: two\n\n${id("Two")}`, { "t.txt": text({ 2: "TWO" }) });
+    promote("canary", "beta");
+    on(CANARY, () => {
+      git(["mv", "t.txt", "g.txt"]);
+      write({ "g.txt": text({ 2: "TWO!" }) }, "refactor: rename");
+    });
+    change(MASTER, "fix: hotfix", { "h.txt": "hot\n" });
+    promote("beta", "master");
+    promote("canary", "beta");
+    expect(file(BETA, "g.txt")).toBe(text({ 2: "TWO!" }));
+    expect(file(BETA)).toBe("(absent)");
+  });
+
+  it("drops released commits that edit one line in turn, after a hotfix changed their context", () => {
+    change(CANARY, `feat: two\n\n${id("Two")}`, { "t.txt": text({ 2: "TWO" }) });
+    change(CANARY, `feat: two!\n\n${id("Bang")}`, { "t.txt": text({ 2: "TWO!" }) });
+    promote("canary", "beta");
+    change(CANARY, "feat: own", { "w.txt": "w\n" });
+    change(MASTER, "fix: hotfix", { "t.txt": text({ 4: "hot" }) });
+    promote("beta", "master");
+    promote("canary", "beta");
+    expect(history(BETA)).toEqual(["fix: hotfix", "feat: two", "feat: two!", "feat: own"]);
+    expect(file(BETA)).toBe(text({ 2: "TWO!", 4: "hot" }));
+  });
+
+  it("keeps a change the source applied, reverted and applied again", () => {
+    const a = change(CANARY, "feat: a", { "t.txt": text({ 2: "A" }) });
+    pick(BETA, a);
+    revert(CANARY, a);
+    change(CANARY, "feat: a again", { "t.txt": text({ 2: "A" }) });
+    promote("canary", "beta");
+    expect(file(BETA)).toBe(text({ 2: "A" }));
+    expect(history(BETA)).toHaveLength(3);
+  });
+
+  it("carries a revert the destination made of a picked commit back to the source", () => {
+    const a = change(CANARY, "feat: a", { "t.txt": text({ 2: "A" }) });
+    revert(BETA, pick(BETA, a));
+    expect(promote("canary", "beta")).toMatch(/canary receives:\s+\S+ Revert "feat: a"/);
+    expect(file(BETA)).toBe(text());
+    expect(file(CANARY)).toBe(text());
+    expect(history(BETA)).toEqual(["feat: a", 'Revert "feat: a"']);
+    expect(history(CANARY)).toEqual(history(BETA));
+  });
+
+  it("carries one reverted pick back while the source edited another picked file", () => {
+    const y = change(CANARY, "fix: y", { "y.txt": "y\n" });
+    const x = change(CANARY, "feat: x", { "x.txt": "x\n" });
+    const pickedY = pick(BETA, y, "-x");
+    pick(BETA, x, "-x");
+    revert(BETA, pickedY);
+    change(CANARY, "feat: x again", { "x.txt": "x2\n" });
+    expect(promote("canary", "beta")).toMatch(/canary receives:\s+\S+ Revert "fix: y"/);
+    expect(file(BETA, "x.txt")).toBe("x2\n");
+    expect(file(BETA, "y.txt")).toBe("(absent)");
+    expect(file(CANARY, "y.txt")).toBe("(absent)");
+    expect(history(BETA)).toEqual(["fix: y", "feat: x", 'Revert "fix: y"', "feat: x again"]);
+    expect(history(CANARY)).toEqual(history(BETA));
+  });
+
+  it("keeps the destination's later rename and rewrite of a picked line", () => {
+    const x = change(CANARY, "feat: two", { "t.txt": text({ 2: "TWO" }) });
+    change(CANARY, "feat: last", { "t.txt": text({ 2: "TWO", 10: "TEN" }) });
+    pick(BETA, x);
+    on(BETA, () => {
+      git(["mv", "t.txt", "g.txt"]);
+      write({ "g.txt": text({ 3: "three" }) }, "refactor: rename and undo");
+    });
+    promote("canary", "beta");
+    expect(file(BETA, "g.txt")).toBe(text({ 3: "three", 10: "TEN" }));
+    expect(history(BETA)).toEqual(["feat: two", "refactor: rename and undo", "feat: last"]);
+    expect(history(CANARY)).toEqual(history(BETA));
+  });
+
+  it("promotes the source's revert of an already promoted commit", () => {
+    change(CANARY, `feat: a\n\n${id("A")}`, { "t.txt": text({ 2: "A" }) });
+    change(BETA, "fix: beta only", { "b.txt": "b\n" });
+    promote("canary", "beta");
+    on(CANARY, () => void git(["revert", "--no-edit", "HEAD"]));
+    change(BETA, "fix: beta again", { "b2.txt": "b\n" });
+    promote("canary", "beta");
+    expect(file(BETA)).toBe(text());
+    expect(history(BETA)).toEqual(["fix: beta only", "feat: a", "fix: beta again", 'Revert "feat: a"']);
+    expect(history(CANARY)).toEqual(history(BETA));
+  });
+
+  it("goes through three rounds with a hotfix on master before each release", () => {
+    for (const round of [1, 2, 3]) {
+      change(CANARY, `feat: round ${round}\n\n${id(`Round${round}`)}`, { [`r${round}.txt`]: "r\n" });
+      promote("canary", "beta");
+      change(MASTER, `fix: hotfix ${round}`, { [`h${round}.txt`]: "h\n" });
+      promote("beta", "master");
+    }
+    promote("canary", "beta");
+    const all = [1, 2, 3].flatMap((n) => [`feat: round ${n}`, `fix: hotfix ${n}`]).sort();
+    expect([...history(MASTER)].sort()).toEqual(all);
+    expect([...history(BETA)].sort()).toEqual(all);
+  });
+});
+
+describe("promotions that stop", () => {
+  it("when the source's history would undo a line only the destination added elsewhere", () => {
+    change(MASTER, "feat: both", { "t.txt": text({ 2: "X", 8: "Y" }) });
+    change(CANARY, "s1", { "t.txt": text({ 2: "X" }) });
+    change(CANARY, "s2", { "t.txt": text({ 2: "Z" }) });
+    change(CANARY, "s3", { "t.txt": text({ 2: "Z", 8: "Y" }) });
+    on(CANARY, () => void git(["revert", "--no-edit", "HEAD"]));
+    stops("canary", "master");
+  });
+
+  it("when the source adds what the destination has and then reverts it", () => {
+    change(MASTER, "feat: added", { "t.txt": `ADDED\n${text()}`, "y.txt": "y\n" });
+    change(CANARY, "feat: added alone", { "t.txt": `ADDED\n${text()}` });
+    on(CANARY, () => void git(["revert", "--no-edit", "HEAD"]));
+    stops("canary", "master");
+  });
+
+  it.each([
+    ["changed", { 2: "TWO amended", 5: "five" }],
+    ["removed from", { 2: "TWO" }],
+    ["re-indented in", { 2: "TWO", 5: "  five" }],
+  ])("when a picked commit was since %s by an amend", (_what, amended) => {
+    const original = change(CANARY, `feat: a\n\n${id("A")}`, { "t.txt": text({ 2: "TWO", 5: "five" }) });
+    pick(BETA, original);
+    on(CANARY, () => {
+      writeFileSync(join(fx.clone, "t.txt"), text(amended));
+      git(["commit", "-q", "-a", "--amend", "--no-edit"]);
+    });
+    const out = stops("canary", "beta");
+    expect(out).toContain("gives different files: t.txt");
+    expect(out).toContain("paired, but not the same patch:");
+    expect(out).toContain("+++ b/t.txt");
+  });
+
+  it.each(["citation", "Change-Id", "citation and Change-Id"])("when a pick was resolved by hand, paired by %s", (how) => {
+    const trailer = how.includes("Change-Id") ? `\n\n${id("Hand")}` : "";
+    const original = change(CANARY, `feat: a${trailer}`, { "t.txt": text({ 2: "TWO" }) });
+    const cited = how.includes("citation") ? `${trailer === "" ? "\n\n" : "\n"}(cherry picked from commit ${original})` : "";
+    change(BETA, `feat: a${trailer}${cited}`, { "t.txt": text({ 2: "resolved" }) });
+    const out = stops("canary", "beta");
+    expect(out).toContain("gives different files: t.txt");
+    expect(out).toContain("paired, but not the same patch:");
+    expect(out).toContain("+++ b/t.txt");
+  });
+
+  it("when the destination made and reverted a hotfix on lines the source edited", () => {
+    revert(MASTER, change(MASTER, "fix: hotfix", { "t.txt": text({ 2: "hot" }) }));
+    change(CANARY, "feat: two", { "t.txt": text({ 2: "TWO" }) });
+    const out = stops("canary", "master");
+    expect(out).toContain("only master has onto canary conflicts at");
+    expect(out).toContain("fix: hotfix");
+  });
+
+  it("when two source commits share a Change-Id", () => {
+    change(CANARY, `feat: one\n\n${id("Twice")}`, { "w.txt": "w\n" });
+    change(CANARY, `feat: two\n\n${id("Twice")}`, { "v.txt": "v\n" });
+    change(BETA, "fix: other", { "o.txt": "o\n" });
+    const out = stops("canary", "beta");
+    expect(out).toContain("feat: one");
+    expect(out).toContain("feat: two");
+    expect(out.match(/would share a Change-Id/g)).toHaveLength(1);
+  });
+
+  it("when a source commit has the Change-Id of a commit that stays", () => {
+    change(MASTER, `feat: old\n\n${id("Old")}`, { "old.txt": "old\n" });
+    git(["push", "-q", "-f", "origin", `origin/${MASTER}:refs/heads/${BETA}`, `origin/${MASTER}:refs/heads/${CANARY}`]);
+    change(CANARY, `feat: new\n\n${id("Old")}`, { "new.txt": "new\n" });
+    change(BETA, "fix: other", { "o.txt": "o\n" });
+    expect(stops("canary", "beta")).toContain("feat: old");
+  });
+
+  it("when a plain fast-forward would repeat a Change-Id, but not for one already there", () => {
+    change(MASTER, `feat: one\n\n${id("Dup")}`, { "one.txt": "1\n" });
+    change(MASTER, `feat: two\n\n${id("Dup")}`, { "two.txt": "2\n" });
+    git(["push", "-q", "-f", "origin", `origin/${MASTER}:refs/heads/${BETA}`, `origin/${MASTER}:refs/heads/${CANARY}`]);
+    change(CANARY, `feat: three\n\n${id("Fresh")}`, { "three.txt": "3\n" });
+    promote("canary", "beta");
+    change(CANARY, `feat: four\n\n${id("Dup")}`, { "four.txt": "4\n" });
+    expect(stops("canary", "beta")).toContain("share a Change-Id");
+  });
+
+  it("when two new commits of a plain fast-forward share a Change-Id", () => {
+    change(CANARY, `feat: one\n\n${id("Pair")}`, { "one.txt": "1\n" });
+    change(CANARY, `feat: two\n\n${id("Pair")}`, { "two.txt": "2\n" });
+    const out = stops("canary", "beta");
+    expect(out).toContain("feat: one");
+    expect(out).toContain("feat: two");
+  });
+
+  it.each([
+    ["source", CANARY],
+    ["destination", BETA],
+  ])("when the %s has a merge commit of its own", (_side, branch) => {
+    change(CANARY, "feat: canary", { "c.txt": "c\n" });
+    change(BETA, "fix: beta", { "b.txt": "b\n" });
+    on(branch, () => {
+      git(["checkout", "-q", "-b", "side", "HEAD"]);
+      write({ "s.txt": "s\n" }, "feat: side");
+      git(["checkout", "-q", branch]);
+      git(["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
+    });
+    expect(stops("canary", "beta")).toContain("merge commit");
+  });
+});

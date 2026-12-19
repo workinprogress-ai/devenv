@@ -19,7 +19,7 @@ export const SPAWN_MAX_BUFFER = 256 * 1024 * 1024;
  * output overflowed `maxBuffer` or the child was killed by a signal: the
  * captured output is truncated or absent, so it must never be read as
  * empty output or as an ordinary non-zero exit. */
-export function assertSpawnCompleted(r: SpawnSyncReturns<string>, argv: string[]): void {
+export function assertSpawnCompleted(r: SpawnSyncReturns<string | Buffer>, argv: string[]): void {
   const code = (r.error as NodeJS.ErrnoException | undefined)?.code;
   if (code === "ENOBUFS") {
     throw new Error(`command output exceeded ${SPAWN_MAX_BUFFER} bytes: ${argv.join(" ")}`);

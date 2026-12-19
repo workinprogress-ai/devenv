@@ -94,13 +94,40 @@ A comfortable pattern: keep `master` as the daily driver, clone `devenv-beta`/`d
 
 ## Promotion (maintainers)
 
-Channels advance by promotion — the `devenv-channel-promote` tool moves a channel's tip to a more recent channel, **fast-forward only**:
+Channels advance by promotion — the `devenv-channel-promote` tool moves a channel's tip to a more recent channel. The destination is **only ever fast-forwarded**:
 
 ```bash
 devenv-channel-promote canary beta          # print the plan
-devenv-channel-promote beta master --push   # release: beta's tip becomes master
+devenv-channel-promote beta master --push   # release: beta becomes master
 ```
 
-A promotion never merges and never discards history: if the destination has commits the source lacks (someone landed a hotfix directly), the tool refuses and tells you to reconcile by hand. The push is a normal fast-forward push, so the server independently rejects any non-ff attempt. Users on the destination channel receive the change via `devenv-update` — including the `Devenv-Action` trailer scan, so a `bootstrap`/`recreate` trailer on the promoted commits fires for everyone updating (which is exactly why promotion, not direct landing, is the channel discipline).
+A promotion never merges and never rewrites the destination, so a tag on the destination is never orphaned. If the destination has commits the source lacks (someone landed a hotfix directly), the tool [reconciles](#reconcile-plan) the two: it replays the source on top of the destination and rewrites the source branch. Users on the destination channel receive the change via `devenv-update` — including the `Devenv-Action` trailer scan, so a `bootstrap`/`recreate` trailer on the promoted commits fires for everyone updating (which is exactly why promotion, not direct landing, is the channel discipline).
 
 See [Additional Tooling](./Additional-Tooling.md) for the tool's full contract.
+
+### Reconcile plan
+
+For diverged channels the plan shows what replaying the source onto the destination would do. Without `--push` it changes no ref. The replay runs in a temporary worktree (with git hooks off), so your checkout is not touched.
+
+- **Drop:** source commits already on the destination, paired by identity. A commit is paired with a destination commit that names it in a `(cherry picked from commit <sha>)` line (`[cited]`), else one with the same `Change-Id`, else one with the same patch, whitespace included (`[same patch]`). Each destination commit accounts for one source commit (except that a squashed commit may cite several), and an empty commit is never paired by its patch.
+- **Replay:** the remaining source commits, in order.
+- **Receives:** the destination commits the source does not have, reverts included.
+- **Refs:** what would move.
+- **Trial replay:** whether the commits apply cleanly, or which one conflicts.
+
+The tool then builds the result the other way round as well: the source plus the destination commits it receives. It goes ahead only when both give the same files, so a change is not lost by dropping a commit. A revert is an ordinary change: one on the destination reaches the source, and one on the source reaches the destination.
+
+`--push` then pushes the source and destination together: either both move or neither does. The source is leased to the tip the plan was made from, so a change that landed in between makes the push fail. You need permission to force-push the source branch (`channels/*`). Afterwards, update a local copy of the source branch with `git-update`.
+
+No promotion adds a commit whose `Change-Id` another commit in the resulting history has, a plain fast-forward included. The refusal names both; give one a new `Change-Id` by amending it without the trailer, and the commit hook adds a new one. Repeats already on the destination do not block.
+
+The run stops without a plan, changing nothing, when:
+
+- the commits on either side include a merge commit;
+- replaying would put two commits with one `Change-Id` in the same history;
+- a commit to drop has a `Devenv-Action` that the destination's copy lacks;
+- the two results differ, for example because a picked commit was later amended on the source or resolved by hand. The tool shows the difference and the paired commits whose patches differ;
+- building the second result conflicts. The tool names the commit;
+- a tag sits on a commit that would be rewritten.
+
+To get past a difference or a conflict, rebase the source branch onto the destination branch in a clone, settle each commit, push it, then promote.

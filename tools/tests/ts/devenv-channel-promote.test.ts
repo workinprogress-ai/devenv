@@ -8,6 +8,17 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  AMENDED_CHANGE_ID,
+  createChannelFixture,
+  denyNonFastForwards,
+  scenarioAmendedAfterPick,
+  scenarioConflictingReplay,
+  scenarioDuplicateOnBoth,
+  scenarioHandResolvedPick,
+  scenarioMergeInRange,
+  scenarioTaggedMasterHotfix,
+} from "./harness/channel-promote-fixtures.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -142,14 +153,16 @@ describe("devenv-channel-promote", () => {
     expect(originTip("channels/canary")).toBe(canaryTip);
   });
 
-  it("non-fast-forward (destination has commits the source lacks): refuses with guidance", () => {
-    // Beta advances beyond canary: promoting canary -> beta would go backwards.
+  it("diverged channels: the default run plans a reconcile and --push performs it", () => {
     advanceOnOrigin("channels/beta", "beta beyond canary");
-    const r = runTool(["canary", "beta"]);
-    // Refusal is api-failure-class (EXIT_API_FAILURE = 4).
-    expect(r.status).toBe(4);
-    expect(r.out).toContain("not a fast-forward");
-    expect(r.out).toContain("Reconcile the channels by hand");
+    const before = git(["ls-remote", "origin"], CLONE).out;
+    const plan = runTool(["canary", "beta"]);
+    expect(plan.status).toBe(0);
+    expect(plan.out).toContain("Planned promotion: beta <- canary (reconcile)");
+    expect(git(["ls-remote", "origin"], CLONE).out).toBe(before);
+    expect(runTool(["canary", "beta", "--push"]).status).toBe(0);
+    git(["fetch", "-q", "origin"], CLONE);
+    expect(originTip("channels/beta")).toBe(originTip("channels/canary"));
   });
 
   it("equal tips: reports nothing to promote, exit 0", () => {
@@ -175,6 +188,68 @@ describe("devenv-channel-promote", () => {
     const r = runTool(["canary"]);
     expect(r.status).toBe(2);
     expect(r.out).toContain("exactly two arguments");
+  });
+
+  describe("--pick and --select input", () => {
+    const originBranch = (branch: string): string => git(["rev-parse", `refs/heads/${branch}`], ORIGIN).out.trim();
+    const sha = (ref: string): string => git(["rev-parse", ref], CLONE).out.trim();
+    const expectMisuse = (args: string[], message: string): void => {
+      const r = runTool(["canary", "beta", ...args]);
+      expect(r.out).toContain(message);
+      expect(r.status).toBe(2);
+    };
+
+    it("--help documents both flags and the exit codes", () => {
+      const out = runTool(["--help"]).out;
+      expect(out).toContain("--pick <sha|a..b>");
+      expect(out).toContain("--select");
+      expect(out).toContain("Exit codes: 2 bad input");
+    });
+
+    it("--pick with --select is refused", () => {
+      expectMisuse(["--pick", sha("channels/canary"), "--select"], "cannot be combined");
+    });
+
+    it("--select without a terminal is refused", () => {
+      expectMisuse(["--select"], "needs a terminal");
+    });
+
+    it("malformed --pick values are refused", () => {
+      const tip = sha("channels/canary");
+      for (const value of [`${tip},`, `..${tip}`, `${tip}..`, `${tip}...${tip}`]) {
+        expectMisuse([`--pick=${value}`], "invalid --pick value");
+      }
+      expectMisuse(["--pick="], "Missing value for --pick");
+    });
+
+    it("--pick refuses what is unknown, not on the source, or already on the destination", () => {
+      expectMisuse(["--pick", "no-such-commit"], "does not name a commit");
+      expectMisuse(["--pick=--all"], "does not name a commit");
+      expectMisuse(["--pick", sha("channels/beta")], "is already on beta");
+      git(["checkout", "-q", "-b", "elsewhere", "master"], CLONE);
+      git(["commit", "-q", "--allow-empty", "-m", "not on any channel"], CLONE);
+      expectMisuse(["--pick", sha("elsewhere")], "is not on canary");
+    });
+
+    it("--pick refuses a reversed range and a bad second value", () => {
+      const beta = sha("channels/beta");
+      const canary = sha("channels/canary");
+      expectMisuse(["--pick", `${canary}..${canary}`, "--pick", "nope"], "does not name a commit");
+      advanceOnOrigin("channels/canary", "second canary commit");
+      git(["fetch", "-q", "origin"], CLONE);
+      expectMisuse(["--pick", `${sha("origin/channels/canary")}..${canary}`], "is not a range");
+      const ok = runTool(["canary", "beta", "--pick", `${beta}..${canary}`]);
+      expect(ok.out).toContain("not available yet");
+    });
+
+    it("a valid --pick on a diverged destination stops without pushing anything", () => {
+      advanceOnOrigin("channels/beta", "beta beyond canary");
+      const before = [originBranch("channels/beta"), originBranch("channels/canary")];
+      const r = runTool(["canary", "beta", "--pick", sha("channels/canary"), "--push"]);
+      expect(r.status).toBe(1);
+      expect(r.out).toContain("not available yet");
+      expect([originBranch("channels/beta"), originBranch("channels/canary")]).toEqual(before);
+    });
   });
 
   it("missing branch on origin: api failure naming the branch", () => {
@@ -226,5 +301,83 @@ describe("devenv-channel-promote", () => {
     expect(remoteTip).not.toBe(before);
     git(["fetch", "-q", "origin"], CLONE);
     expect(originTip("channels/beta")).toBe(remoteTip);
+  });
+});
+
+// Each divergence scenario builder is asserted on the topology it promises, so
+// the promotion tests built on them rest on verified shapes.
+describe("devenv-channel-promote divergence fixtures", () => {
+  const fixture = () => createChannelFixture(join(TMP, "fx"));
+  const isAncestor = (fx: ReturnType<typeof fixture>, older: string, newer: string): boolean =>
+    fx.git(["merge-base", "--is-ancestor", older, newer]).status === 0;
+  const cherry = (fx: ReturnType<typeof fixture>, upstream: string, head: string): string =>
+    fx.git(["cherry", upstream, head]).out;
+
+  it("tagged master hotfix: master holds a tagged commit the channels lack; canary descends from beta", () => {
+    const fx = fixture();
+    const s = scenarioTaggedMasterHotfix(fx);
+    expect(isAncestor(fx, s.hotfix, s.canary1)).toBe(false);
+    expect(isAncestor(fx, s.beta1, s.canary1)).toBe(true);
+    expect(fx.originTip("master")).toBe(s.hotfix);
+    expect(fx.git(["rev-list", "-n1", "v1.0.1"]).out.trim()).toBe(s.hotfix);
+    expect(fx.git(["ls-remote", "--tags", "origin", "v1.0.1"]).out).toContain("refs/tags/v1.0.1");
+  });
+
+  it("duplicate on both channels: same patch, different hashes; canary has two commits of its own", () => {
+    const fx = fixture();
+    const s = scenarioDuplicateOnBoth(fx);
+    expect(s.betaCopy).not.toBe(s.canaryCopy);
+    expect(isAncestor(fx, s.betaCopy, s.canaryCopy)).toBe(false);
+    const out = cherry(fx, "origin/channels/beta", "origin/channels/canary");
+    expect(out).toContain(`- ${s.canaryCopy}`);
+    for (const own of s.canaryOnly) expect(out).toContain(`+ ${own}`);
+  });
+
+  it("hand-resolved pick: master's copy cites the original but its patch differs", () => {
+    const fx = fixture();
+    const s = scenarioHandResolvedPick(fx);
+    expect(fx.git(["log", "-1", "--format=%B", s.pick]).out).toContain(`(cherry picked from commit ${s.original})`);
+    expect(cherry(fx, "origin/master", "origin/channels/canary")).toContain(`+ ${s.original}`);
+  });
+
+  it("amended after pick: the same Change-Id on both sides, patches differ, no citation", () => {
+    const fx = fixture();
+    const s = scenarioAmendedAfterPick(fx);
+    for (const sha of [s.masterCopy, s.canaryAmended]) {
+      expect(fx.git(["log", "-1", "--format=%B", sha]).out).toContain(AMENDED_CHANGE_ID);
+    }
+    expect(fx.git(["log", "-1", "--format=%B", s.masterCopy]).out).not.toContain("cherry picked");
+    expect(cherry(fx, "origin/master", "origin/channels/canary")).toContain(`+ ${s.canaryAmended}`);
+  });
+
+  it("conflicting replay: beta's commit conflicts when applied on master", () => {
+    const fx = fixture();
+    const s = scenarioConflictingReplay(fx);
+    fx.git(["checkout", "-q", "--detach", "origin/master"]);
+    const r = fx.git(["cherry-pick", s.betaEdit]);
+    expect(r.status).not.toBe(0);
+    fx.git(["cherry-pick", "--abort"]);
+  });
+
+  it("merge in range: canary's own range holds a merge commit", () => {
+    const fx = fixture();
+    const s = scenarioMergeInRange(fx);
+    const merges = fx.git(["rev-list", "--merges", "origin/channels/beta..origin/channels/canary"]).out.trim();
+    expect(merges).toBe(s.merge);
+  });
+
+  it("deny non-fast-forwards: the origin rejects a force-push but accepts a fast-forward", () => {
+    const fx = fixture();
+    scenarioDuplicateOnBoth(fx);
+    denyNonFastForwards(fx);
+    const before = fx.originTip("channels/beta");
+    fx.checkout("channels/beta");
+    fx.git(["commit", "-q", "--amend", "-m", "rewritten beta"]);
+    const forced = fx.git(["push", "-q", "--force", "origin", "channels/beta"]);
+    expect(forced.status).not.toBe(0);
+    expect(fx.originTip("channels/beta")).toBe(before);
+    fx.git(["reset", "-q", "--hard", before]);
+    fx.commit("extra.txt", "extra\n", "feat: ordinary advance");
+    expect(fx.git(["push", "-q", "origin", "channels/beta"]).status).toBe(0);
   });
 });
