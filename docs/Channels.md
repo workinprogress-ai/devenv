@@ -109,17 +109,22 @@ See [Additional Tooling](./Additional-Tooling.md) for the tool's full contract.
 
 For diverged channels the plan shows what replaying the source onto the destination would do. Without `--push` it changes no ref. The replay runs in a temporary worktree (with git hooks off), so your checkout is not touched.
 
-- **Drop:** source commits already on the destination, paired by identity. A commit is paired with a destination commit that names it in a `(cherry picked from commit <sha>)` line (`[cited]`), else one with the same `Change-Id`, else one with the same patch, whitespace included (`[same patch]`). Each destination commit accounts for one source commit (except that a squashed commit may cite several), and an empty commit is never paired by its patch.
-- **Replay:** the remaining source commits, in order.
+- **Drop:** source commits already on the destination, paired by identity. A commit is paired with a destination commit that names it in a `(cherry picked from commit <sha>)` line (`[cited]`), else one with the same `Change-Id`, else one with the same patch, whitespace included (`[same patch]`). Each destination commit accounts for one source commit (except that a squashed commit may cite several), and an empty commit is never paired by its patch. Two commits are not paired when one branch has reverted its own and the other branch's was committed after that revert was written (the copy's commit date against the revert's author date): the newer one is meant to stand, so the tool stops instead of dropping it. Only a `git revert`, or a commit that is the exact reverse, counts as reverting. A commit the tool replayed carries the time of the promotion, so a copy an earlier reconcile replayed can look newer than a revert and stop; rebase the source branch onto the destination by hand then.
+- **Replay:** the remaining source commits, in order. One that adds nothing on the destination is dropped (`[adds nothing]`), unless it was empty to begin with or carries a `Devenv-Action`.
 - **Receives:** the destination commits the source does not have, reverts included.
 - **Refs:** what would move.
 - **Trial replay:** whether the commits apply cleanly, or which one conflicts.
+
+**Check by hand when you put back on one branch a change the other removed.** Two kinds of removal are not recognised, and then the commit that puts the change back is dropped as a copy and the change is lost without a warning:
+
+- a removal by hand, or by any commit that is not a clean revert;
+- a `git revert` that a reconcile has since replayed, when a line near the change also changed.
 
 The tool then builds the result the other way round as well: the source plus the destination commits it receives. It goes ahead only when both give the same files, so a change is not lost by dropping a commit. A revert is an ordinary change: one on the destination reaches the source, and one on the source reaches the destination.
 
 `--push` then pushes the source and destination together: either both move or neither does. The source is leased to the tip the plan was made from, so a change that landed in between makes the push fail. You need permission to force-push the source branch (`channels/*`). Afterwards, update a local copy of the source branch with `git-update`.
 
-No promotion adds a commit whose `Change-Id` another commit in the resulting history has, a plain fast-forward included. The refusal names both; give one a new `Change-Id` by amending it without the trailer, and the commit hook adds a new one. Repeats already on the destination do not block.
+No promotion adds a commit whose `Change-Id` another commit in the resulting history has, a plain fast-forward included. The refusal names both; give one a new `Change-Id` by amending it without the trailer, and the commit hook adds a new one. To apply a reverted change again on the same branch, revert the revert; a second `git cherry-pick` repeats the `Change-Id`. Repeats already on the destination do not block.
 
 The run stops without a plan, changing nothing, when:
 

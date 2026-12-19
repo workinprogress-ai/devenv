@@ -191,7 +191,7 @@ function refusalText(c: RefusedCommit, destination: Channel): string {
   }
   if (c.reason === "duplicate-change-id") {
     return `two commits would share a Change-Id in one history: ${commitLabel(c)} and ${other}\n` +
-      "Give one of them a new Change-Id (amend it without the trailer; the commit hook adds a new one).";
+      "Give one of them a new Change-Id (amend it without the trailer; the commit hook adds a new one). If you are applying a reverted change again, revert the revert instead.";
   }
   return commitLabel(c);
 }
@@ -247,6 +247,7 @@ async function reconcile(source: Channel, destination: Channel, sourceTip: strin
     process.exit(EXIT_API_FAILURE);
   }
   const trial: ReplayResult = built.ok ? built : { ok: false, conflictSha: built.conflictSha };
+  const emptied = new Set(built.ok ? built.emptied : []);
   const plan: PromotionPlan = {
     mode: "reconcile",
     source,
@@ -255,8 +256,8 @@ async function reconcile(source: Channel, destination: Channel, sourceTip: strin
     destinationBranch: channelBranch(destination),
     sourceTip,
     destinationTip,
-    commits: replay,
-    dropped,
+    commits: replay.filter((c) => !emptied.has(c.sha)),
+    dropped: [...dropped, ...replay.filter((c) => emptied.has(c.sha)).map((c) => ({ ...c, reason: "no-change" as const }))],
     received: pairing.destinationOnly,
     trial,
     sourceBehind: gitCheck(null, ["merge-base", "--is-ancestor", sourceTip, destinationTip]).ok,

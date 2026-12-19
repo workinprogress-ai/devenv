@@ -232,6 +232,36 @@ describe("promotions that go ahead", () => {
     expect(history(CANARY)).toEqual(history(BETA));
   });
 
+  it.each(["-x", "no -x"])("follows a pick that was reverted and picked again (%s)", (how) => {
+    const a = change(CANARY, how === "-x" ? "feat: a" : `feat: a\n\n${id("Again")}`, { "a.txt": "a\n" });
+    change(CANARY, "feat: w", { "w.txt": "w\n" });
+    const flags = how === "-x" ? ["-x"] : [];
+    revert(BETA, pick(BETA, a, ...flags));
+    pick(BETA, a, ...flags);
+    promote("canary", "beta");
+    expect(file(BETA, "a.txt")).toBe("a\n");
+    expect(file(CANARY, "a.txt")).toBe("a\n");
+  });
+
+  it("drops a change and its revert that were both picked", () => {
+    const a = change(CANARY, `feat: a\n\n${id("Both")}`, { "z.txt": "a\n" });
+    const back = revert(CANARY, a);
+    change(CANARY, "feat: w", { "w.txt": "w\n" });
+    pick(MASTER, a);
+    pick(MASTER, back);
+    promote("canary", "master");
+    expect(history(MASTER)).toEqual(["feat: a", 'Revert "feat: a"', "feat: w"]);
+    expect(file(MASTER, "z.txt")).toBe("(absent)");
+  });
+
+  it("does not release a copy it could not recognise as an empty commit", () => {
+    const two = change(CANARY, "fix: two", { "t.txt": text({ 2: "TWO" }) });
+    change(MASTER, "fix: five", { "t.txt": text({ 5: "five" }) });
+    pick(MASTER, two);
+    expect(promote("canary", "master")).toContain("[adds nothing]");
+    expect(history(MASTER)).toEqual(["fix: five", "fix: two"]);
+  });
+
   it("goes through three rounds with a hotfix on master before each release", () => {
     for (const round of [1, 2, 3]) {
       change(CANARY, `feat: round ${round}\n\n${id(`Round${round}`)}`, { [`r${round}.txt`]: "r\n" });
@@ -297,6 +327,71 @@ describe("promotions that stop", () => {
     const out = stops("canary", "master");
     expect(out).toContain("only master has onto canary conflicts at");
     expect(out).toContain("fix: hotfix");
+  });
+
+  it.each(["copy of the reverted commit", "commit of its own"])("when the source applies again, as a %s, what the destination reverted", (how) => {
+    const fix = change(MASTER, `fix: flag\n\n${id("Flag")}`, { flag: "on\n" });
+    revert(MASTER, fix);
+    if (how === "commit of its own") change(CANARY, "feat: flag again", { flag: "on\n" });
+    else pick(CANARY, fix, "-x");
+    const out = stops("canary", "master");
+    expect(out).toContain(how === "commit of its own" ? "gives different files: flag" : "would share a Change-Id");
+    expect(file(CANARY, "flag")).toBe("on\n");
+  });
+
+  it("when the source reverted a change the destination made afterwards", () => {
+    const tried = change(CANARY, "feat: try flag", { flag: "on\n" });
+    revert(CANARY, tried);
+    change(MASTER, "fix: flag", { flag: "on\n" });
+    expect(stops("canary", "master")).toContain("gives different files: flag");
+    expect(file(MASTER, "flag")).toBe("on\n");
+  });
+
+  it("when a revert predates the copy an earlier reconcile replayed", () => {
+    const x = change(CANARY, `feat: x\n\n${id("Replayed")}`, { "x.txt": "x\n" });
+    promote("canary", "beta");
+    revert(CANARY, x);
+    change(MASTER, "fix: hotfix", { "h.txt": "h\n" });
+    promote("beta", "master");
+    expect(stops("canary", "beta")).toContain("would share a Change-Id");
+  });
+
+  it.each(["patch", "citation", "Change-Id"])("when a reconcile has replayed the revert since the change was put back, matched by %s", (how) => {
+    const trailer = how === "Change-Id" ? `\n\n${id("Back")}` : "";
+    const tried = change(CANARY, `feat: flag${trailer}`, { flag: "on\n" });
+    revert(CANARY, tried);
+    if (how === "citation") pick(MASTER, tried, "-x");
+    else change(MASTER, `fix: flag${trailer}`, { flag: "on\n" });
+    change(BETA, "fix: other", { "o.txt": "o\n" });
+    // The replay commits at the present time, later than the copy on master.
+    promote("canary", "beta");
+    stops("beta", "master");
+    expect(file(MASTER, "flag")).toBe("on\n");
+  });
+
+  it("when one source commit reverted two, one of which the destination has", () => {
+    const a = change(CANARY, "feat: a", { a2: "a\n" });
+    const b = change(CANARY, "feat: b", { b: "b\n" });
+    on(CANARY, () => {
+      git(["rm", "-q", "a2", "b"]);
+      git(["commit", "-q", "-m", "revert: a and b", "-m", `This reverts commit ${a}.`, "-m", `This reverts commit ${b}.`]);
+    });
+    change(MASTER, "fix: b is needed", { b: "b\n" });
+    stops("canary", "master");
+    expect(file(MASTER, "b")).toBe("b\n");
+  });
+
+  it("when the revert names one of two commits with the same edit", () => {
+    const block = (debug: string): string => `svc:\n  a: 1\n  b: 2\n  debug: ${debug}\n  c: 3\n  d: 4\n  e: 5\n`;
+    const cfg = (first: string, second: string): Record<string, string> => ({ cfg: block(first) + block(second) });
+    change(MASTER, "chore: cfg", cfg("off", "off"));
+    git(["push", "-q", "-f", "origin", `origin/${MASTER}:refs/heads/${BETA}`, `origin/${MASTER}:refs/heads/${CANARY}`]);
+    const first = change(CANARY, "feat: debug first", cfg("on", "off"));
+    change(CANARY, "feat: debug second", cfg("on", "on"));
+    revert(CANARY, first);
+    change(MASTER, "fix: debug first", cfg("on", "off"));
+    stops("canary", "master");
+    expect(file(MASTER, "cfg")).toBe(cfg("on", "off")["cfg"]);
   });
 
   it("when two source commits share a Change-Id", () => {

@@ -20,7 +20,7 @@ export interface CommitInfo {
 }
 
 /** How a source commit was paired with its destination copy. */
-export type DropReason = "same-patch" | "cited" | "same-change-id";
+export type DropReason = "same-patch" | "cited" | "same-change-id" | "no-change";
 
 export interface DroppedCommit extends CommitInfo {
   reason: DropReason;
@@ -48,7 +48,7 @@ export interface ReplayRequest {
   citeSource: boolean;
 }
 
-export type ReplayResult = { ok: true; tip: string } | { ok: false; conflictSha: string };
+export type ReplayResult = { ok: true; tip: string; emptied: string[] } | { ok: false; conflictSha: string };
 
 export type PromotionMode = "reconcile" | "pick";
 
@@ -93,7 +93,7 @@ export function refUpdates(plan: PromotionPlan): RefUpdate[] {
 }
 
 const LABEL_WIDTH = 26;
-const DROP_REASON_TEXT: Record<DropReason, string> = { "same-patch": "same patch", cited: "cited", "same-change-id": "same Change-Id" };
+const DROP_REASON_TEXT: Record<DropReason, string> = { "same-patch": "same patch", cited: "cited", "same-change-id": "same Change-Id", "no-change": "adds nothing" };
 
 const short = (sha: string): string => sha.slice(0, 12);
 
@@ -146,16 +146,20 @@ interface LogEntry extends CommitInfo {
   mark: string;
   merge: boolean;
   body: string;
+  /** Commit date, in seconds. */
+  date: number;
+  /** Author date, in seconds; a replay or a pick keeps it. */
+  authored: number;
   changeIds: string[];
   actions: string[];
 }
 
 function log(repo: string | null, args: string[]): LogEntry[] {
-  const format = "%m%x00%H%x00%P%x00%s%x00%B%x00%(trailers:key=Change-Id,valueonly,separator=%x2C)%x00%(trailers:key=Devenv-Action,valueonly,separator=%x2C)%x00";
+  const format = "%m%x00%H%x00%P%x00%s%x00%B%x00%(trailers:key=Change-Id,valueonly,separator=%x2C)%x00%(trailers:key=Devenv-Action,valueonly,separator=%x2C)%x00%ct%x00%at%x00";
   const fields = read(repo, ["log", "--no-show-signature", "--reverse", "--topo-order", `--format=${format}`, ...args]).split("\0");
   const entries: LogEntry[] = [];
   const list = (value: string): string[] => value.split(",").map((v) => v.trim()).filter((v) => v !== "");
-  for (let i = 0; i + 6 < fields.length; i += 7) {
+  for (let i = 0; i + 8 < fields.length; i += 9) {
     entries.push({
       mark: (fields[i] ?? "").trim(),
       sha: fields[i + 1] ?? "",
@@ -164,6 +168,8 @@ function log(repo: string | null, args: string[]): LogEntry[] {
       body: fields[i + 4] ?? "",
       changeIds: list(fields[i + 5] ?? ""),
       actions: list((fields[i + 6] ?? "").toLowerCase()),
+      date: Number(fields[i + 7]),
+      authored: Number(fields[i + 8]),
     });
   }
   return entries;
@@ -171,19 +177,49 @@ function log(repo: string | null, args: string[]): LogEntry[] {
 
 const CITATION = /^\(cherry picked from commit ([0-9a-f]{40,64})\)$/gm;
 
-// The id of a commit's patch with whitespace significant (git's own matching
-// ignores it); null when the commit has no patch. The diff is passed on as bytes:
-// decoding could merge distinct ones.
-function patchId(repo: string | null, sha: string): string | null {
+// The id of a patch with whitespace significant (git's own matching ignores
+// it); null for no patch. The diff is passed on as bytes: decoding could merge
+// distinct ones.
+function idOfPatch(repo: string | null, args: string[]): string | null {
   const at = repo ? ["-C", repo] : [];
-  const show = spawnSync("git", [...at, "show", "--no-color", "--no-relative", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--format=commit %H", sha], {
-    maxBuffer: SPAWN_MAX_BUFFER,
-  });
-  assertSpawnCompleted(show, ["git", "show", sha]);
-  const id = spawnSync("git", [...at, "patch-id", "--verbatim"], { input: show.stdout, encoding: "utf8" });
+  const argv = ["git", ...at, ...args, "--no-color", "--no-relative", "--no-ext-diff", "--no-textconv"];
+  const diff = spawnSync("git", argv.slice(1), { maxBuffer: SPAWN_MAX_BUFFER });
+  assertSpawnCompleted(diff, argv);
+  const id = spawnSync("git", [...at, "patch-id", "--verbatim"], { input: diff.stdout, encoding: "utf8" });
   assertSpawnCompleted(id, ["git", "patch-id"]);
-  if (show.status !== 0 || id.status !== 0) throw new Error(`git patch-id failed for ${sha}: ${(id.stderr ?? "").trim()}`);
+  if (diff.status !== 0 || id.status !== 0) throw new Error(`git patch-id failed for ${args.join(" ")}: ${(id.stderr ?? "").trim()}`);
   return id.stdout.split(" ")[0] || null;
+}
+
+const patchId = (repo: string | null, sha: string): string | null => idOfPatch(repo, ["show", "--no-show-signature", "--format=commit %H", sha]);
+
+const REVERT = /^This reverts commit ([0-9a-f]{40,64})\b/gm;
+
+// The commits of one side that a later commit of that side takes back, each with
+// that commit: those git reverted by name, or, when it names none of them, one
+// with the exact reverse patch.
+function takenBack(repo: string | null, commits: LogEntry[]): Map<string, LogEntry> {
+  const taken = new Map<string, LogEntry>();
+  const forward = new Map<string, string | null>();
+  const idOf = (sha: string): string | null => {
+    if (!forward.has(sha)) forward.set(sha, idOfPatch(repo, ["diff", "--no-renames", `${sha}^`, sha]));
+    return forward.get(sha) ?? null;
+  };
+  // Newest first, so that a revert which was itself taken back takes nothing back.
+  for (let i = commits.length - 1; i > 0; i--) {
+    const later = commits[i];
+    if (later === undefined || taken.has(later.sha)) continue;
+    const earlier = commits.slice(0, i).reverse();
+    const names = new Set([...later.body.matchAll(REVERT)].map((m) => m[1]));
+    let targets = earlier.filter((c) => names.has(c.sha));
+    if (targets.length === 0) {
+      const reverse = idOfPatch(repo, ["diff", "--no-renames", later.sha, `${later.sha}^`]);
+      const match = reverse === null ? undefined : earlier.find((c) => !taken.has(c.sha) && idOf(c.sha) === reverse);
+      targets = match === undefined ? [] : [match];
+    }
+    for (const c of targets) if (!taken.has(c.sha)) taken.set(c.sha, later);
+  }
+  return taken;
 }
 
 // Commits that would repeat a Change-Id in the history `baseRef` plus `added`,
@@ -227,7 +263,9 @@ export interface Pairing {
 
 /** Decide which commits of the two sides are the same change: a citation of the
  * source sha, then a shared Change-Id, then the same patch. Each commit is paired
- * once, except that a squashed commit may cite several. Whether the content of a
+ * once, except that a squashed commit may cite several. Two commits are not a
+ * pair when one side has taken its own back and the other's was committed no
+ * earlier than that revert was written: the newer one is meant to stand. Whether the content of a
  * pair agrees is for `buildBothWays` to find. */
 export function pairCommits(repo: string | null, sourceRef: string, destinationRef: string): Pairing {
   const theirs = log(repo, [`${sourceRef}..${destinationRef}`]);
@@ -240,10 +278,16 @@ export function pairCommits(repo: string | null, sourceRef: string, destinationR
     used.add(d.sha);
   };
   const unpaired = (): LogEntry[] => ours.filter((c) => !c.merge && !pairs.has(c.sha));
+  const ownTaken = takenBack(repo, ours.filter((c) => !c.merge));
+  const theirTaken = takenBack(repo, open);
+  const outdates = (revert: LogEntry | undefined, answered: LogEntry | undefined, copy: LogEntry): boolean =>
+    revert !== undefined && answered === undefined && copy.date >= revert.authored;
+  const pairable = (c: LogEntry, d: LogEntry): boolean =>
+    !outdates(ownTaken.get(c.sha), theirTaken.get(d.sha), d) && !outdates(theirTaken.get(d.sha), ownTaken.get(c.sha), c);
 
-  const citing = new Map(open.flatMap((d) => [...d.body.matchAll(CITATION)].map((m) => [m[1], d] as const)));
+  const cites = (d: LogEntry, sha: string): boolean => [...d.body.matchAll(CITATION)].some((m) => m[1] === sha);
   for (const c of unpaired()) {
-    const d = citing.get(c.sha);
+    const d = open.find((other) => cites(other, c.sha) && pairable(c, other));
     if (d !== undefined) pair(c, "cited", d);
   }
   const cache = new Map<string, string | null>();
@@ -254,7 +298,7 @@ export function pairCommits(repo: string | null, sourceRef: string, destinationR
   const samePatch = (c: LogEntry, d: LogEntry): boolean => idOf(c.sha) !== null && idOf(c.sha) === idOf(d.sha);
   // Identical patches are matched first, so the order of the commits cannot
   // hand one of them another commit's partner.
-  const namesakes = (c: LogEntry): LogEntry[] => open.filter((d) => !used.has(d.sha) && d.changeIds.some((id) => c.changeIds.includes(id)));
+  const namesakes = (c: LogEntry): LogEntry[] => open.filter((d) => !used.has(d.sha) && d.changeIds.some((id) => c.changeIds.includes(id)) && pairable(c, d));
   for (const agrees of [samePatch, () => true]) {
     for (const c of unpaired()) {
       const d = namesakes(c).find((other) => agrees(c, other));
@@ -266,7 +310,7 @@ export function pairCommits(repo: string | null, sourceRef: string, destinationR
   const isEmpty = (sha: string): boolean => run(repo, ["diff-tree", "--quiet", "-r", `${sha}^`, sha]).status === 0;
   for (const c of unpaired()) {
     if (c.mark !== "=" || isEmpty(c.sha)) continue;
-    const d = open.find((other) => !used.has(other.sha) && samePatch(c, other));
+    const d = open.find((other) => !used.has(other.sha) && samePatch(c, other) && pairable(c, other));
     if (d !== undefined) pair(c, "same-patch", d);
   }
 
@@ -311,7 +355,8 @@ export function buildDifference(repo: string | null, tip: string, checkTip: stri
 }
 
 export type TwoWayResult =
-  | { ok: true; tip: string }
+  /** `emptied` are source commits left out because they add nothing. */
+  | { ok: true; tip: string; emptied: string[] }
   /** `side` names the build that conflicted: the result, or the check of it. */
   | { ok: false; reason: "conflict"; side: "result" | "check"; conflictSha: string }
   | { ok: false; reason: "differs"; tip: string; checkTip: string; files: string[] };
@@ -325,12 +370,12 @@ export async function buildBothWays(repo: string | null, sourceTip: string, dest
   const result = await replayCommits({ repo, baseRef: destinationTip, commits: shas(pairing.replay), citeSource: false });
   if (!result.ok) return { ok: false, reason: "conflict", side: "result", conflictSha: result.conflictSha };
   // A source with no commits of its own has nothing the result could lose.
-  if (run(repo, ["merge-base", "--is-ancestor", sourceTip, destinationTip]).status === 0) return { ok: true, tip: result.tip };
+  if (run(repo, ["merge-base", "--is-ancestor", sourceTip, destinationTip]).status === 0) return { ok: true, tip: result.tip, emptied: result.emptied };
 
   const check = await replayCommits({ repo, baseRef: sourceTip, commits: shas(pairing.destinationOnly), citeSource: false });
   if (!check.ok) return { ok: false, reason: "conflict", side: "check", conflictSha: check.conflictSha };
   const files = nulList(read(repo, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", result.tip, check.tip]));
-  return files.length === 0 ? { ok: true, tip: result.tip } : { ok: false, reason: "differs", tip: result.tip, checkTip: check.tip, files };
+  return files.length === 0 ? { ok: true, tip: result.tip, emptied: result.emptied } : { ok: false, reason: "differs", tip: result.tip, checkTip: check.tip, files };
 }
 
 /** A signal arrived during a replay; the temporary worktree is already gone. */
@@ -359,6 +404,8 @@ export async function replayCommits(request: ReplayRequest): Promise<ReplayResul
   };
   for (const signal of SIGNALS) process.on(signal, onSignal);
   const dir = mkdtempSync(join(tmpdir(), "channel-replay-"));
+  const emptied: string[] = [];
+  const isEmpty = (at: string, sha: string): boolean => run(dir, ["diff-tree", "--quiet", "-r", `${at}^`, sha]).status === 0;
   try {
     read(repo, [...REPLAY_CONFIG, "worktree", "add", "--quiet", "--detach", dir, baseRef]);
     for (const sha of commits) {
@@ -374,11 +421,17 @@ export async function replayCommits(request: ReplayRequest): Promise<ReplayResul
         }
         return { ok: false, conflictSha: sha };
       }
+      // A commit that became empty here would be released as one that says it
+      // changes something; one written empty, or carrying an action, is kept.
+      if (isEmpty("HEAD", "HEAD") && !isEmpty(sha, sha) && read(dir, ["log", "-1", "--no-show-signature", "--format=%(trailers:key=Devenv-Action,valueonly)", sha]).trim() === "") {
+        read(dir, ["reset", "--quiet", "--hard", "HEAD^"]);
+        emptied.push(sha);
+      }
     }
     await nextTurn();
     await nextTurn();
     if (interrupted !== null) throw new ReplayInterrupted(interrupted);
-    return { ok: true, tip: read(dir, ["rev-parse", "HEAD"]).trim() };
+    return { ok: true, tip: read(dir, ["rev-parse", "HEAD"]).trim(), emptied };
   } finally {
     run(repo, ["worktree", "remove", "--force", dir]);
     rmSync(dir, { recursive: true, force: true });

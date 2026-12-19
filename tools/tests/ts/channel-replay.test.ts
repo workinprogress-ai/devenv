@@ -16,7 +16,7 @@ const plan = (over: Partial<PromotionPlan> = {}): PromotionPlan => ({
   destinationTip: sha("b"),
   commits: [{ sha: sha("c"), subject: "feat: one" }, { sha: sha("d"), subject: "feat: two" }],
   dropped: [{ sha: sha("e"), subject: "fix: shared", reason: "same-patch" }],
-  trial: { ok: true, tip: sha("f") },
+  trial: { ok: true, tip: sha("f"), emptied: [] },
   ...over,
 });
 
@@ -68,7 +68,7 @@ describe("refUpdates", () => {
   });
 
   it("leaves out a ref that would not move (everything was already on the destination)", () => {
-    expect(refUpdates(plan({ commits: [], trial: { ok: true, tip: sha("b") } })).map((u) => u.branch)).toEqual(["channels/canary"]);
+    expect(refUpdates(plan({ commits: [], trial: { ok: true, tip: sha("b"), emptied: [] } })).map((u) => u.branch)).toEqual(["channels/canary"]);
   });
 
   it("is empty when the replay conflicted", () => {
