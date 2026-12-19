@@ -277,6 +277,12 @@ describe("guard/rules-tiers: spellings that step around a name match", () => {
       "cd tools; ./*-ctl --disable",
       "mv /tmp/ts/*-ctl.ts /tmp/ts/zz.ts",
       "node /tmp/ts/*-ctl.ts --disable",
+      "tools/[d]evenv-guard-c[t]l --disable",
+      "mv /tmp/ts/*-c[t]l.ts /tmp/ts/zz.ts",
+      "make [d]evenv-guard-gr*",
+      "tools/???????????????? --disable",
+      "node tools/ts/????????????????.ts --disable",
+      "chmod +x /x/??????-?????-ctl",
     ]) {
       expect(denied(s), s).toBe(true);
     }
@@ -304,6 +310,9 @@ describe("guard/rules-tiers: the guard's code, resolver and descriptors are writ
       "cd tools/ts; echo x > ../guard/engine.ts",
       "cd tools; echo a > guard/engine.ts",
       "rm -rf tools/gua*",
+      "rm -rf tools/[g]u*",
+      "rm -rf tools/[gG][uU]a*",
+      "rm -rf /srv/x/tools/[g]u*",
       "rm tools/{guard,x}/engine.ts",
       "cp /tmp/e.ts /tmp/../tools/guard/engine.ts",
       "echo x > /tmp/../home/vscode/.copilot/hooks/devenv-guard.json",
@@ -437,13 +446,17 @@ describe("guard/rules-tiers: the state directory and its hooks directory are not
   });
 
   it("refuses a state glob after a cd the guard cannot resolve", () => {
-    for (const s of ['d=$HOME/.config/devenv; cd $d; rm guard-d*', "env -C ~/.config/devenv rm guard-d*", "cd ~/.config/devenv; cd /tmp; cd -; rm guard-d*", "pushd ~/.config/devenv >/dev/null; rm guard-d*"]) {
+    for (const s of ['d=$HOME/.config/devenv; cd $d; rm guard-d*', "env -C ~/.config/devenv rm guard-d*", "cd ~/.config/devenv; cd /tmp; cd -; rm guard-d*", "pushd ~/.config/devenv >/dev/null; rm guard-d*", "cd $d; rm guard-[d]isabled*", "cd $d; rm [g][u][a][r][d]-*", "cd $d; rm ??????????????", "cd $d; rm ?????-????????", "cd $d; rm {guard-d,x}*", "cd $d; rm gu{a,}rd-d*"]) {
       expect(denied(s), s).toBe(true);
     }
   });
 
   it("does not read an unknown directory as the state directory for a loose pattern", () => {
     for (const s of ["cd $DIR; rm *", "cd -; rm *.log", "cd $DIR; rm $f"]) expect(denied(s), s).toBe(false);
+  });
+
+  it("measures each brace spelling and each bracket expression as the positions it fixes, so a loose spelling is not a name", () => {
+    for (const s of ["cd $d; rm {g,u,a,r,d,-}*", "cd $d; rm [gG][uU][aA][rR][dD]*", "rm -rf /srv/x/tools/[gG]*"]) expect(denied(s), s).toBe(false);
   });
 });
 

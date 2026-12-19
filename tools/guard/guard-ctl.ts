@@ -7,7 +7,7 @@
 //
 // Node built-ins only: the engine loads this inside the guarded path.
 import { posix } from "node:path";
-import { globRegExp } from "./grants.ts";
+import { globPositions, globRegExp } from "./grants.ts";
 import { braceSpellings } from "./unlisted.ts";
 
 /** The tool that turns the guard on or off. The engine refuses it from every agent call. */
@@ -139,7 +139,7 @@ function oneGuardCodePath(path: string): boolean {
   const parts = tail.split("/");
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i] as string;
-    if (!/[?*[]/.test(part) || part.replace(/[?*[\]]/g, "").length < 2) continue;
+    if (!/[?*[]/.test(part) || globPositions(part) < 2) continue;
     const re = globRegExp(part);
     if (re === null) continue;
     if (parts[i - 1] === "tools" && i < parts.length && re.test("guard")) return true;

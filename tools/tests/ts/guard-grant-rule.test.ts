@@ -246,12 +246,24 @@ describe("guard/rules-tiers: devenv-guard-grant is refused from every agent call
       `mv /tmp/g.json ${dir}/guard-gran*.json`,
       `echo x > ${dir}/guard-gran?s.json`,
       `tee ${dir}/guard-gr[a]nts.json < /tmp/g.json`,
-      
+      `cp /tmp/g.json ${dir}/[gG][uU][aA][rR][dD]-[gG]r*.json`,
+      `find ${dir} -name 'guard-gran*' -delete`,
     ]) {
       expect(denied(t), t).toBe(true);
       expect(reasonOf(t), t).toMatch(/only by devenv-guard-grant/);
     }
     for (const t of ["cp a.json b/*.json", "find . -name 'guard*'", "ls ~/.local/state/devenv/g*", "cat guard-gran?s.json"]) {
+      expect(denied(t), t).toBe(false);
+    }
+  });
+
+  it("lets a bracket-led filter through: a bracket expression pins one position, whatever it lists", () => {
+    for (const t of [
+      `dotnet test --filter "FullyQualifiedName~LaneKeysTests" /p:CollectCoverage=true /p:CoverletOutput=../tmp/run2/cov.xml /p:CoverletOutputFormat=cobertura '/p:Exclude="[Tests]*%2c[WorkInProgress.Services.Reqord.Specifications.Testing]*"' '/p:Include="[WorkInProgress.Services.Reqord.Specifications*]*"'`,
+      ...["[Contoso.Billing]*", "[Contoso.Logging]*", "[Acme.Settings]*"].flatMap((f) => [`dotnet test '/p:Include="${f}"'`, `dotnet test --exclude ${f}`]),
+      // The guard-tool glob rule reads the same measure: a bracket that lists a tool name's first letter is still one position.
+      "dotnet test --exclude [Acme.Unlisted]*",
+    ]) {
       expect(denied(t), t).toBe(false);
     }
   });

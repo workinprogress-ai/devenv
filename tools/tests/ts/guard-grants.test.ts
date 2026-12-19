@@ -174,3 +174,40 @@ describe("guard/grants: adding, listing and revoking", () => {
     }
   });
 });
+
+describe("guard/grants: how specific a glob pattern is", () => {
+  it("counts a literal character or a whole bracket expression as one position, and a wildcard or backslash as none", () => {
+    const cases: Array<[string, number]> = [
+      ["guard-grants.json", 17],
+      ["guard-gran?s.json", 16],
+      ["guard-gr[a]nts.json", 17],
+      ["guard-gr[a-z]nts.json", 17],
+      ["guard-gr[!x]nts.json", 17],
+      ["[gG][uU][aA][rR][dD]-[gG]r*.json", 13],
+      ["[WorkInProgress.Services.Reqord.Specifications*]*", 1],
+      ["[Contoso.Billing]*", 1],
+      ["[]x]*", 1],
+      ["guard[x", 7],
+      ["a]b", 3],
+      ["\\*guard", 5],
+      ["*", 0],
+      ["", 0],
+    ];
+    for (const [pattern, positions] of cases) expect(grants.globPositions(pattern), pattern).toBe(positions);
+  });
+
+  it("counts a ? as one position only for a rule that asks for it", () => {
+    expect(grants.globPositions("devenv-guard-c?l")).toBe(15);
+    expect(grants.globPositions("devenv-guard-c?l", { countQuestionMarks: true })).toBe(16);
+    expect(grants.globPositions("??????????????", { countQuestionMarks: true })).toBe(14);
+    expect(grants.globPositions("[?]x", { countQuestionMarks: true })).toBe(2);
+  });
+
+  it("agrees with globRegExp on what a bracket expression is", () => {
+    for (const pattern of ["guard[x", "[gG]uard*"]) {
+      const re = grants.globRegExp(pattern);
+      expect(re, pattern).not.toBeNull();
+    }
+    expect(grants.globRegExp("guard[x")?.test("guard[x")).toBe(true);
+  });
+});

@@ -704,9 +704,19 @@ the suite fails the day one starts to be denied. The families:
   sees. What holds then is the tool's own terminal and typed-confirmation gate (the terminal
   check is `isTTY`, which a script that drives a pseudo-terminal can satisfy), and the
   engine ignoring any grant that is expired, over the ceiling, not of one unit or not
-  grantable. A glob in the grants file's name (`guard-gran?s.json`) is refused when its
-  literal characters number eight or more, so a loose pattern such as `*.json` is not; that is
-  a deliberate false block for a pattern like `guard-gran*`.
+  grantable. A glob in the grants file's name (`guard-gran?s.json`) is refused when it fixes
+  eight or more positions, so a loose pattern such as `*.json` is not; that is a deliberate
+  false block for a pattern like `guard-gran*`. A position is a literal character or a whole
+  bracket expression, which matches one character whatever it lists (`[gG]` and
+  `[Contoso.Billing]` fix one each); `*` and `?` fix none here (only the user-only-tool rule
+  below counts a `?`). A build filter such as
+  `[Contoso.Billing]*` therefore fixes one position and is not read as naming the file, while
+  `guard-gr[a]nts.json` fixes seventeen and is. The refusal ends by naming the word that
+  matched (`` Matched word: `<word>`. ``, cut to 120 characters), so a false block can be traced
+  to its trigger. A word longer than that (a program string such as the code of `python3 -c`,
+  or a here-string body) is narrowed to the piece that mentions the file. Control characters,
+  line and paragraph separators and bidirectional marks in the word become spaces, and
+  backticks become quotes.
 - **What the setting file and the grant file are protected by.** `devenv-guard-unlisted` is protected
   as `devenv-guard-grant` is: both tools are refused as a command or a word of one, an interpreter
   that reads its program from standard input (`node`, `bash`, `sh`, `python3`, `nodejs`, `php`,
@@ -725,7 +735,7 @@ the suite fails the day one starts to be denied. The families:
   (`ls ~/.config/devenv | xargs rm`), a path held in a
   variable outside the config and state homes, and the stdin spellings that carry a script word
   (`... | node - foo`). A brace, bracket or variable segment under a `devenv` directory in the
-  config or state home is refused (`guard-disable{d,}`, `$f`),. A bare name or pattern after a `cd` into that directory is refused too, resolved or not. A relative `cd` extends the place the guard knows. After a `cd` whose target is a variable or `cd -`, a pattern with six or more literal characters is refused and a shorter one such as `*` is not. A copy, move, link or install whose destination is inside that directory is refused whatever its source is called (an opt-out file cannot be planted by a copy). A command that is only a redirection
+  config or state home is refused (`guard-disable{d,}`, `$f`),. A bare name or pattern after a `cd` into that directory is refused too, resolved or not. A relative `cd` extends the place the guard knows. After a `cd` whose target is a variable or `cd -`, a pattern that fixes six or more positions is refused and a looser one such as `*` is not; a brace pattern is measured per spelling, so `{g,u,a,r,d,-}*` (each spelling as loose as `g*`) is not refused. A copy, move, link or install whose destination is inside that directory is refused whatever its source is called (an opt-out file cannot be planted by a copy). A command that is only a redirection
   (`> ~/.config/devenv/guard-disabled`, `exec 3> file`) counts as a write. Removing the setting file turns a `deny` into
   the default `allow`, so the setting is accident prevention here, not containment. A
   function name quoted in text (`echo 'foo()'`) is read as a function definition and exempts
@@ -743,9 +753,12 @@ the suite fails the day one starts to be denied. The families:
   directory (`./t*/devenv-guard-ctl`), as a glob in command position or in a string runner's
   command, and as a glob given to an interpreter, a runner or a copier. Only the part of a pattern
   before a script extension counts, so `*.ts` is not a tool name; a pattern given to a runner or
-  copier needs three literal characters, and one given to any other program needs eight (three
-  under a `tools` directory), so a loose pattern is not a call. A pattern such as `guard-*` given
-  to `npx` or `cp` is refused, because it could name a tool; name the files in full.
+  copier needs to fix three positions, and one given to any other program needs eight (either
+  needs only two under a `tools` directory), so a loose pattern (`guard*`, `[Acme.Unlisted]*`) is
+  not a call. Here a `?` fixes a position too, so an all-`?` pattern as long as a tool's name
+  (`tools/???????????????? --disable`) is refused. A pattern such as `guard-*` given
+  to `npx` or `cp` is refused, because it could name a tool; name the files in full. That
+  refusal also names the pattern that matched.
 - **Prohibited paths and the reader allowlist.** The agent holds root in this container
   (passwordless `sudo`, the `docker` group), so the guard stops accidents and obvious attempts,
   not a session that is set on getting round it. Within that contract one rule replaces the

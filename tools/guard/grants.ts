@@ -106,10 +106,25 @@ export function globRegExp(pattern: string): RegExp | null {
   }
 }
 
-/** True when a glob pattern could expand to the grants file's name. A pattern with fewer than eight literal
- *  characters (`*`, `g*`) is too loose to say anything about and is not counted. */
+/** How specific a shell glob pattern is: the positions it fixes. A literal character fixes one, and so does a whole bracket
+ *  expression (`[gG]`, `[WorkInProgress.Services]`), which matches a single character whatever it lists; `*` and a backslash
+ *  fix none. A `?` fixes none unless `countQuestionMarks` is set, for a rule that counts it as one (a character must be
+ *  there). The pattern is read exactly as `globRegExp` reads it, so a `[` with no closing `]` is a literal. */
+export function globPositions(pattern: string, { countQuestionMarks = false }: { countQuestionMarks?: boolean } = {}): number {
+  let positions = 0;
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i] as string;
+    if (c === "*" || c === "\\" || (c === "?" && !countQuestionMarks)) continue;
+    if (c === "[" && pattern.indexOf("]", i + 2) !== -1) i = pattern.indexOf("]", i + 2);
+    positions++;
+  }
+  return positions;
+}
+
+/** True when a glob pattern could expand to the grants file's name. A pattern that fixes fewer than eight positions
+ *  (`*`, `g*`, `[Contoso.Billing]*`) is too loose to say anything about and is not counted. */
 function globCouldNameGrantFile(pattern: string): boolean {
-  if (!/[?*[]/.test(pattern) || pattern.replace(/[?*[\]\\]/g, "").length < 8) return false;
+  if (!/[?*[]/.test(pattern) || globPositions(pattern) < 8) return false;
   const re = globRegExp(pattern);
   return re !== null && GRANT_FILE_NAMES.some((n) => re.test(n));
 }
@@ -117,8 +132,14 @@ function globCouldNameGrantFile(pattern: string): boolean {
 /** True when text mentions the grants file (or its write-in-progress file) anywhere in it, by name or
  *  by a glob in one of its path segments that could expand to it. */
 export function mentionsGrantFile(text: string): boolean {
-  if (text.includes("guard-grants.json")) return true;
-  return text.split(/[/=\s'":,;]+/).some(globCouldNameGrantFile);
+  return grantFileMention(text) !== null;
+}
+
+/** The piece of text that mentions the grants file: the word holding its name, or the path segment whose glob could
+ *  expand to it; null when the text does not mention it. A long program string yields only the piece that matched. */
+export function grantFileMention(text: string): string | null {
+  if (text.includes("guard-grants.json")) return text.split(/[\s'";,]+/).find((w) => w.includes("guard-grants.json")) ?? "guard-grants.json";
+  return text.split(/[/=\s'":,;]+/).find(globCouldNameGrantFile) ?? null;
 }
 
 function grantProblem(g: unknown, now: number): string | null {

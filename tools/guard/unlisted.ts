@@ -25,7 +25,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, posix } from "node:path";
-import { globRegExp } from "./grants.ts";
+import { globPositions, globRegExp } from "./grants.ts";
 import type { Invocation } from "./parse.ts";
 
 export type UnlistedMode = "allow" | "deny";
@@ -178,8 +178,10 @@ function segmentMayNameStateFile(segment: string, maybeOnly = false): boolean {
   const candidates = expandBraces(segment, budget);
   // A pattern too large to expand cannot be shown not to name a state file, so it is treated as naming one.
   if (budget.over) return true;
-  if (maybeOnly && segment.replace(/[?*[\]{}]/g, "").length < 6) return false;
   return candidates.some((candidate) => {
+    // When the working directory only may be the state directory, a pattern fixing fewer than six positions (`*`, `[Acme]*`)
+    // is too loose to say anything about.
+    if (maybeOnly && globPositions(candidate) < 6) return false;
     if (GUARD_STATE_FILES.includes(candidate)) return segment !== candidate;
     if (!/[?*[]/.test(candidate)) return false;
     const re = globRegExp(candidate);
