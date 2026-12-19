@@ -147,6 +147,11 @@ export DOTNET_CLI_TELEMETRY_OPTOUT=1
 # \`dotnet test\`) on stdout: on an interactive terminal it is otherwise dropped.
 export MSBUILDENSURESTDOUTFORTASKPROCESSES=1
 
+# Time a .NET test host gets to exit, in milliseconds. The default of about 100
+# is too short when an exit handler is slow (stopping a test container, for
+# example): coverlet then never saves its hits and coverage silently reads 0%.
+export VSTEST_TESTHOST_SHUTDOWN_TIMEOUT=60000
+
 # Core paths
 export DEVENV_ROOT="${root}"
 export devenv="${root}"

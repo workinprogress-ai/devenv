@@ -67,6 +67,11 @@ describe("env-vars step", () => {
     );
   });
 
+  it("exports VSTEST_TESTHOST_SHUTDOWN_TIMEOUT=60000", () => {
+    expect(runStep().status).toBe(0);
+    expect(sourced("VSTEST_TESTHOST_SHUTDOWN_TIMEOUT")).toBe("60000");
+  });
+
   it("opts out of .NET CLI telemetry so dotnet startup never waits on it", () => {
     expect(runStep().status).toBe(0);
     expect(sourced("DOTNET_CLI_TELEMETRY_OPTOUT")).toBe("1");
