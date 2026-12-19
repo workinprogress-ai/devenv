@@ -94,7 +94,8 @@ ${usageCommonFlags({ noDryRun: true, noDevenv: true })}
                                 checklist, then promote them as --pick does
                                 (needs a terminal; not with --pick)
     --fix                       Repair a promotion that stops on a conflict or on
-                                differing results (needs a terminal; not with
+                                differing results, rewriting and pushing the source
+                                branch after asking (needs a terminal; not with
                                 --push, --pick or --select)
 
 Exit codes: ${EXIT_MISUSE} bad input (including a commit that cannot be promoted);

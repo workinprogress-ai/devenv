@@ -218,7 +218,7 @@ commands:
   - name: devenv-channel-promote
     tier: prohibited
     summary: "Advance one devenv release channel to another, fast-forward only."
-    note: advance one release channel to another fast-forward-only; plan by default, --push performs it
+    note: advance one release channel to another, the destination fast-forwarding only; plan by default, --push and --fix change origin
   - name: git-prune-branches
     tier: destructive
     summary: "Delete local branches whose upstream is gone."
