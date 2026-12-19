@@ -152,6 +152,14 @@ export MSBUILDENSURESTDOUTFORTASKPROCESSES=1
 # example): coverlet then never saves its hits and coverage silently reads 0%.
 export VSTEST_TESTHOST_SHUTDOWN_TIMEOUT=60000
 
+# No .NET build process outlives its build: reused MSBuild workers and the
+# compiler, Razor and MSBuild servers hold on to files, memory and old state.
+# Builds are slower for it. MSBuild reads the two Use* names as properties.
+export MSBUILDDISABLENODEREUSE=1
+export UseSharedCompilation=false
+export UseRazorBuildServer=false
+export DOTNET_CLI_USE_MSBUILD_SERVER=false
+
 # Core paths
 export DEVENV_ROOT="${root}"
 export devenv="${root}"
