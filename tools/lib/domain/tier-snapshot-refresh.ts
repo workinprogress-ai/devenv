@@ -5,7 +5,7 @@
 // Best effort by design, and importing nothing from the descriptor reader: the tools that call it
 // (repo-get, repo-create, repo-update-all, git-update) also run where the workspace's packages are
 // not installed yet, so they must never depend on them. The generator runs as a child process
-// instead; if it cannot run, the failure is reported and the calling tool carries on, because a
+// instead, its stderr passed through so a wait for the writer lock is visible; if it cannot run, the failure is reported and the calling tool carries on, because a
 // stale snapshot is found by its digest and fixed by the generator's `--write`.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -20,10 +20,10 @@ const FIX = "node tools/internal/devenv-generate-descriptor-outputs.ts --write";
 export function refreshTierSnapshot(): void {
   if (process.env["DEVENV_NO_SNAPSHOT_REFRESH"] === "1") return;
   if (!existsSync(GENERATOR)) return;
-  const r = spawnSync(process.execPath, [GENERATOR, "--write", "--only", "tier-snapshot"], { encoding: "utf8" });
+  const r = spawnSync(process.execPath, [GENERATOR, "--write", "--only", "tier-snapshot"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
   if (r.status !== 0) {
-    const why = (r.stderr ?? "").split("\n").find((l) => l.trim() !== "") ?? `exit ${String(r.status)}`;
-    console.error(`tier snapshot not refreshed (${why.trim()}); run: ${FIX}`);
+    // The generator's own messages have already reached the terminal.
+    console.error(`tier snapshot not refreshed (${r.error?.message ?? `exit ${String(r.status)}`}); run: ${FIX}`);
   } else if ((r.stdout ?? "").includes("wrote tier-snapshot")) {
     console.error("tier snapshot refreshed");
   }

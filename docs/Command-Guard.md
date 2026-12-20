@@ -868,7 +868,8 @@ it is friction against accidents, not a barrier.
   command. A container start clears a stuck writer lock and locks the trees again.
 - **Writers take turns.** An atomic directory under `.runtime/guard-lock` is the writer lock. A writer
   that cannot take it within about 130 seconds fails without running its command. A dead holder is
-  never taken over automatically; `lock --force` clears it, and a container start does too.
+  never taken over automatically; `lock --force` clears it, and a container start does too. A writer
+  still waiting after two seconds says who holds the lock, and names that repair if the holder is gone.
 - **What the agent may not do.** Run the lock tool, mention it, or make a locked path writable with
   `chmod`, `chattr` or `setfacl` (including through `sudo`, `find -exec`, `xargs`, `timeout` and the
   other wrappers). The guard refuses those spellings. `xargs` is refused whole for any

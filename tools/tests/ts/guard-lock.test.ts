@@ -17,6 +17,8 @@ import {
   stateDir,
   takeWriterLock,
   takeWriterLockSync,
+  NOTICE_AFTER_MS,
+  POLL_MS,
   targetsToolbox,
   treeStatus,
   writablePaths,
@@ -331,6 +333,34 @@ describe("start-up and the user's commands", () => {
     userUnlock(root, io(1));
     expect(treeStatus(root).every((t) => t.state === "unlocked")).toBe(true);
     releaseWriterLock(root);
+  });
+});
+
+describe("announcing a wait", () => {
+  const held = async (holderAlive: boolean, sync: boolean): Promise<string[]> => {
+    await takeWriterLock(root, io(5), 0);
+    const said: string[] = [];
+    const waiter = { ...io(6, holderAlive ? [5, 6] : [6]), notice: (m: string) => said.push(m) };
+    if (sync) takeWriterLockSync(root, waiter, NOTICE_AFTER_MS + 2 * POLL_MS);
+    else await takeWriterLock(root, waiter, NOTICE_AFTER_MS * 3);
+    return said;
+  };
+
+  it.each([false, true])("says once who holds the lock (sync: %s)", async (sync) => {
+    expect(await held(true, sync)).toEqual([expect.stringMatching(/^waiting for the toolbox lock \(held by pid 5\), up to \d+ s$/)]);
+  });
+
+  it("names the repair when the holder is gone", async () => {
+    const said = await held(false, false);
+    expect(said).toEqual([expect.stringContaining("(held by pid 5 (not running))")]);
+    expect(said[0]).toContain("devenv-guard-lock lock --force");
+  });
+
+  it("stays silent for a short wait", async () => {
+    await takeWriterLock(root, io(5), 0);
+    const said: string[] = [];
+    await takeWriterLock(root, { ...io(6, [5, 6]), notice: (m: string) => said.push(m) }, NOTICE_AFTER_MS);
+    expect(said).toEqual([]);
   });
 });
 

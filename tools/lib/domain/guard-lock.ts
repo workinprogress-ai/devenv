@@ -19,6 +19,8 @@ export const EXIT_RELOCK_INCOMPLETE = 70;
 export const POLL_MS = 200;
 export const WRITER_WAIT_MS = 130_000;
 export const STARTUP_WAIT_MS = 60_000;
+/** A wait this long is announced; ordinary contention ends sooner and stays silent. */
+export const NOTICE_AFTER_MS = 2_000;
 /** How long a lock directory may stand with no holder file before it is treated as abandoned. */
 const ABANDONED_LOCK_MS = 5_000;
 
@@ -218,12 +220,15 @@ export interface LockIo {
   now(): number;
   sleep(ms: number): Promise<void>;
   alive(pid: number): boolean;
+  /** Tells the user a wait is under way. */
+  notice?(message: string): void;
 }
 
 export function realLockIo(): LockIo {
   return {
     pid: process.pid,
     env: process.env,
+    notice: (message) => console.error(message),
     now: () => Math.floor(Date.now() / 1000),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     alive(pid) {
@@ -266,6 +271,7 @@ export async function takeWriterLock(root: string, io: LockIo, boundMs: number):
     const attempt = attemptTake(root, io);
     if (attempt.kind !== "held") return attempt;
     if (waited >= boundMs) return { kind: "busy", message: heldMessage(root, io, boundMs) };
+    announceWait(root, io, waited, boundMs);
     await io.sleep(POLL_MS);
     waited += POLL_MS;
   }
@@ -278,6 +284,7 @@ export function takeWriterLockSync(root: string, io: LockIo, boundMs: number): T
     const attempt = attemptTake(root, io);
     if (attempt.kind !== "held") return attempt;
     if (waited >= boundMs) return { kind: "busy", message: heldMessage(root, io, boundMs) };
+    announceWait(root, io, waited, boundMs);
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, POLL_MS);
     waited += POLL_MS;
   }
@@ -319,11 +326,25 @@ function removeAbandonedLockDir(root: string): void {
   }
 }
 
-function heldMessage(root: string, io: LockIo, boundMs: number): string {
+function holderOf(root: string, io: LockIo): { who: string; hint: string } {
   const held = readHolder(root);
-  const who = held === null ? "no holder is recorded" : `held by pid ${held.pid}${io.alive(held.pid) ? "" : " (not running)"}`;
-  const hint = held !== null && !io.alive(held.pid) ? "; its holder is gone: run devenv-guard-lock lock --force yourself" : "";
+  const gone = held !== null && !io.alive(held.pid);
+  return {
+    who: held === null ? "no holder is recorded" : `held by pid ${held.pid}${gone ? " (not running)" : ""}`,
+    hint: gone ? "; its holder is gone: run devenv-guard-lock lock --force yourself" : "",
+  };
+}
+
+function heldMessage(root: string, io: LockIo, boundMs: number): string {
+  const { who, hint } = holderOf(root, io);
   return `another writer holds the toolbox lock (${who}) after ${Math.round(boundMs / 1000)} s${hint}`;
+}
+
+/** Said once per wait, so a long one is not mistaken for a hang. */
+function announceWait(root: string, io: LockIo, waited: number, boundMs: number): void {
+  if (waited !== NOTICE_AFTER_MS) return;
+  const { who, hint } = holderOf(root, io);
+  io.notice?.(`waiting for the toolbox lock (${who}), up to ${Math.round(boundMs / 1000)} s${hint}`);
 }
 
 /** Remove the writer lock. With a token, only when that token still holds it: a writer whose lock was cleared and retaken by
