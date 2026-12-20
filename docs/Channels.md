@@ -103,6 +103,8 @@ devenv-channel-promote beta master --push   # release: beta becomes master
 
 A promotion never merges and never rewrites the destination, so a tag on the destination is never orphaned. If the destination has commits the source lacks (someone landed a hotfix directly), the tool [reconciles](#reconcile-plan) the two: it replays the source on top of the destination and rewrites the source branch. Users on the destination channel receive the change via `devenv-update` — including the `Devenv-Action` trailer scan, so a `bootstrap`/`recreate` trailer on the promoted commits fires for everyone updating (which is exactly why promotion, not direct landing, is the channel discipline).
 
+Run the tool from a clone of devenv, such as one under `repos/`. In the running devenv (`DEVENV_ROOT`), or a folder or worktree of it, it refuses in every mode before fetching anything.
+
 See [Additional Tooling](./Additional-Tooling.md) for the tool's full contract.
 
 ### Promoting single commits

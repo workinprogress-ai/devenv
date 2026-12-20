@@ -166,6 +166,20 @@ describe("devenv-channel-promote", () => {
     expect(originTip("channels/beta")).toBe(originTip("channels/canary"));
   });
 
+  it.each(["", ".git", "sub"])("refuses in the running devenv before fetching (from '%s')", (inside) => {
+    mkdirSync(join(CLONE, "sub"), { recursive: true });
+    advanceOnOrigin("channels/canary", "newer");
+    const seen = git(["rev-parse", "origin/channels/canary"], CLONE).out;
+    const r = spawnSync("node", [SCRIPT, "canary", "beta", "--push"], {
+      cwd: join(CLONE, inside),
+      encoding: "utf8",
+      env: { ...ENV(), DEVENV_ROOT: CLONE },
+    });
+    expect(r.status).toBe(2);
+    expect(r.stdout + r.stderr).toContain("this is the running devenv");
+    expect(git(["rev-parse", "origin/channels/canary"], CLONE).out).toBe(seen);
+  });
+
   it("equal tips: reports nothing to promote, exit 0", () => {
     const r = runTool(["canary", "canary"]);
     expect(r.status).toBe(2);

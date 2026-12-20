@@ -21,6 +21,10 @@ import { changeIdGenerate } from "../lib/core/change-id.ts";
 import { EXIT_API_FAILURE, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { confirm, isInteractive, multiSelect, select as choose, text } from "../lib/ui/prompts.ts";
 import { constants } from "node:os";
+import { existsSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { selfRoot } from "../lib/core/self-root.ts";
+import { enclosingToolboxRoot } from "../lib/domain/guard-lock-set.ts";
 import {
   ReplayInterrupted,
   buildBothWays,
@@ -82,6 +86,9 @@ Default: print the plan (with a trial replay when reconciling), change nothing.
 with the source leased to the tip the plan was made from, so it needs permission
 to force-push the source branch. The working tree and the checked-out branch are
 never touched: users on a channel update afterwards via devenv-update.
+
+Run it in a clone of devenv, such as one under repos/; in the running devenv it
+refuses.
 
 Channels: master (released), beta (channels/beta), canary (channels/canary).
 
@@ -621,6 +628,20 @@ async function reconcile(source: Channel, destination: Channel, sourceTip: strin
   }
 }
 
+// The running devenv is its own clone of this repository, and everything here
+// writes to the repository it runs in, the fetch included. Its .git is compared
+// so that subfolders and linked worktrees count too.
+function refuseInRunningDevenv(): void {
+  const own = selfRoot(import.meta.url);
+  const running = process.env["DEVENV_ROOT"] || (enclosingToolboxRoot(own, { exists: existsSync }) ?? own);
+  const here = gitCheck(null, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  // Outside a repository, or with no .git at the root, there is nothing to protect.
+  if (!here.ok || !existsSync(join(running, ".git"))) return;
+  if (realpathSync(here.out.trim()) !== realpathSync(join(running, ".git"))) return;
+  logError(`this is the running devenv (${running}); nothing was changed. Run this from a clone of it, such as one under ${join(running, "repos")}.`);
+  process.exit(EXIT_MISUSE);
+}
+
 async function main(): Promise<void> {
   const { source, destination, push, pick, select, fix } = parseArgs();
 
@@ -640,6 +661,8 @@ async function main(): Promise<void> {
 
   if (select && !isInteractive()) misuse("--select needs a terminal; use --pick <commits> instead");
   if (fix && !isInteractive()) misuse("--fix needs a terminal: it asks before changing anything");
+
+  refuseInRunningDevenv();
 
   // Fetch first: the decision must be made against the remote's current tips,
   // not stale remote-tracking refs.
