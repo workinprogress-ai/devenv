@@ -76,6 +76,10 @@ describe("devenv-guard-grant: what may be granted", () => {
     expect(refusalFor("kubectl get")).toMatch(/not prohibited|not a declared form/);
   });
 
+  it("refuses a restricted command and names the skill that licenses it", () => {
+    expect(refusalFor("repo-commit")).toMatch(/not prohibited \(it resolves to restricted\).*devenv-commit/);
+  });
+
   it("opens one declared flag of a command, and only that flag", () => {
     expect(refusalFor("pr-merge --self-approve")).toBeNull();
     expect(refusalFor("lint-skills --reset-always-on")).toBeNull();

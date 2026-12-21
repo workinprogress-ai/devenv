@@ -211,8 +211,8 @@ export function formsProblem(forms: unknown, entryTier: CommandTier, layer: Reso
     if (license !== undefined && (!Array.isArray(license) || !license.every((x) => typeof x === "string"))) {
       return `${label} has a restricted-to that is not a list of strings`;
     }
-    if (o["tier"] === "restricted" && (!Array.isArray(license) || license.length === 0)) {
-      return `${label} is restricted without a restricted-to license, and a license-less restricted is a prohibited form`;
+    if (Array.isArray(license) && license.length === 0) {
+      return `${label} has an empty restricted-to: name the licensed skills, or leave it out when no skill is licensed`;
     }
     if (license !== undefined && o["tier"] !== "restricted") return `${label} has a restricted-to, which belongs on restricted forms only`;
   }

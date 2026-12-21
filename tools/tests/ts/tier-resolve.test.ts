@@ -215,6 +215,13 @@ describe("tier-resolve: per-form tiers", () => {
     expect(answer(["--subscription", "s", "pipelines", "list"])).toMatchObject({ tier: "prohibited", matchedForm: "pipelines" });
   });
 
+  it("a restricted entry that names no skill is valid and resolves without a license", () => {
+    expect(formsProblem([{ form: "a", tier: "restricted" }], "mutating")).toBeNull();
+    const r = resolveEntry("c", { tier: "restricted" }, "builtin", []);
+    expect(r.tier).toBe("restricted");
+    expect(r.license).toBeUndefined();
+  });
+
   it("restricted and destructive entries ignore forms, as they never demote", () => {
     const forms = [{ form: "x", tier: "read-only" as const }];
     expect(resolveEntry("d", { tier: "destructive", forms }, "org", ["x"]).tier).toBe("destructive");
@@ -287,8 +294,7 @@ describe("tier-resolve: formsProblem", () => {
       [[{ tier: "prohibited" }], "mutating", /needs a 'form' string/],
       [[{ form: "a" }], "mutating", /the form 'a' has no tier/],
       [[{ form: "a", tier: "loud" }], "mutating", /tier 'loud'/],
-      [[{ form: "a", tier: "restricted" }], "mutating", /restricted without a restricted-to license/],
-      [[{ form: "a", tier: "restricted", "restricted-to": [] }], "mutating", /restricted without a restricted-to license/],
+      [[{ form: "a", tier: "restricted", "restricted-to": [] }], "mutating", /empty restricted-to/],
       [[{ form: "a", tier: "restricted", "restricted-to": [1] }], "mutating", /restricted-to that is not a list of strings/],
       [[{ form: "a", tier: "read-only", "restricted-to": ["s"] }], "mutating", /restricted-to, which belongs on restricted forms only/],
       [[{ form: "a", tier: "prohibited", extra: 1 }], "mutating", /unknown key 'extra'/],

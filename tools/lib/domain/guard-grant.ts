@@ -97,6 +97,14 @@ export function refusalFor(unit: string, unlistedMode: UnlistedMode = "allow"): 
     }
     return `'${name}' is not declared in the command descriptors, so there is nothing to open.`;
   }
+  if (answer.tier === "restricted") {
+    const skills = answer.license ?? [];
+    const how =
+      skills.length > 0
+        ? `run it from ${skills.join(", ")}, or have the session's user permit it`
+        : "no skill is licensed, so a skill asks the session's user to permit it";
+    return `'${unit}' is not prohibited (it resolves to restricted), so there is nothing to open: the guard allows it, and the license is the skill's own check — ${how}.`;
+  }
   if (answer.tier !== "prohibited") {
     return `'${unit}' is not prohibited (it resolves to ${answer.tier}), so there is nothing to open.`;
   }

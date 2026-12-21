@@ -46,8 +46,8 @@ describe("tier-snapshot: an invalid descriptor entry", () => {
   });
 
   it("refuses to build for an invalid entry of a name no lower layer declares", () => {
-    org("commands:\n  - { name: acme-only, tier: restricted }\n");
-    expect(() => generatedTierSnapshot(empty)).toThrow(/the org entry 'acme-only'.*restricted requires/);
+    org("commands:\n  - { name: acme-only, tier: restricted, restricted-to: [] }\n");
+    expect(() => generatedTierSnapshot(empty)).toThrow(/the org entry 'acme-only'.*restricted-to is empty/);
   });
 
   it("names every invalid entry, not only the first", () => {

@@ -387,9 +387,10 @@ answer *what the call does*: `read-only` (no side effects outside the
 caller's environment), `mutating` (changes world state), `destructive`
 (deletes or overwrites state; explicit confirmation required).
 `restricted` answers *who may call*: only sessions of the named skills
-(the required `restricted-to:` license — a fine command, a gated caller;
-a license-less restricted is schema-invalid, that command belongs at
-prohibited). `prohibited` answers *whether the command is available at
+(the `restricted-to:` license — a fine command, a gated caller; a
+restricted entry that names no skill is licensed to none, so every skill
+asks the user's permission first; an empty list is schema-invalid).
+`prohibited` answers *whether the command is available at
 all*, and its optional `route:` names the sanctioned substitute for the
 job — "X is closed, the job is doable via Y"; the routed command may
 itself be restricted (the substitution chain: raw `git` commit forms →

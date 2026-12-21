@@ -186,15 +186,12 @@ describe("repo-manifests reader", () => {
     expect(manifestTierResolution("tierless", [], scratch)).toBeNull();
   });
 
-  it("rejects a restricted executable without a license (command-vs-caller)", () => {
-    const dir = join(scratch, "tool.nolicense", ".devenv");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      join(dir, "manifest.yaml"),
-      "name: tool.nolicense\nexecutables:\n  - name: unlicensed\n    tier: restricted\n",
-    );
-    expect(readRepoManifest("tool.nolicense", scratch)).toBeNull();
-    expect(manifestTierResolution("unlicensed", [], scratch)).toBeNull();
+  it("accepts a restricted executable that names no skill, and rejects an empty license", () => {
+    writeManifest(scratch, "tool.nolicense", "name: tool.nolicense\nexecutables:\n  - name: unlicensed\n    tier: restricted\n");
+    expect(manifestTierResolution("unlicensed", [], scratch)?.tier).toBe("restricted");
+    expect(manifestTierResolution("unlicensed", [], scratch)?.license).toBeUndefined();
+    writeManifest(scratch, "tool.emptylicense", "name: tool.emptylicense\nexecutables:\n  - name: emptylic\n    tier: restricted\n    restricted-to: []\n");
+    expect(readRepoManifest("tool.emptylicense", scratch)).toBeNull();
   });
 
   it("rejects route on a non-prohibited executable (command-vs-caller)", () => {

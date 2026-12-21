@@ -143,9 +143,10 @@ export function readRepoManifest(repoDir: string, reposRootDir?: string): RepoMa
       return null;
     }
     // Command-vs-caller rules, same as the devenv layer: a restricted
-    // executable requires its license; route belongs on prohibited only.
-    if (e.tier === "restricted" && (!Array.isArray(e["restricted-to"]) || (e["restricted-to"] ?? []).length === 0)) {
-      warnInvalid(path, `executable '${e.name}' is restricted without a restricted-to license — declare the license or use prohibited`);
+    // executable's license may be left out (no skill licensed) but never empty;
+    // route belongs on prohibited only.
+    if (e.tier === "restricted" && Array.isArray(e["restricted-to"]) && e["restricted-to"].length === 0) {
+      warnInvalid(path, `executable '${e.name}' has an empty restricted-to — name the licensed skills, or leave it out when no skill is licensed`);
       return null;
     }
     if (e.tier !== "prohibited" && e.route !== undefined) {
@@ -188,13 +189,13 @@ export function readRepoManifest(repoDir: string, reposRootDir?: string): RepoMa
           return null;
         }
         // Subcommand entries carry the same command-vs-caller rules as
-        // whole executables: a restricted subcommand requires its license
-        // (a license-less restricted is a prohibited verb), and route
-        // belongs on prohibited only.
+        // whole executables: a restricted subcommand's license may be left
+        // out (no skill licensed) but never empty, and route belongs on
+        // prohibited only.
         const scRestrictedTo = (sc as { "restricted-to"?: string[] })["restricted-to"];
         const scRoute = (sc as { route?: string }).route;
-        if (sc.tier === "restricted" && (!Array.isArray(scRestrictedTo) || scRestrictedTo.length === 0)) {
-          warnInvalid(path, `executable '${e.name}' subcommand '${sc.name}' is restricted without a restricted-to license — declare the license or use prohibited`);
+        if (sc.tier === "restricted" && Array.isArray(scRestrictedTo) && scRestrictedTo.length === 0) {
+          warnInvalid(path, `executable '${e.name}' subcommand '${sc.name}' has an empty restricted-to — name the licensed skills, or leave it out when no skill is licensed`);
           return null;
         }
         if (sc.tier !== "prohibited" && scRoute !== undefined) {

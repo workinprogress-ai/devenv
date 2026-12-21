@@ -29,8 +29,9 @@ export const COMMAND_TIERS: readonly CommandTier[] = [
 
 /** The command-vs-caller model: each tier word answers exactly one question.
  *  The three base tiers answer WHAT the call does; `restricted` answers WHO
- *  may call (a named-skill license, required: a license-less restricted is
- *  schema-invalid — that command belongs at prohibited); `prohibited` answers
+ *  may call (a named-skill license; a restricted entry that names no skill is
+ *  licensed to none, so every skill asks the user's permission first);
+ *  `prohibited` answers
  *  WHETHER the command is available at all, and its optional `route:` names
  *  the substitute when the job is still doable (no route = no agent path,
  *  hand to a human; the routed command may itself be restricted — the
@@ -244,8 +245,8 @@ const isStringList = (v: unknown): boolean =>
  * failure (DescriptorReaderError), so the caller never gets a
  * silently-wrong or silently-weaker tier.
  *  - `tier` must be a word of the shared vocabulary.
- *  - `restricted` requires a non-empty `restricted-to` license (a
- *    license-less restricted is really a prohibited command).
+ *  - `restricted-to` is optional on a restricted entry (absent: no skill is
+ *    licensed, every skill asks the user); when present it is a non-empty list.
  *  - `route`/`restricted-to` on a tier they don't belong to is a modeling
  *    mistake, not a hint.
  *  - `read-only-forms` only demotes a mutating ceiling.
@@ -270,8 +271,8 @@ function descriptorProblem(d: CommandDescriptor): string | null {
     if (d.tier === "read-only") return "bare-call: mutating contradicts a read-only tier";
   }
   if (d.tier === "restricted") {
-    if (!Array.isArray(d["restricted-to"]) || (d["restricted-to"] ?? []).length === 0) {
-      return "restricted requires a non-empty restricted-to license — a license-less restricted is a prohibited command";
+    if (d["restricted-to"] !== undefined && d["restricted-to"].length === 0) {
+      return "restricted-to is empty: name the licensed skills, or leave it out when no skill is licensed";
     }
     if (d.route !== undefined) return "route belongs on prohibited, not restricted";
   }

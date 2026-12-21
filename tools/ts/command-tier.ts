@@ -162,9 +162,11 @@ try {
   const extra =
     resolution.license !== undefined
       ? `\t${resolution.tier} → licensed: ${resolution.license.join(", ")}`
-      : resolution.route !== undefined
-        ? `\t${resolution.tier} → route: ${resolution.route}`
-        : "";
+      : resolution.tier === "restricted"
+        ? `\t${resolution.tier} → licensed: none (every skill asks the user's permission)`
+        : resolution.route !== undefined
+          ? `\t${resolution.tier} → route: ${resolution.route}`
+          : "";
   const egress = resolution.egress === true ? "\tegress" : "";
   // A refusal also says which declared form refused it and whether a grant may open it.
   const refusal =

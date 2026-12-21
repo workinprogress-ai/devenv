@@ -138,16 +138,11 @@ describe("effective tier (ceiling rule)", () => {
     expect(effectiveTier("git-wip", ["some-args"])).toBe("prohibited");
   });
 
-  it("command-vs-caller: restricted requires a license; route belongs on prohibited", () => {
-    // A restricted entry without restricted-to is schema-invalid: the
-    // entry is skipped (unknown), never silently re-read as anything.
-    const restrictedNoLicense = (d: { name: string; tier: string }): boolean => {
-      return d.tier === "restricted" && !Array.isArray((d as { "restricted-to"?: string[] })["restricted-to"]);
-    };
+  it("command-vs-caller: a restricted license may be left out but never empty; route belongs on prohibited", () => {
     // The shipped file's entries all satisfy the model (the reader's
     // isValidDescriptor enforces it; the audit asserts the invariant).
     for (const d of allCommandDescriptors()) {
-      expect(restrictedNoLicense(d as unknown as { name: string; tier: string }), `${d.name} restricted without license`).toBe(false);
+      expect(d["restricted-to"]?.length, `${d.name} has an empty license`).not.toBe(0);
       if (d.tier !== "prohibited" && d.tier !== "restricted") {
         expect(d.route, `${d.name} route on wrong tier`).toBeUndefined();
         expect(d["restricted-to"], `${d.name} license on wrong tier`).toBeUndefined();
@@ -614,6 +609,7 @@ commands:
 commands:
   - name: unlicensed
     tier: restricted
+    restricted-to: []
   - name: misrouted
     tier: read-only
     route: "x"

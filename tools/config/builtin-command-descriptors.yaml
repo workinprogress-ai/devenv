@@ -16,10 +16,11 @@
 #   read-only    — what: no side effects outside the caller's environment
 #   mutating     — what: changes world state (repo content, tracker, …)
 #   destructive  — what: deletes or overwrites state; confirmation required
-#   restricted   — WHO: only named skills' sessions may invoke (requires a
-#                  non-empty restricted-to license — a fine command, a
-#                  gated caller; a license-less restricted is a prohibited
-#                  command and is schema-invalid here)
+#   restricted   — WHO: only named skills' sessions may invoke (the
+#                  restricted-to license — a fine command, a gated caller;
+#                  when it is left out no skill is licensed, so every skill
+#                  asks the user's permission first; an empty list is
+#                  schema-invalid)
 #   prohibited   — WHETHER AT ALL: closed to raw agent judgment. Optional
 #                  route: names the sanctioned substitute for the JOB —
 #                  "X is closed, the job is doable via Y"; the routed
