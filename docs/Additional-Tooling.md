@@ -3247,7 +3247,9 @@ clusters. For the local-cluster workflow — tooling, host prerequisites
 
 ### `docker-compose-dependencies.yml`
 
-Per-repo Compose file (when a repo ships one at its root) for running development dependencies — databases, message queues, and similar services alongside the dev container. Not a devenv-managed file: each repo owns its own. `container-*` tools target the devenv container itself, not these dependency stacks.
+`tools/other/docker-compose-dependencies.yml` runs the shared development dependencies (Redis, MongoDB, NATS) and is what [`debug-dependencies-up`](#debug-dependencies-up) and `debug-dependencies-down` use. `container-*` tools target the devenv container itself, not this stack.
+
+MongoDB runs as a one-member replica set named `rs0` on port 27017, because transactions require a replica set. The container's health check initiates the set on first start, including over an existing standalone data directory, whose data is kept. The member address is `localhost:27017`, so `mongodb://localhost` keeps working for clients that use the published port; a client that reaches the container under another host name has to connect with `directConnection=true`.
 
 ## Internal machinery scripts (`tools/internal/`)
 

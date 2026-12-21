@@ -12,6 +12,22 @@ services:
   mongo:
     container_name: mongo
     image: docker.io/library/mongo:8.2.7
+    # A one-member replica set: transactions and the document libraries require one.
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    # Initiates the set on first start, also over a data directory that was used standalone.
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - >-
+          try { rs.status() } catch (e) { if (e.codeName !== 'NotYetInitialized') throw e;
+          rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'localhost:27017' }] }) }
+          if (!db.hello().isWritablePrimary) quit(1)
+      interval: 5s
+      timeout: 10s
+      retries: 12
     volumes:
       - ${DATA_FOLDER}/${ENV_NAME}/mongodb:/data/db:rw
     ports:
