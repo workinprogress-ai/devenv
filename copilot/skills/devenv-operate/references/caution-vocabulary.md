@@ -13,7 +13,7 @@ Five words, each answering exactly one question:
 | `read-only` | *what* | no side effects outside the caller's environment |
 | `mutating` | *what* | changes world state (repo content, tracker, infra) |
 | `destructive` | *what* | deletes or overwrites state; confirmation required |
-| `restricted` | *who* | only named skills' sessions may invoke (the required `restricted-to:` license) |
+| `restricted` | *who* | only named skills' sessions may invoke (the `restricted-to:` license; none named = every skill asks the user's permission) |
 | `prohibited` | *whether at all* | closed to raw agent judgment; optional `route:` names the sanctioned substitute |
 
 Plus one orthogonal flag: `egress: true` marks network data flow —
@@ -61,7 +61,8 @@ import).
   whose sessions may invoke. A session in this skill checks itself
   against the license — `devenv-operate` is in the license or the command
   is not for this session. The license is data; the refusal is the
-  skill's.
+  skill's. A restricted answer with no license names no skill: every
+  session, this one included, asks the user's permission before running it.
 - **The route is the substitution, read never invented**: `prohibited`
   with a route hands the job to the routed command (which may itself be
   restricted — the substitution chain, e.g. raw `git` mutations →

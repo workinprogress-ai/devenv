@@ -324,7 +324,8 @@ The command guard refuses some commands to agents, so a task that runs one will 
 
 - **prohibited, with a route** — the task uses the route instead of the raw command; no mark.
 - **prohibited, no route, grantable** — mark the task `guard: grant` and name the command: the executor asks the user for a grant before the task and stops until it is given.
-- **prohibited, not grantable** (or **restricted** to skills that are not the executor) — mark the task `guard: user-run` and give it `owner: User`: the user runs that command and the plan continues after.
+- **prohibited, not grantable** — mark the task `guard: user-run` and give it `owner: User`: the user runs that command and the plan continues after.
+- **restricted** — not a guard denial: the guard allows it and no grant exists for it; the license (`restricted-to`) is a skill's own check. If the executor is a licensed skill, no mark: it runs the command without asking. A restricted answer that names no skill licenses none, so every executor asks. Otherwise say so in plain prose in the task (e.g. "restricted to `/devenv-operate`: ask the user's permission before running it, or hand off to that skill") or give it `owner: User`; never `guard: grant`.
 - **read-only, mutating, destructive** — no mark; the guard allows them, and the tool's own confirmation is the tool's business.
 
 The mark is a planned stop, never a way around the guard: it never suggests disabling or weakening the guard, and it asks the user for a grant only through the plan's task, not by naming how a grant is made. See the `guard:` bullet in [task-format.md](./references/task-format.md).

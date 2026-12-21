@@ -111,7 +111,8 @@ Add a `guard:` bullet when a task runs a command the command guard refuses to ag
 ```
 
 - `grant` — the command is grantable: the executor asks the user for a grant before the task and stops until the user gives it.
-- `user-run` — the command is not grantable, or is restricted to another skill: the task is the user's (`owner: User`) and the user runs the command.
+- `user-run` — the command is prohibited and not grantable: the task is the user's (`owner: User`) and the user runs the command.
+- A **restricted** command is never a `guard:` task: the guard allows it and no grant exists. Its license names the skill that may run it. A licensed executor runs it without asking; when the answer names no skill, no executor is licensed; for any other executor the task says in plain prose to ask the user's permission before running it, or to hand off to the licensed skill (or is `owner: User`).
 - A prohibited command **with a route** takes no mark: the task uses the route.
 - The mark is derived from the oracle at planning time, one `command-tier` call per command, never from a remembered list; re-resolve it if the plan is refined later.
 - The mark is a planned stop. It never suggests disabling or weakening the guard, and it never says how a grant is made.
