@@ -11,7 +11,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { toolbox } from "./lib.ts";
+import { home, toolbox } from "./lib.ts";
 import { hasForeignOwnership } from "./ownership.ts";
 import { packageFeedConfig, providerSecretToken } from "./provider-seam.ts";
 import { providerOrgGet, providerUserGet } from "../../lib/providers/provider-core.ts";
@@ -29,7 +29,7 @@ const dotnet = spawnSync("bash", ["-c", "command -v dotnet || echo /usr/bin/dotn
 // root-context install left it foreign-owned — the node-globals step's
 // pnpm/ reclaim is the precedent. A user-owned existing tree is untouched.
 {
-  const nugetState = join(process.env["HOME"] ?? "", ".local", "share", "NuGet");
+  const nugetState = join(home(), ".local", "share", "NuGet");
   mkdirSync(nugetState, { recursive: true });
   const me = spawnSync("whoami", { encoding: "utf8" }).stdout?.trim() ?? "";
   if (me !== "" && hasForeignOwnership(nugetState, me)) {

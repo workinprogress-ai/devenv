@@ -27,6 +27,8 @@ import { fileURLToPath } from "node:url";
 import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logInfo, logError } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
+import { realSetFs } from "../lib/domain/guard-lock.ts";
+import { enclosingToolboxRoot } from "../lib/domain/guard-lock-set.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 
 assertNodeFloor();
@@ -45,6 +47,16 @@ const STEP_MODULES_DIR = process.env.DEVENV_SETUP_STEPS_DIR || join(HERE, "setup
  * DEVENV_TOOLBOX_ROOT overrides it for tests and cross-checkout runs; the
  * bootstrap never sets it. */
 const toolboxRoot = process.env.DEVENV_TOOLBOX_ROOT || ROOT;
+
+/** The running environment that holds this checkout when it is a nested clone
+ * (<running>/repos/<name>) and no DEVENV_TOOLBOX_ROOT names the target; null
+ * otherwise. Provisioning writes shared home state (~/.devenvrc, ~/.bashrc, the
+ * host integrations), so a nested clone must never be the default target: the
+ * clone has no host seed files, and the last writer wins. */
+function nestedCloneHost(): string | null {
+  if ((process.env.DEVENV_TOOLBOX_ROOT ?? "") !== "") return null;
+  return enclosingToolboxRoot(realSetFs.realpath(ROOT), realSetFs);
+}
 
 /** Version pins for the install steps. Single home: .devcontainer/tool-versions.bash
  * (sourced by the shell lanes too); this constant must stay equal to its
@@ -246,6 +258,16 @@ async function main(argv: string[]): Promise<number> {
   } else {
     logError("nothing to do: pass --all or one or more step names (see --list)");
     return EXIT_MISUSE;
+  }
+
+  const host = nestedCloneHost();
+  if (host !== null) {
+    logError(
+      `refusing to provision from ${ROOT}: it is a nested clone under the running environment ${host}. ` +
+        `Provisioning rewrites shared home state (~/.devenvrc, ~/.bashrc, host integrations) and must target the running environment: ` +
+        `run setup from ${host}, or set DEVENV_TOOLBOX_ROOT to name the target explicitly.`,
+    );
+    return EXIT_GENERAL_ERROR;
   }
 
   const results: { step: string; status: string; output?: string }[] = [];

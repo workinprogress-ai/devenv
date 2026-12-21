@@ -105,6 +105,23 @@ honored only when it points at the same checkout). This means the commands
 above always exercise **this checkout**, even though the outer environment
 exports `DEVENV_ROOT` pointing at the running environment (`/workspaces/<REPO>`).
 
+## Provisioning targets the running environment
+
+`setup` writes state that every shell in the container shares: `~/.devenvrc` (whose `DEVENV_ROOT`
+fallback names the checkout it was run from), `~/.bashrc`, the host integrations under `~/.claude` and
+`~/.copilot`. A nested clone has none of the gitignored host seed files in `.setup/`, so a shell that
+falls back to the clone loses its prompt identity, prints a false rebuild warning and cannot run
+`devenv-update`. Provisioning therefore never targets a nested clone by default:
+
+- Run from a clone without `DEVENV_TOOLBOX_ROOT`, `setup` refuses, writes nothing and names the running
+  environment. Run it from the running environment instead (container start and `devenv-update` already
+  do). `setup --list` and `--help` still work from a clone.
+- `DEVENV_TOOLBOX_ROOT` is the explicit override: when it is set, `setup` does what it says. Tests use
+  it with fixture directories.
+- The `devenvrc` step also refuses any root that has no `.setup/name.txt`, so even a wrongly set
+  override cannot bake a seedless root into the shared rc.
+- A step run without `HOME` fails with `HOME-is-unset` instead of falling back to a real home directory.
+
 ## Tool entry points: stubs, not symlinks
 
 The short-name commands in `tools/` (e.g. `issue-get`, `plan-parse`) are **generated stub files**, each one line of dispatch to the TypeScript implementation:

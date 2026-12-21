@@ -11,11 +11,24 @@
 //
 // Idempotent: full rewrite each run.
 
-import { writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { toolbox, home } from "./lib.ts";
 
 const root = toolbox();
+
+// The rc bakes this root in as the DEVENV_ROOT fallback of every new shell, so a root without the
+// host seed files (a clone, a wrongly pointed DEVENV_TOOLBOX_ROOT) would break the prompt, the
+// sanity check and devenv-update in every shell that opens afterwards. Refuse before writing.
+const seedFile = join(root, ".setup", "name.txt");
+if (!existsSync(seedFile)) {
+  console.error(
+    `devenvrc: refusing to write the shared rc: ${root} has no host seed files (${seedFile} is missing). ` +
+      "Provision from the running environment, or point DEVENV_TOOLBOX_ROOT at it.",
+  );
+  process.exit(1);
+}
+
 const out = join(home(), ".devenvrc");
 mkdirSync(dirname(out), { recursive: true });
 

@@ -198,7 +198,9 @@ describe("setup --all (stubbed module chain)", () => {
   }
 
   function runWithSteps(args: string[], stepsDir: string): RunResult {
-    const r = runHarness("setup", args, { env: { DEVENV_SETUP_STEPS_DIR: stepsDir } });
+    // The toolbox root is named explicitly: without it setup refuses to run from a clone nested under a
+    // running environment, and this suite must pass wherever the checkout happens to live.
+    const r = runHarness("setup", args, { env: { DEVENV_SETUP_STEPS_DIR: stepsDir, DEVENV_TOOLBOX_ROOT: REPO_ROOT } });
     return { status: r.status, stdout: r.stdout, stderr: r.stderr, output: r.output };
   }
 

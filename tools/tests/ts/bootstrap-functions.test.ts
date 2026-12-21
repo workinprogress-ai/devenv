@@ -206,9 +206,9 @@ function makeSetupDir(tag: string): string {
   return dir;
 }
 
-function requireSetupFilesRun(setupDir: string): { status: number; out: string } {
+function requireSetupFilesRun(setupDir: string, toolboxRoot: string = tmpPath("plain-toolbox")): { status: number; out: string } {
   const fn = extractFn(BOOTSTRAP_BASH, "require_setup_files");
-  return runSnippet(`${fn}\nrequire_setup_files\n`, { setup_dir: setupDir });
+  return runSnippet(`${fn}\nrequire_setup_files\n`, { setup_dir: setupDir, toolbox_root: toolboxRoot });
 }
 
 // Run the nuget/npmrc TS step modules against a scratch HOME with the
@@ -1669,6 +1669,8 @@ describe("bootstrap: docs, helpers, robustness", () => {
   it("the generated devenvrc puts tools before repo .devenv/bin dirs and does not grow PATH when sourced twice", () => {
     const toolbox = tmpPath("tbpath");
     const homeDir = tmpPath("hmpath");
+    mkdirSync(join(toolbox, ".setup"), { recursive: true });
+    writeFileSync(join(toolbox, ".setup", "name.txt"), "Test User\n"); // the devenvrc step refuses a root without host seeds
     mkdirSync(join(toolbox, "tools"), { recursive: true });
     mkdirSync(join(toolbox, "repos", "r1", ".devenv", "bin"), { recursive: true });
     // Transition state: a repo still on the legacy scripts/ layout keeps
@@ -1697,6 +1699,8 @@ describe("bootstrap: docs, helpers, robustness", () => {
     const toolbox = tmpPath("tb-lease");
     const homeDir = tmpPath("hm-lease");
     const stubDir = tmpPath("gitstub-lease");
+    mkdirSync(join(toolbox, ".setup"), { recursive: true });
+    writeFileSync(join(toolbox, ".setup", "name.txt"), "Test User\n"); // the devenvrc step refuses a root without host seeds
     mkdirSync(join(toolbox, "tools"), { recursive: true });
     mkdirSync(homeDir, { recursive: true });
     mkdirSync(stubDir, { recursive: true });
@@ -1798,6 +1802,32 @@ describe("bootstrap: docs, helpers, robustness", () => {
     expect(r.status).not.toBe(0);
     expect(r.out).toContain("setup");
     expect(r.out).toContain("host");
+  });
+
+  it("require_setup_files: the message names the root it inspected", () => {
+    const root = tmpPath("inspected-root");
+    const r = requireSetupFilesRun(join(root, ".setup"), root);
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain(`Inspected devenv root: ${root}`);
+  });
+
+  it("require_setup_files: a nested clone is told the seeds live in the running environment", () => {
+    const running = tmpPath("running-env");
+    mkdirSync(join(running, ".devcontainer"), { recursive: true });
+    const clone = join(running, "repos", "clone");
+    mkdirSync(clone, { recursive: true });
+    const r = requireSetupFilesRun(join(clone, ".setup"), clone);
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("nested clone");
+    expect(r.out).toContain(running);
+    expect(r.out).not.toContain("host machine");
+  });
+
+  it("require_setup_files: a root that is not a nested clone keeps the host-setup hint", () => {
+    const r = requireSetupFilesRun(tmpPath("plain-no-seeds"));
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("host machine");
+    expect(r.out).not.toContain("nested clone");
   });
 
   it("require_setup_files: each missing required file fails and is named", () => {

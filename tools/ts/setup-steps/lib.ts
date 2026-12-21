@@ -26,10 +26,16 @@ export function guardRoot(): string {
   return selfRoot(fileURLToPath(import.meta.url));
 }
 
-/** The step's view of HOME (tests drive it via the env; production uses the
- * user's real home). */
+/** The step's view of HOME (tests drive it via the env; the orchestrator and
+ * the bootstrap always provide it). A missing HOME is an error, never a cue to
+ * fall back to a real home directory: a step run without HOME would otherwise
+ * write shared files such as ~/.devenvrc into the wrong place. */
 export function home(): string {
-  return process.env.HOME || "/home/vscode";
+  const h = process.env["HOME"];
+  if (h === undefined || h === "") {
+    throw new Error("HOME-is-unset: provision step refuses real-home fallback");
+  }
+  return h;
 }
 
 /** Run a shell snippet (string-interpolation free — callers pass scripts

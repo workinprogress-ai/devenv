@@ -13,8 +13,9 @@ process.env["NODE_COMPILE_CACHE"] ??= join(tmpdir(), `devenv-vitest-compile-cach
 export default defineConfig({
   test: {
     include: ["tools/tests/ts/**/*.test.ts"],
-    // Generates the command guard's tier snapshot into a temp directory once per run.
-    globalSetup: ["./tools/tests/ts/harness/global-snapshot.ts"],
+    // Generates the command guard's tier snapshot into a temp directory once per run, and fails the run when a
+    // test changed the checkout's own .runtime/bootstrap.log.
+    globalSetup: ["./tools/tests/ts/harness/global-snapshot.ts", "./tools/tests/ts/harness/bootstrap-log-canary.ts"],
     environment: "node",
     // Every worker starts hermetic: no host devenv root, credentials or provider
     // config, so a regular run can never reach a real backend.

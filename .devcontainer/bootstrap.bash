@@ -300,11 +300,26 @@ require_setup_files() {
     fi
     [ "${#missing[@]}" -eq 0 ] && return 0
 
+    # A nested clone (<running>/repos/<name>) never carries the host seed files:
+    # they belong to the running environment, so the host-side setup hint would
+    # send the user the wrong way.
+    local clone_parent clone_host=""
+    clone_parent=$(dirname "$toolbox_root")
+    if [ "$(basename "$clone_parent")" = "repos" ] && [ -d "$(dirname "$clone_parent")/.devcontainer" ]; then
+        clone_host=$(dirname "$clone_parent")
+    fi
+
     {
         echo "##############################################################"
         echo "ERROR: devenv setup has not been run (or is incomplete)."
+        echo "Inspected devenv root: $toolbox_root"
         echo "Missing in $setup_dir: ${missing[*]}"
-        echo "Run 'setup' on the host machine, then rebuild the container or re-run bootstrap."
+        if [ -n "$clone_host" ]; then
+            echo "This checkout is a nested clone under the running environment $clone_host."
+            echo "The seed files live in the running environment, not in the clone: run devenv-update or bootstrap from $clone_host."
+        else
+            echo "Run 'setup' on the host machine, then rebuild the container or re-run bootstrap."
+        fi
         echo "##############################################################"
     } >&2
     return 1

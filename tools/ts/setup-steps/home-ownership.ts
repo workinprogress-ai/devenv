@@ -23,8 +23,9 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { home as homeDir } from "./lib.ts";
 
-const home = process.env.HOME ?? "/home/vscode";
+const home = homeDir();
 const me = process.env.USER ?? "vscode";
 
 function hasRootOwnedEntry(path: string): boolean {
