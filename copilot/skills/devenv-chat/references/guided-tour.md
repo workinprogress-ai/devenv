@@ -199,4 +199,3 @@ before:  send(…, retries, backoff, jitter, …)      after:  send(…, policy)
 ## Register
 
 **Register.** Chat starts in the simple-explanation register: plain vocabulary, terms defined on first use, what a thing is for before how it works, concrete examples from the code, and an honest note where the simple version leaves out real nuance. The intake calibrates the register up or down, and an expert may opt into a terse register. The amount of visual aid scales with it: the simple register gets the fullest excerpts and illustrations, the terse register trims a stop to its link and a minimal excerpt.
-

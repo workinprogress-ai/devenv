@@ -38,6 +38,27 @@ The only folder that is mapped from the container to the host is the repository 
 
 The configuration for the dev container includes an instance of Docker running within the container itself.  This configuration is referred to as "docker-in-docker".  Remember that anything you do in the container with Docker is isolated from the host.  So for example, if you map folders in `docker-compose.yml`, the paths are actually paths _in the container_, not on the host.
 
+### Privileged containers and unplugged host devices
+
+The container engine fills the dev container's `/dev` once, when the container starts, by bind-mounting each device the host has at that moment.  If a host device is unplugged later (a USB or Bluetooth keyboard, mouse, headset or security key, for example), its entry in `/dev` stays behind pointing at a node that no longer exists.  Every container started with `--privileged` copies all of `/dev`, so the first dead entry makes the start fail with `error creating device nodes: mount src=/dev/<name> ... no such file or directory`.  Non-privileged containers keep working, but k3d nodes are always privileged, so no cluster can be created or restarted.
+
+The nested Docker therefore runs through [`runc-heal.sh`](../.devcontainer/runc-heal.sh) (registered as the `runc-heal` default runtime in `/etc/docker/daemon.json` by the docker setup step).  Just before a container is created it unmounts any dead device mount in `/dev` and then runs the real `runc` unchanged.  Healing is bounded and fails open: each unmount is limited to 10 seconds and the first one that times out ends the pass, a failure is logged to `/tmp/runc-heal.log`, and the container start goes ahead.  (An unmount stuck in an uninterruptible kernel call cannot be interrupted by any wrapper; that case is not expected for a bind mount of a deleted device node.)
+
+Three things to know:
+
+- The runtime is read from `daemon.json` when the Docker daemon starts, so it takes effect after the next container restart (or [`docker-restart`](./Additional-Tooling.md#docker-restart)).
+- The registered runtime points at the script in the running workspace.  If that file is removed or loses its executable bit, creating any container fails until it is restored, or until the `runc-heal` runtime and `default-runtime` entries are removed from `/etc/docker/daemon.json` and Docker is restarted.  Re-running the docker setup step does not remove an existing registration; it only declines to register a script that is missing or not executable.
+- Docker records the runtime of each container when it is created.  Containers created before the switch, such as an existing k3d cluster, keep the plain `runc` runtime until they are recreated.  For those, clear the dead mounts by hand as described next.
+
+To check for dead device mounts, or to clear them by hand (for a container created before the switch, or if the runtime is not registered), run the script directly from the workspace root:
+
+```bash
+bash .devcontainer/runc-heal.sh --check          # list dead device mounts; exit 1 if there are any
+sudo bash .devcontainer/runc-heal.sh --heal      # unmount them and remove their placeholder files
+```
+
+If Docker is not running the script yet, the same effect is `sudo umount /dev/<name>` for each mount `--check` lists.  Restarting the dev container also clears them, because `/dev` is filled again at start.
+
 ## Updating the dev environment
 
 The dev environment will check for updates to its code. This happens periodically. If it finds an update has happened (a new commit has been pushed to the branch the clone tracks in the `devenv` repo) then it will warn the user when a command line is opened. The check works on every branch kind — the released `master` channel, a `channels/beta` or `channels/canary` release channel (see [Channels](./Channels.md)), or a private branch — and the offer message names the kind. The user is given the option to pull the latest changes on that branch. `devenv-update` accepts `--channel <name>` to switch channels: a forward switch (to a more recent channel) is treated exactly like a normal update, while a switch back to a less recent channel always requires a container rebuild (the trailer scan and bootstrap are skipped — the container matches the channel you came from, not the one you went back to). It also accepts `--version <v>` (synonym `--tag`) to pin to a release tag; while pinned, the check prints a one-line pinned notice instead of offering an update, and `--channel <name>` returns to a channel.
@@ -94,11 +115,11 @@ Within this repository, there are a few folders of note:
 
 ### `/workspaces/<REPO>` repository folders
 
-* `.devcontainer` This folder contains the configuration for the dev container itself.  It is where the `bootstrap.sh` and `devcontainer.json` files are located.  It also contains a few temporary files that are used by the dev environment to manage the container.
-* `tools` This folder contains the workspace's wrapper tools and utility scripts that are intended to be used by the user (depth-1 entry points; implementations in `tools/ts/` for TypeScript).
-* `docs` This folder contains documentation for the dev environment.  It is where you are reading this file right now.
-* `repos` This folder is where the user should clone any repositories they wish to work on.  It is the default folder that the terminal opens to.  When calling the `repo-get` utility, the repo will be cloned here.  This folder is excluded from the repository of the dev environment itself.  
-* `.debug` This folder is where the utility scripts will place any files needed for debugging or other development purposes.  It is excluded from the repository of the dev environment itself.  The services configuration is placed in a subfolder of this folder, as well as the services data folder.
+- `.devcontainer` This folder contains the configuration for the dev container itself.  It is where the `bootstrap.sh` and `devcontainer.json` files are located.  It also contains a few temporary files that are used by the dev environment to manage the container.
+- `tools` This folder contains the workspace's wrapper tools and utility scripts that are intended to be used by the user (depth-1 entry points; implementations in `tools/ts/` for TypeScript).
+- `docs` This folder contains documentation for the dev environment.  It is where you are reading this file right now.
+- `repos` This folder is where the user should clone any repositories they wish to work on.  It is the default folder that the terminal opens to.  When calling the `repo-get` utility, the repo will be cloned here.  This folder is excluded from the repository of the dev environment itself.  
+- `.debug` This folder is where the utility scripts will place any files needed for debugging or other development purposes.  It is excluded from the repository of the dev environment itself.  The services configuration is placed in a subfolder of this folder, as well as the services data folder.
 
 **Remember** that any files or folders created outside of the mapped repo folder will not be saved if the container is deleted or rebuilt.  So if you want to keep something, make sure it is in the repo folder, perhaps in a place like the `.debug` folder.
 
@@ -141,8 +162,8 @@ The `.bashrc` file is a file that is run every time a new terminal is opened and
 
 The `.bashrc` sources `~/.devenvrc` (generated by the `devenvrc` bootstrap step; do not edit it — regenerate instead).  Among the shell functions it defines is a `git()` safety wrapper that upgrades two interactive commands:
 
-* `git push --force` (or `-f`) becomes `--force-with-lease` unless the command already carries a lease variant. A lease refuses to overwrite remote work the local repository has not seen; plain force destroys it silently. A one-line notice goes to stderr when the upgrade happens.
-* `git merge` without an explicit ff choice gains `--ff-only`, so a diverged merge is refused instead of starting one. An explicit `--no-ff`, `--ff`, `--squash`, message, strategy flag, or merge steering (`--abort`/`--continue`/`--quit`) is the caller's choice and passes through untouched.
+- `git push --force` (or `-f`) becomes `--force-with-lease` unless the command already carries a lease variant. A lease refuses to overwrite remote work the local repository has not seen; plain force destroys it silently. A one-line notice goes to stderr when the upgrade happens.
+- `git merge` without an explicit ff choice gains `--ff-only`, so a diverged merge is refused instead of starting one. An explicit `--no-ff`, `--ff`, `--squash`, message, strategy flag, or merge steering (`--abort`/`--continue`/`--quit`) is the caller's choice and passes through untouched.
 
 Both upgrades are bypassed with `command git …` (the bare git behavior) when that is genuinely wanted. Scripts, the devenv's own tools, and non-interactive shells never see the wrapper — they invoke the `git` binary directly.
 
@@ -159,21 +180,21 @@ The dev environment supports two levels of custom scripts:
 
 These scripts are part of the repository and apply to all users in the organization:
 
-* **`org-custom-bootstrap.sh`** - Runs during container creation/bootstrap for organization-wide setup
-* **`org-custom-startup.sh`** - Runs each time VS Code starts for organization-wide initialization
+- **`org-custom-bootstrap.sh`** - Runs during container creation/bootstrap for organization-wide setup
+- **`org-custom-startup.sh`** - Runs each time VS Code starts for organization-wide initialization
 
 These files should be created manually in `.devcontainer/` and committed to the repository. They are ideal for:
 
-* Installing organization-specific tools
-* Configuring company-wide settings
-* Setting up shared development services
+- Installing organization-specific tools
+- Configuring company-wide settings
+- Setting up shared development services
 
 ### User-Level Custom Scripts
 
 These scripts are for personal customizations and are automatically ignored by git:
 
-* **`user-custom-bootstrap.sh`** - Runs during container creation/bootstrap for personal setup
-* **`user-custom-startup.sh`** - Runs each time VS Code starts for personal initialization
+- **`user-custom-bootstrap.sh`** - Runs during container creation/bootstrap for personal setup
+- **`user-custom-startup.sh`** - Runs each time VS Code starts for personal initialization
 
 **Managing user-level bootstrap commands:**
 
@@ -185,10 +206,10 @@ devenv-add-custom-bootstrap "command1" "command2"
 
 The script will:
 
-* Create `user-custom-bootstrap.sh` if it doesn't exist
-* Validate bash syntax before adding commands
-* Set executable permissions automatically
-* Append commands with documentation comments
+- Create `user-custom-bootstrap.sh` if it doesn't exist
+- Validate bash syntax before adding commands
+- Set executable permissions automatically
+- Append commands with documentation comments
 
 **Managing user-level startup commands:**
 
@@ -200,10 +221,10 @@ devenv-add-custom-startup "command1" "command2"
 
 The script will:
 
-* Create `user-custom-startup.sh` if it doesn't exist
-* Validate bash syntax before adding commands
-* Set proper permissions automatically
-* Append commands with documentation comments
+- Create `user-custom-startup.sh` if it doesn't exist
+- Validate bash syntax before adding commands
+- Set proper permissions automatically
+- Append commands with documentation comments
 
 **Managing environment variables:**
 
@@ -221,19 +242,19 @@ The `.devcontainer/install-extras/` folder contains optional installation script
 
 ### Available Optional Installs
 
-* **`helm.sh`** - Installs Helm package manager for Kubernetes
-* **`k3d.sh`** - Installs k3d (version-pinned), the k3s cluster factory for the local environment
-* **`k9s.sh`** - Installs k9s terminal dashboard for Kubernetes clusters
-* **`telepresence.sh`** - Installs telepresence OSS v2.20.3 (version-pinned; newer releases are login-walled)
-* **`kubernetes-tools.sh`** - Meta-installer: k3d + k9s + telepresence in one fail-fast run
-* **`mongo-tools.sh`** - Installs MongoDB command-line tools (mongosh, mongodump, mongorestore, etc.)
-* **`mongo-compass.sh`** - Installs MongoDB Compass GUI
-* **`chromium.sh`** - Installs Chromium web browser
-* **`firefox.sh`** - Installs Firefox web browser
-* **`flatpak.sh`** - Installs Flatpak package manager
-* **`zsh.sh`** - Installs zsh and reuses the dev env bash configuration
-* **`tailscale.sh`** - Installs and configures Tailscale VPN with SOCKS5 proxy support
-* **`claude.sh`** - Installs the Claude Code CLI (version-pinned npm global; a working `claude` already on the PATH is left alone)
+- **`helm.sh`** - Installs Helm package manager for Kubernetes
+- **`k3d.sh`** - Installs k3d (version-pinned), the k3s cluster factory for the local environment
+- **`k9s.sh`** - Installs k9s terminal dashboard for Kubernetes clusters
+- **`telepresence.sh`** - Installs telepresence OSS v2.20.3 (version-pinned; newer releases are login-walled)
+- **`kubernetes-tools.sh`** - Meta-installer: k3d + k9s + telepresence in one fail-fast run
+- **`mongo-tools.sh`** - Installs MongoDB command-line tools (mongosh, mongodump, mongorestore, etc.)
+- **`mongo-compass.sh`** - Installs MongoDB Compass GUI
+- **`chromium.sh`** - Installs Chromium web browser
+- **`firefox.sh`** - Installs Firefox web browser
+- **`flatpak.sh`** - Installs Flatpak package manager
+- **`zsh.sh`** - Installs zsh and reuses the dev env bash configuration
+- **`tailscale.sh`** - Installs and configures Tailscale VPN with SOCKS5 proxy support
+- **`claude.sh`** - Installs the Claude Code CLI (version-pinned npm global; a working `claude` already on the PATH is left alone)
 
 ### Running Optional Installs
 
@@ -262,24 +283,24 @@ bash .devcontainer/install-extras/tailscale.sh
 
 **Note:** The Tailscale installer is interactive and will:
 
-* Prompt for your Tailscale auth key
-* Ask for a hostname for this container
-* Configure SOCKS5 proxy for routing traffic through Tailscale
-* Set up automatic reconnection on container restart
+- Prompt for your Tailscale auth key
+- Ask for a hostname for this container
+- Configure SOCKS5 proxy for routing traffic through Tailscale
+- Set up automatic reconnection on container restart
 
 ## Windows and Mac hosts
 
 The checkout is Linux-oriented, because the shell scripts and tools run inside a Linux container. Git settings and
 repository files keep a Windows or Mac checkout from breaking it:
 
-* `.gitattributes` makes every text file LF on every host (`* text=auto eol=lf`), keeps `.bat` and `.cmd` files CRLF,
+- `.gitattributes` makes every text file LF on every host (`* text=auto eol=lf`), keeps `.bat` and `.cmd` files CRLF,
   and marks binary files, generated files and `git archive` exclusions. `.editorconfig` gives editors the same rules.
-* The pre-commit hook and CI run `tools/internal/path-compat.ts`, which refuses a path that cannot be checked out on
+- The pre-commit hook and CI run `tools/internal/path-compat.ts`, which refuses a path that cannot be checked out on
   every host: two paths that differ only in case, a character Windows forbids (`<>:"|?*`), a name ending in a dot or
   space, a reserved device name (`con`, `nul`, `com1` and so on), a path over 200 characters, and a `.sh` file
   committed without its executable bit. It also warns when the checkout's own Git settings show host semantics
   (`core.ignorecase`, `core.filemode`, `core.symlinks`, `core.autocrlf`).
-* The container's global Git configuration sets `core.symlinks`, `core.filemode`, `core.ignorecase=false`,
+- The container's global Git configuration sets `core.symlinks`, `core.filemode`, `core.ignorecase=false`,
   `core.protectNTFS` and `core.protectHFS`. These are set per repository when a checkout is made, so a clone made
   on the host keeps the host's values; re-cloning inside the container, or into a Docker volume, gives Linux ones.
 
@@ -323,8 +344,8 @@ Local Kubernetes clusters (k3d — see `install-extras/kubernetes-tools.sh`) run
 
 **Fix on the host** (both scripts live in the repo's `.host/` directory and self-elevate with `sudo`):
 
-* **Durable fix — `.host/cpuset-delegate.sh`**: writes a systemd drop-in that adds `cpuset` to the `Delegate=` set of the unit that owns the container. Detection probes podman then docker for the dev container (name pattern `vsc-…`; override with `--container-name` or `CONTAINER_NAME`); `--force-docker`/`--force-user` skip detection. Survives host reboots. Run it once per host; `./setup` offers to run it automatically the first time it sees a systemd host. Note: the toggle's chain walk is scoped to the one container it targets — the drop-in is the fix that covers future containers.
-* **Same-session fix — `.host/cpuset-live-toggle.sh`**: walks the container's cgroup chain top-down (shallowest level first — the kernel only exposes `cpuset` at a level after its parent enables it) and enables `+cpuset` at each level. Takes effect immediately for that container (no host reboot) but does not persist — a container recreated later needs the walk re-run, or the reboot-effective drop-in. If a level in the chain does not expose `cpuset` as available, it stops and tells you to run the delegate script instead.
+- **Durable fix — `.host/cpuset-delegate.sh`**: writes a systemd drop-in that adds `cpuset` to the `Delegate=` set of the unit that owns the container. Detection probes podman then docker for the dev container (name pattern `vsc-…`; override with `--container-name` or `CONTAINER_NAME`); `--force-docker`/`--force-user` skip detection. Survives host reboots. Run it once per host; `./setup` offers to run it automatically the first time it sees a systemd host. Note: the toggle's chain walk is scoped to the one container it targets — the drop-in is the fix that covers future containers.
+- **Same-session fix — `.host/cpuset-live-toggle.sh`**: walks the container's cgroup chain top-down (shallowest level first — the kernel only exposes `cpuset` at a level after its parent enables it) and enables `+cpuset` at each level. Takes effect immediately for that container (no host reboot) but does not persist — a container recreated later needs the walk re-run, or the reboot-effective drop-in. If a level in the chain does not expose `cpuset` as available, it stops and tells you to run the delegate script instead.
 
 Both scripts require cgroup v2 and refuse clearly on other hosts (cgroup v1, non-Linux, non-systemd).
 
@@ -346,23 +367,23 @@ If `cpuset-live-toggle.sh` reports that `cpuset` is not available to enable at s
 
 A few utility scripts have been provided to make life happy.
 
-* `debug-sync-services-config` This script syncs an app's service configuration (repo `config.<app>.services`) into `.debug/services-config/<app>`; apps coexist per folder, and the shared `.debug/services-config/default.env` (created once, never rewritten by the tool) selects the active app via its `CONFIG_FOLDER` line. A `CONFIG_FOLDER` override must be an absolute, dedicated folder that is not a symbolic link, `/`, the home directory, `DEVENV_ROOT`, the current directory or an ancestor of those, and an existing git working tree there is only replaced when it holds nothing local-only (clean, no ignored or untracked files, no unpushed commits, no stashes; see `debug-sync-services-config` in Additional-Tooling)
-* `metrics-count-code-lines` A utility to count code lines in a file or folder
-* `container-enable-dotnet-debugger` A utility to inject and run the dotnet debugger into a locally running container.
-* `repo-get` A utility to clone or update a repo in the `repos/` folder. Use `--select` for an interactive selection menu.
-* `repo-update-all` A utility to update all repos in the `repos/` folder.
-* `pr-create-for-review` A utility to create a "progressive" or "final" PR for reviewing all changes.
-* `pr-create` A utility to create a PR for merging code to the default branch.
-* `repo-version-list` A utility to list all versions in a repo.
+- `debug-sync-services-config` This script syncs an app's service configuration (repo `config.<app>.services`) into `.debug/services-config/<app>`; apps coexist per folder, and the shared `.debug/services-config/default.env` (created once, never rewritten by the tool) selects the active app via its `CONFIG_FOLDER` line. A `CONFIG_FOLDER` override must be an absolute, dedicated folder that is not a symbolic link, `/`, the home directory, `DEVENV_ROOT`, the current directory or an ancestor of those, and an existing git working tree there is only replaced when it holds nothing local-only (clean, no ignored or untracked files, no unpushed commits, no stashes; see `debug-sync-services-config` in Additional-Tooling)
+- `metrics-count-code-lines` A utility to count code lines in a file or folder
+- `container-enable-dotnet-debugger` A utility to inject and run the dotnet debugger into a locally running container.
+- `repo-get` A utility to clone or update a repo in the `repos/` folder. Use `--select` for an interactive selection menu.
+- `repo-update-all` A utility to update all repos in the `repos/` folder.
+- `pr-create-for-review` A utility to create a "progressive" or "final" PR for reviewing all changes.
+- `pr-create` A utility to create a PR for merging code to the default branch.
+- `repo-version-list` A utility to list all versions in a repo.
 
 ### Git extensions
 
 The following are additional `git` commands that extend it's basic capabilities.
 
-* `git graph` Provides a graphical display of the commit history
-* `git graph-all` Provides a graphical display of the commit history for all branches
-* `git prune-branches` Prunes local branches that are no longer needed
-* `git merge-into` Fast-forwards a target branch to another without checking out the target (FF-only; a missing target needs `--create`)
+- `git graph` Provides a graphical display of the commit history
+- `git graph-all` Provides a graphical display of the commit history for all branches
+- `git prune-branches` Prunes local branches that are no longer needed
+- `git merge-into` Fast-forwards a target branch to another without checking out the target (FF-only; a missing target needs `--create`)
 
 ## Credentials and Authentication
 
@@ -374,11 +395,11 @@ authenticates clean `https://github.com/...` remotes. Nothing exports
 
 Other credentials are stored in the `.setup` folder on your host machine:
 
-* **Provider username** (`.setup/provider_user.txt`): Your username on the git host (GitHub today). Not exported as an environment variable — tools resolve identity through the provider accessors (config-first).
-* **Provider organization** (`.setup/provider_org.txt`): The organization on the git host that owns your repositories. Not exported — resolved through the provider org accessor (config `[organization] org` first, then the `.setup/provider_org.txt` seed).
-* **Digital Ocean API Token** (`.setup/digitalocean_token.txt`): Used for infrastructure operations via Digital Ocean. Automatically loaded as `DIGITALOCEAN_API_TOKEN` en
+- **Provider username** (`.setup/provider_user.txt`): Your username on the git host (GitHub today). Not exported as an environment variable — tools resolve identity through the provider accessors (config-first).
+- **Provider organization** (`.setup/provider_org.txt`): The organization on the git host that owns your repositories. Not exported — resolved through the provider org accessor (config `[organization] org` first, then the `.setup/provider_org.txt` seed).
+- **Digital Ocean API Token** (`.setup/digitalocean_token.txt`): Used for infrastructure operations via Digital Ocean. Automatically loaded as `DIGITALOCEAN_API_TOKEN` en
 vironment variable.
-* **SSH Key** (`.setup/ssh_key_path.txt`): Path to your SSH private key for secure repository access.
+- **SSH Key** (`.setup/ssh_key_path.txt`): Path to your SSH private key for secure repository access.
 
 These credentials are automatically loaded into the container environment on startup (via `bootstrap.sh`) and are accessible to all scripts that need them. Cred
 entials are **never** stored in the container image itself — they're only loaded at runtime from your host machine.
@@ -404,10 +425,10 @@ Trade-off (accepted): convenience over at-rest minimization — the seed gives z
 
 **To update credentials:**
 
-* Git host credential: Run `key-update-provider` (prompts for the token; rotates the keychain and
+- Git host credential: Run `key-update-provider` (prompts for the token; rotates the keychain and
   re-wires the git credential helper), or run `gh auth login` manually
-* Digital Ocean Token: Run `./setup` and choose the Digital Ocean setup option
-* SSH Key: Configure via the initial setup or re-run the setup script
+- Digital Ocean Token: Run `./setup` and choose the Digital Ocean setup option
+- SSH Key: Configure via the initial setup or re-run the setup script
 
 ## Troubleshooting
 
@@ -453,8 +474,8 @@ This refreshes the socket environment variables to point to the newest valid soc
 
 The provided development and VS Code are the officially supported setup.  Other tools are not supported.  If you want to use a different tool or choose not to use the development environment...
 
-* You're own your own to make it work.
-* If you can't make it work in reasonable way, in a reasonable time, and with a reasonable lack of distraction, then you will need to just use the setup provided.
-* Do not leave any artifacts in the repo that belong to non-supported environments
-* Any non-supported setup must be made to work seamlessly with the official protocols.  Otherwise, you must use the setup provided.
-* You **must** strictly adhere to the coding standards and protocols.  Without the official setup, you will not have the benefit of certain tools and/or automated checks.  You must do these manually, such as setting up `husky` for the git hooks.
+- You're own your own to make it work.
+- If you can't make it work in reasonable way, in a reasonable time, and with a reasonable lack of distraction, then you will need to just use the setup provided.
+- Do not leave any artifacts in the repo that belong to non-supported environments
+- Any non-supported setup must be made to work seamlessly with the official protocols.  Otherwise, you must use the setup provided.
+- You **must** strictly adhere to the coding standards and protocols.  Without the official setup, you will not have the benefit of certain tools and/or automated checks.  You must do these manually, such as setting up `husky` for the git hooks.

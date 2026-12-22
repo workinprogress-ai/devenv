@@ -142,6 +142,7 @@ describe("setup (bootstrap handoff contract)", () => {
           ...process.env,
           DEVENV_TOOLBOX_ROOT: REPO_ROOT,
           NPM_CONFIG_PREFIX: npmPrefix,
+          DEVENV_DOCKER_DAEMON_JSON: join(npmPrefix, "daemon.json"),
           PATH: realPath,
           ...(realNodeOptions ? { NODE_OPTIONS: realNodeOptions } : { NODE_OPTIONS: "" }),
         },
