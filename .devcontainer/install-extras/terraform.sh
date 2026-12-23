@@ -28,8 +28,8 @@ case "$ARCH" in
 esac
 
 DOWNLOAD_URL="https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_${ARCH_SUFFIX}.zip"
-TMP_ZIP="$(mktemp --suffix=.zip)"
-EXTRACT_DIR="$(mktemp -d)"
+TMP_ZIP="$(mktemp -p "${TMPDIR:-/var/tmp}" --suffix=.zip)"
+EXTRACT_DIR="$(mktemp -d -p "${TMPDIR:-/var/tmp}")"
 trap 'rm -rf "$TMP_ZIP" "$EXTRACT_DIR"' EXIT
 
 if ! curl -fsSL "$DOWNLOAD_URL" -o "$TMP_ZIP"; then

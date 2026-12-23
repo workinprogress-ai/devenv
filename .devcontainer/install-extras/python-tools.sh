@@ -35,24 +35,24 @@ if command -v uv &>/dev/null && [ "$(uv --version 2>/dev/null | awk '{print $2}'
   echo "• uv ${UV_VERSION} already installed — skipping"
 else
   echo "• Installing uv ${UV_VERSION}..."
-  tmp_uv="$(mktemp --suffix=.tar.gz)"
-  dir_uv="$(mktemp -d)"
+  tmp_uv="$(mktemp -p "${TMPDIR:-/var/tmp}" --suffix=.tar.gz)"
+  dir_uv="$(mktemp -d -p "${TMPDIR:-/var/tmp}")"
+  trap 'rm -rf "$tmp_uv" "$dir_uv"' EXIT
   URL="https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${UV_ARCH}-unknown-linux-gnu.tar.gz"
   if ! curl -fsSL "$URL" -o "$tmp_uv"; then
     echo "ERROR: failed to download uv from ${URL}"
-    rm -rf "$tmp_uv" "$dir_uv"; exit 1
+    exit 1
   fi
   actual_uv="$(sha256sum "$tmp_uv" | awk '{print $1}')"
   if [[ "$actual_uv" != "$UV_SHA256" ]]; then
     echo "ERROR: uv checksum mismatch"
     echo "  expected: ${UV_SHA256}"
     echo "    actual: ${actual_uv}"
-    rm -rf "$tmp_uv" "$dir_uv"; exit 1
+    exit 1
   fi
   tar xf "$tmp_uv" -C "$dir_uv"
   sudo install -m 755 "$dir_uv/uv-${UV_ARCH}-unknown-linux-gnu/uv" /usr/local/bin/uv
   sudo ln -sf /usr/local/bin/uv /usr/local/bin/uvx
-  rm -rf "$tmp_uv" "$dir_uv"
 fi
 uv --version
 

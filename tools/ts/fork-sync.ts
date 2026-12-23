@@ -2,9 +2,9 @@
 // upstream. Built over lib/domain/{fork,fork-twin,fork-surfaces}.ts.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { scopedTempDir } from "../lib/core/temp-dir.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
@@ -555,7 +555,8 @@ if (replay && !dryRun) {
   if (surfacesValidate().length === 0) {
     snapshotPaths = surfacesList().map((s) => s.glob);
     if (snapshotPaths.length > 0) {
-      const snapshotIndex = join(tmpdir(), `fork-sync-snapidx.${process.pid}-${Math.random().toString(36).slice(2, 8)}`);
+      const temp = scopedTempDir("fork-sync-snapidx.");
+      const snapshotIndex = join(temp.path, "index");
       const readTree = spawnSync("git", ["-C", repoRoot, "read-tree", "HEAD"], {
         env: { ...process.env, GIT_INDEX_FILE: snapshotIndex },
       });
@@ -582,7 +583,7 @@ if (replay && !dryRun) {
         console.log(`Snapshot of fork-owned surfaces: ${snapshotCommit} (refs/fork-sync/snapshot)`);
         snapshotted = true;
       }
-      rmSync(snapshotIndex, { force: true, recursive: true });
+      temp.cleanup();
     }
   }
 

@@ -53,10 +53,24 @@ reap_orphan_desktop_sessions() {
 }
 reap_orphan_desktop_sessions
 
+# Remove stale entries from /tmp (held in memory) and /var/tmp (survives a
+# restart). MODE is "boot" (older than this container start) or "idle"
+# (not written for 6 hours); tools/lib/domain/temp-sweep.ts decides what is kept.
+# Always returns 0: a failed sweep, or a first start without node or the
+# checkout, must not stop the container start.
+sweep_temp() {
+    local step="$toolbox_root/tools/ts/setup-steps/temp-sweep.ts"
+    command -v node >/dev/null 2>&1 || return 0
+    [ -f "$step" ] || return 0
+    timeout 300 node "$step" "$1" || echo "temp sweep ($1) did not finish; continuing" >&2
+    return 0
+}
+
 # Session-reaper watchdog. Containers can live for days or weeks and the
 # one-shot reap above only sweeps at container start; this singleton loop
 # keeps the leak bounded (~2 PIDs per desktop-integrating command) for the
-# container's whole lifetime. Watchdog mode is a self-reinvoke of this script
+# container's whole lifetime, and sweeps stale temp files on the same beat.
+# Watchdog mode is a self-reinvoke of this script
 # ("$0" --session-reaper-watchdog) so the pgrep guard can find it by command
 # line and never spawn a second copy; it dies with the container (restart =
 # fresh PID space), and an interrupted sleep exits the loop rather than
@@ -65,15 +79,20 @@ reap_orphan_desktop_sessions
 if [ "${1:-}" = "--session-reaper-watchdog" ]; then
     trap - ERR
     exec >> /tmp/session-reaper.log 2>&1
-    while :; do
+    # A watchdog whose checkout is gone would sweep nothing and block nothing useful: it leaves.
+    while [ -f "$0" ]; do
         sleep 3600
         reap_orphan_desktop_sessions
+        sweep_temp idle
     done
     exit 0
 fi
-if ! pgrep -f -- "--session-reaper-watchdog" >/dev/null 2>&1; then
-    ( bash "$(readlink -f "${BASH_SOURCE[0]}")" --session-reaper-watchdog </dev/null >/dev/null 2>&1 & )
+# Only this checkout's watchdog counts; another one's (a test leftover, a second clone) must not stand in for it.
+watchdog_script="$(readlink -f "${BASH_SOURCE[0]}")"
+if ! pgrep -f -- "$watchdog_script --session-reaper-watchdog" >/dev/null 2>&1; then
+    ( bash "$watchdog_script" --session-reaper-watchdog </dev/null >/dev/null 2>&1 & )
 fi
+sweep_temp boot
 
 # VS Code's agent-host endpoint registry lives under ~/.config, which outlives a
 # container rebuild. A leftover entry whose recorded PID was reused by an
@@ -207,8 +226,7 @@ else
     "$toolbox_root/.devcontainer/startup.sh" 200>&- 201>&-
     echo "Startup script executed"
 
-    cd "$toolbox_root/repos" || exit
-    if [ -z "$(find . -mindepth 1 -maxdepth 1 -type d)" ]; then
+    if [ -z "$(find "$toolbox_root/repos" -mindepth 1 -maxdepth 1 -type d 2>/dev/null)" ]; then
         echo "No repos have been cloned yet.  If you want to clone a standard repo, run the following command:"
         echo "repo-get <repo name>"
     fi

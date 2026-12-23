@@ -23,7 +23,7 @@ if [ -z "$K9S_URL" ] || [ -z "$SUMS_URL" ]; then
   exit 1
 fi
 
-TMP=$(mktemp -d)
+TMP=$(mktemp -d -p "${TMPDIR:-/var/tmp}")
 trap 'rm -rf "$TMP"' EXIT
 # Download under the asset's own filename — checksums.sha256 lists assets
 # by name, so the local filename must match for sha256sum -c to find it.

@@ -22,7 +22,8 @@ case "$arch" in
         ;;
 esac
 
-tmp_dir=$(mktemp -d)
+tmp_dir=$(mktemp -d -p "${TMPDIR:-/var/tmp}")
+trap 'rm -rf "$tmp_dir"' EXIT
 cd "$tmp_dir"
 
 wget -O mongo-tools.deb "$tools_url"
@@ -33,4 +34,3 @@ sudo apt-get install -y ./mongo-tools.deb
 sudo apt-get install -y ./mongo-shell.deb
 
 cd - >/dev/null 2>&1
-rm -rf "$tmp_dir"

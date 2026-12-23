@@ -12,10 +12,10 @@
 // real post show the same content.
 
 import { basename, join } from "node:path";
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 
+import { scopedTempDir } from "../lib/core/temp-dir.ts";
 import { EXIT_GENERAL_ERROR, EXIT_MISUSE, EXIT_API_FAILURE } from "../lib/core/exit-codes.ts";
 import { logError, logInfo } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
@@ -111,18 +111,17 @@ function isWhitespaceOnly(s: string): boolean {
 
 /** Compose the body in $EDITOR via a temp file; empty result aborts. */
 function composeInEditor(): string {
-  const dir = mkdtempSync(join(tmpdir(), "gh-comment-"));
-  const tempFile = join(dir, "comment.md");
+  const temp = scopedTempDir("gh-comment-");
+  const tempFile = join(temp.path, "comment.md");
   writeFileSync(tempFile, "");
   const editor = process.env["EDITOR"] ?? "nano";
   const r = spawnSync(editor, [tempFile], { stdio: "inherit" });
   if (r.status !== 0) {
-    rmSync(dir, { recursive: true, force: true });
     logError("Editor exited with error");
     process.exit(EXIT_GENERAL_ERROR);
   }
   const body = readFileSync(tempFile, "utf8");
-  rmSync(dir, { recursive: true, force: true });
+  temp.cleanup();
   if (isWhitespaceOnly(body)) {
     logError("Comment body is empty — aborting");
     process.exit(EXIT_GENERAL_ERROR);

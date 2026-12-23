@@ -16,9 +16,9 @@
 // Requirements: Node >= 23.6 (native type-stripping execution)
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { scopedTempDir } from "../lib/core/temp-dir.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { attributionRejection, findAttribution } from "../lib/core/attribution-patterns.ts";
 import {
@@ -451,8 +451,7 @@ function noTtyBrokerRequested(): boolean {
 
 function installBrokerEditor(message: string, request: CommitApprovalRequest): void {
   if (brokerEditorTmp === "") {
-    brokerEditorTmp = mkdtempSync(join(tmpdir(), "repo-commit-approval-editor-"));
-    process.once("exit", () => rmSync(brokerEditorTmp, { recursive: true, force: true }));
+    brokerEditorTmp = scopedTempDir("repo-commit-approval-editor-").path;
   }
   const approved = join(brokerEditorTmp, "approved-message");
   const script = join(brokerEditorTmp, "editor.mjs");
@@ -664,8 +663,8 @@ if (amendLane) {
   const headSha = git(["log", "-1", "--format=%h %s"]).out.trim();
   console.log(`repo-commit: staged: ${stagedStat()}${hasStaged ? "" : "  (index clean: this amend rewrites HEAD's message only)"}`);
   console.log(`repo-commit: opening editor: ${editor}  (amend: save & close to fold staged content into HEAD; empty/abort cancels)`);
-  const amendTmp = mkdtempSync(join(tmpdir(), "repo-commit-msg-"));
-  const amendMsgfile = join(amendTmp, "message");
+  const amendTmp = scopedTempDir("repo-commit-msg-");
+  const amendMsgfile = join(amendTmp.path, "message");
   // Leading comment lines make the re-edit unmistakable in the editor; git's
   // --cleanup=strip removes every comment line before the message is used.
   const ac = pickCommentChar(headMsg);
@@ -680,7 +679,7 @@ if (amendLane) {
     stdio: "inherit",
     env: { ...process.env, GIT_EDITOR: editor },
   });
-  rmSync(amendTmp, { recursive: true, force: true });
+  amendTmp.cleanup();
   if (amend.status !== 0) {
     die("amend did not complete (editor session aborted or git failed) — index left untouched");
   }
@@ -966,8 +965,8 @@ if (rewordLane) {
   // several matches abort loudly instead of rewording the wrong commit. The
   // todo is rewritten in-process (no sed: portable across platforms).
   const todoSha = git(["rev-parse", "--short=7", targetSha]).out.trim();
-  const seqDir = mkdtempSync(join(tmpdir(), "repo-commit-reword-"));
-  const seqEditor = join(seqDir, "seq.mjs");
+  const seqDir = scopedTempDir("repo-commit-reword-");
+  const seqEditor = join(seqDir.path, "seq.mjs");
   writeFileSync(
     seqEditor,
     [
@@ -999,7 +998,7 @@ if (rewordLane) {
       },
     },
   );
-  rmSync(seqDir, { recursive: true, force: true });
+  seqDir.cleanup();
   if (reword.status !== 0) {
     gitCheck(null, ["rebase", "--abort"]);
     die(
@@ -1253,7 +1252,8 @@ if (duplicateOfHead) {
 }
 const headShort = git(["log", "-1", "--format=%h %s"]).out.trim();
 // msgfile is a temp file for the editor session — removed afterwards.
-const tmpDir = mkdtempSync(join(tmpdir(), "repo-commit-msg-"));
+const messageTemp = scopedTempDir("repo-commit-msg-");
+const tmpDir = messageTemp.path;
 const msgfile = join(tmpDir, "message");
 // Order matters: wrap FIRST, then validate the FINAL composed message —
 // still before git runs, so a rejection costs no test time. The header
@@ -1314,7 +1314,7 @@ const commit = spawnSync("git", ["-c", `core.commentChar=${cc}`, "commit", "--cl
   env: { ...process.env, GIT_EDITOR: `'${editorLauncher}'` },
 });
 const editorStatus = existsSync(editorStatusFile) ? readFileSync(editorStatusFile, "utf8").trim() : "";
-rmSync(tmpDir, { recursive: true, force: true });
+messageTemp.cleanup();
 if (commit.status !== 0) {
   // The editor's recorded exit status says it failed to launch or exited
   // non-zero.

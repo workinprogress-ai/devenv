@@ -35,18 +35,17 @@ case "$ARCH" in
 esac
 
 DOWNLOAD_URL="https://github.com/k3d-io/k3d/releases/download/v${K3D_VERSION}/k3d-linux-${ARCH_SUFFIX}"
-TMP_BIN="$(mktemp)"
+TMP_BIN="$(mktemp -p "${TMPDIR:-/var/tmp}")"
+trap 'rm -f "$TMP_BIN"' EXIT
 
 if ! curl -fsSL "$DOWNLOAD_URL" -o "$TMP_BIN"; then
   echo "ERROR: Failed to download k3d from $DOWNLOAD_URL"
-  rm -f "$TMP_BIN"
   exit 1
 fi
 
 # install(1): atomically places a root-owned 755 binary (mktemp files are
 # 0600 user-owned; chmod+mv would leave a user-writable file on PATH).
-sudo install -m 755 "$TMP_BIN" /usr/local/bin/k3d || { rm -f "$TMP_BIN"; echo "ERROR: install failed"; exit 1; }
-rm -f "$TMP_BIN"
+sudo install -m 755 "$TMP_BIN" /usr/local/bin/k3d || { echo "ERROR: install failed"; exit 1; }
 
 if ! command -v k3d &> /dev/null; then
   echo "ERROR: k3d installation failed"

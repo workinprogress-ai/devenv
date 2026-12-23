@@ -40,8 +40,8 @@ if [ "$ARCH_SUFFIX" = "arm64" ]; then
 fi
 
 DOWNLOAD_URL="https://get.helm.sh/helm-v${HELM_VERSION}-linux-${ARCH_SUFFIX}.tar.gz"
-TMP_TARBALL="$(mktemp --suffix=.tar.gz)"
-EXTRACT_DIR="$(mktemp -d)"
+TMP_TARBALL="$(mktemp -p "${TMPDIR:-/var/tmp}" --suffix=.tar.gz)"
+EXTRACT_DIR="$(mktemp -d -p "${TMPDIR:-/var/tmp}")"
 trap 'rm -rf "$TMP_TARBALL" "$EXTRACT_DIR"' EXIT
 
 if ! curl -fsSL "$DOWNLOAD_URL" -o "$TMP_TARBALL"; then

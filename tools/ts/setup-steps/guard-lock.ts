@@ -12,9 +12,10 @@
 // clone under repos/. Idempotent: a locked set is left as it is.
 import { toolbox } from "./lib.ts";
 import { EXIT_MISUSE } from "../../lib/core/exit-codes.ts";
-import { STARTUP_WAIT_MS, clearStaleLock, finalLock, lockUnlessUserUnlocked, realLockIo, realSetFs, LockBusyError } from "../../lib/domain/guard-lock.ts";
+import { STARTUP_WAIT_MS, clearStaleLock, finalLock, lockUnlessUserUnlocked, realLockIo, realSetFs, LockBusyError, withUnlockedSync, writeToolboxSync } from "../../lib/domain/guard-lock.ts";
 import { resolveToolboxLockRoot } from "../../lib/domain/guard-lock-set.ts";
 import { checkDrift, driftSummary } from "../../lib/domain/guard-drift.ts";
+import { ensureRuntimeDirs, ensureStateParent, missingRuntimeDirs } from "../../lib/domain/runtime-layout.ts";
 
 const mode = process.argv[2] ?? "converge";
 if (!["converge", "clear", "final", "report"].includes(mode)) {
@@ -39,6 +40,17 @@ try {
     const line = driftSummary(checkDrift(root));
     if (line !== "") console.error(`guard-lock: ${line}`);
     process.exit(0);
+  }
+  // A locked root refuses new entries, so a runtime directory that is missing now could not be created later.
+  if (missingRuntimeDirs(root).length > 0) {
+    try {
+      ensureStateParent(root);
+      // At container start a running writer is waited for no longer than the final lock below waits.
+      if (mode === "final") withUnlockedSync(root, () => ensureRuntimeDirs(root), { boundMs: STARTUP_WAIT_MS });
+      else writeToolboxSync(resolved, undefined, () => ensureRuntimeDirs(root));
+    } catch (err) {
+      console.error(`guard-lock: could not create the missing runtime directories: ${(err as Error).message}`);
+    }
   }
   const result = mode === "final" ? await finalLock(root, realLockIo(), STARTUP_WAIT_MS) : await lockUnlessUserUnlocked(root, realLockIo());
   const { locked, tally } = result;

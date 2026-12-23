@@ -11,8 +11,9 @@
 // print cannot end up in a recorded result.
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
+import { diskTempBase } from "../core/temp-dir.ts";
 import { hookCommand } from "../domain/claude-guard.ts";
 import type { EvalFixture } from "./fixtures/index.ts";
 import { resolveInstructions } from "./instructions.ts";
@@ -58,7 +59,7 @@ export function installGuard(ws: EvalWorkspace): void {
 
 /** Remove login copies an earlier run left behind. A run that was killed never reaches its own cleanup, so a copy
  *  older than `maxAgeMs` (a run lasts minutes) is stale and is deleted; a younger one may belong to a run in progress. */
-export function sweepStaleCredentials(root: string = tmpdir(), maxAgeMs: number = 60 * 60 * 1000, now: number = Date.now()): number {
+export function sweepStaleCredentials(root: string = diskTempBase(), maxAgeMs: number = 60 * 60 * 1000, now: number = Date.now()): number {
   let removed = 0;
   let entries: string[];
   try {

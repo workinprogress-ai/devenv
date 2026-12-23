@@ -1,7 +1,7 @@
 // runtime-layout.ts — the writable side of the toolbox root, prepared while the toolbox is open: the root-level
 // runtime directories, and the one-time move of the machine-local files that used to live under .devcontainer/.
 // Setup runs this before the lock is taken; the lock tool itself creates and moves nothing.
-import { cpSync, existsSync, lstatSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ROOT_RUNTIME_DIRS } from "./guard-lock-set.ts";
 import { userCustomDir } from "../core/user-custom.ts";
@@ -23,17 +23,32 @@ export function legacyMoves(root: string): LegacyMove[] {
   ];
 }
 
+/** The root-level runtime directories that do not exist (never .git). */
+export function missingRuntimeDirs(root: string): string[] {
+  return ROOT_RUNTIME_DIRS.filter((name) => name !== ".git" && !existsSync(join(root, name)));
+}
+
 /** Create the root-level runtime directories that are missing (never .git); returns the ones it created. */
 export function ensureRuntimeDirs(root: string): string[] {
-  const created: string[] = [];
-  for (const name of ROOT_RUNTIME_DIRS) {
-    if (name === ".git") continue;
-    const dir = join(root, name);
-    if (existsSync(dir)) continue;
+  const missing = missingRuntimeDirs(root);
+  for (const name of missing) mkdirSync(join(root, name), { recursive: true });
+  return missing;
+}
+
+/**
+ * Create .runtime/ when it is missing, even under a locked root. The writer lock keeps its state there, so no writer can
+ * open the root to create it: the root directory alone is made writable for the one mkdir and gets its mode back.
+ */
+export function ensureStateParent(root: string): void {
+  const dir = join(root, ".runtime");
+  if (existsSync(dir)) return;
+  const mode = statSync(root).mode & 0o7777;
+  chmodSync(root, mode | 0o200);
+  try {
     mkdirSync(dir, { recursive: true });
-    created.push(name);
+  } finally {
+    chmodSync(root, mode);
   }
-  return created;
 }
 
 const present = (path: string): boolean => {

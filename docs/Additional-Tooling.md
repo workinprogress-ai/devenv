@@ -430,7 +430,7 @@ The `--wip` lane delegates to `git-wip`: stages everything (unless `--staged-onl
 
 ```bash
 repo-commit "feat(sync): add retry with backoff"
-repo-commit --file /tmp/msg.txt          # long messages: write to a temp file first
+repo-commit --file .local-artifacts/msg.txt   # long messages: write to a temp file first
 repo-commit --wip "checkpoint before refactor"   # WIP lane (delegates to git-wip)
 ```
 
@@ -451,7 +451,7 @@ Partial staging rides the engine in `tools/lib/domain/hunk-stage.ts`: selectors 
 ```bash
 repo-stage tools/ts/repo-stage.ts          # stage exactly this file
 repo-stage --unstage tools/ts/repo-stage.ts
-repo-stage --patch /tmp/h2.patch             # stage exactly the patch's hunks
+repo-stage --patch "$DEVENV_ROOT/tmp/h2.patch"   # stage exactly the patch's hunks
 repo-stage --batch .local-artifacts/batch-1.md            # validate + summary
 repo-stage --batch .local-artifacts/batch-1.md --group 2  # stage group 2
 repo-stage --batch .local-artifacts/batch-1.md --group 2 --dry-run

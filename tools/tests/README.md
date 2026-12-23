@@ -81,9 +81,11 @@ vitest run: the workers and the tools they spawn inherit `NODE_COMPILE_CACHE`
 (the hermetic env keeps `NODE_*` variables), and a spawn costs a fraction of an
 uncached start.
 
-- **Where it lives:** `devenv-vitest-compile-cache-<uid>` under the OS temp
-  directory. It persists across runs, so only the first run after a clean temp
-  directory pays the compile cost; deleting it is always safe.
+- **Where it lives:** `/var/tmp/devenv-vitest-compile-cache-<uid>`, on disk
+  because it grows past a gigabyte. It is shared by all runs, so only the first
+  run after it was removed pays the compile cost; deleting it is always safe.
+  The temp sweep removes it at a container start, or after 6 hours without a
+  new compile.
 - **Never stale:** the cache is keyed on the source content, so an edited tool
   is recompiled. The tests still execute the shipped TypeScript.
 - **Override:** a `NODE_COMPILE_CACHE` already set in the environment wins. Set
@@ -180,6 +182,17 @@ would otherwise resolve fixture paths relative to the CWD and scatter (or
 overwrite) files in the repo — this has happened once, which is why the rule
 is a guard, not a convention. `tools/tests/ts/bootstrap-functions.test.ts`
 (`tmpPath`) is the reference implementation.
+
+## Each run has one temp root, removed at the end
+
+`harness/temp-root.ts` creates `/var/tmp/dvt-XXXXXX` when a run starts and
+points `TMPDIR` at it, so every fixture and every spawned tool writes there; the
+end of the run removes it whole. It is on disk because `/tmp` is held in memory
+in the dev container. A run that is killed leaves its root behind, and the
+container's stale temp sweep removes it.
+
+A test that gives a child an environment without `TMPDIR` still writes to
+`/tmp`. The run fails at the end and names those entries: pass `TMPDIR` through.
 
 ## Running Tests
 

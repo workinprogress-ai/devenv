@@ -56,7 +56,7 @@ issue-artifact-get --issue <N> --doc-id <DOC_ID> --write-body <repo-root>/.local
 issue-artifact-upsert --issue <N> --body-file <repo-root>/.local-artifacts/<artifact>.md
 ```
 
-If the user explicitly asks for a temp-folder working copy instead, `/tmp` is acceptable — but `.local-artifacts/` is the default (see the [standard local markdown folder](../../_conventions.md#standard-local-markdown-folder-local-artifacts)).
+If the user explicitly asks for a temp-folder working copy instead, `$DEVENV_ROOT/tmp` is acceptable (never `/tmp`, which is held in memory) — but `.local-artifacts/` is the default (see the [standard local markdown folder](../../_conventions.md#standard-local-markdown-folder-local-artifacts)).
 
 When the local working copy is already the session source of truth, the minimal correct write path is `issue-artifact-upsert`. The tool takes `doc_id` from the file header; its body sources are in its `--help`. Use `issue-artifact-list` or `issue-artifact-select` only to resolve real ambiguity, not as a mandatory preflight before every save.
 
@@ -84,8 +84,8 @@ Use `issue-comment` for freeform discoveries or status notes that are not persis
 
 ```bash
 issue-comment <N> --body "Discovered the retry policy already exists in <try-chain-library> — reused it instead of building from scratch."
-issue-comment <N> --body-file /tmp/discovery.md
-issue-comment <N> --body-file /tmp/discovery.md --dry-run
+issue-comment <N> --body-file .local-artifacts/tmpN.md
+issue-comment <N> --body-file .local-artifacts/tmpN.md --dry-run
 ```
 
 Use `issue-create` for adjacent bugs or out-of-scope follow-up work the user wants tracked separately.
@@ -93,7 +93,7 @@ Use `issue-create` for adjacent bugs or out-of-scope follow-up work the user wan
 ```bash
 issue-create \
   --title "<short title>" \
-  --body-file /tmp/new-issue.md \
+  --body-file .local-artifacts/tmpN.md \
   --type Bug \
   --label "discovered-while:#<parent-N>" \
   --parent <parent-N>

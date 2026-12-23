@@ -238,8 +238,8 @@ For either GH-issue or plan-file entry paths, explicitly set terminal working di
 
 When associated `<N>` + `<DOC_ID>` are known, run a **one-time artifact freshness check at session start** (not at each phase end):
 
-1. Fetch the current artifact once via `issue-artifact-get`, writing the body to `/tmp/artifact-fresh.md`.
-2. Compare with the local `<plan_file>` via `diff /tmp/artifact-fresh.md <plan_file>` — identical output means fresh; any difference is drift to review (the `header.updated_at_utc` field in the tool output shows when the remote was last republished).
+1. Fetch the current artifact once via `issue-artifact-get`, writing the body to `$DEVENV_ROOT/tmp/artifact-fresh.md`.
+2. Compare with the local `<plan_file>` via `diff $DEVENV_ROOT/tmp/artifact-fresh.md <plan_file>` — identical output means fresh; any difference is drift to review (the `header.updated_at_utc` field in the tool output shows when the remote was last republished).
 3. If materially different, reconcile before starting execution (ask user whether to adopt remote, keep local, or merge).
 
 During the same session, assume this working copy is authoritative unless the user indicates external edits occurred.

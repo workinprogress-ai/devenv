@@ -9,6 +9,7 @@
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { diskTempBase, scopedTempDir } from "../lib/core/temp-dir.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { calculateNextVersion, getLatestVersionTag } from "../lib/domain/release/version.ts";
@@ -93,7 +94,8 @@ function main(): void {
     process.exit(1);
   }
 
-  const publishDir = mktempDir();
+  const publishTemp = scopedTempDir("cs-publish-", diskTempBase());
+  const publishDir = publishTemp.path;
   console.log(`Publishing to ${publishDir}`);
   console.log(`Publishing version ${version}`);
 
@@ -188,26 +190,13 @@ function main(): void {
     }
   }
 
-  // Cleanup: remove the temporary publish directory (bash EXIT trap).
   console.error(`Cleaning up temporary publish directory: ${publishDir}`);
-  rmSync(publishDir, { recursive: true, force: true });
+  publishTemp.cleanup();
 
   if (hadError) {
     console.error("WARNING: Some packages may not have been removed from the cache.");
     console.error("Suggest running: dotnet nuget locals all --clear");
   }
-}
-
-function mktempDir(): string {
-  const base = join(process.env.TMPDIR ?? "/tmp", "cs-publish-");
-  for (let i = 0; i < 1000; i++) {
-    const candidate = `${base}${Date.now()}-${i}`;
-    if (!existsSync(candidate)) {
-      mkdirSync(candidate, { recursive: true });
-      return candidate;
-    }
-  }
-  throw new Error("could not create a temp publish dir");
 }
 
 main();

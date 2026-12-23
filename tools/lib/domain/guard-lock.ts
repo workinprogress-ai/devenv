@@ -7,6 +7,7 @@
 // State lives in <root>/.runtime/guard-lock/, outside every locked tree:
 //   writer.lock.d/   the writer lock, taken with an atomic mkdir; holder = "<pid> <started>"
 //   user-unlocked    the time of the user's own unlock (epoch seconds); while it exists, writers leave the set open
+import { constants as osConstants } from "node:os";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { IMPORT_DIRS, lockPlan, lockSet, type LockPlanFs, type LockRoot, type LockRootFs } from "./guard-lock-set.ts";
@@ -399,7 +400,7 @@ export interface UnlockedRun<T> {
 export interface WithUnlockedOptions {
   io?: LockIo;
   boundMs?: number;
-  /** Relock and release on SIGTERM and SIGINT before exiting. Default true; a caller that forwards signals itself passes false. */
+  /** Relock and release on SIGTERM, SIGINT, SIGHUP and SIGQUIT before exiting. Default true; a caller that forwards signals itself passes false. */
   signals?: boolean;
 }
 
@@ -417,12 +418,9 @@ export async function withUnlocked<T>(root: string, fn: () => T | Promise<T>, op
   const handle = options.signals !== false;
   const onSignal = (signal: NodeJS.Signals): void => {
     section.finish();
-    process.exit(128 + (signal === "SIGINT" ? 2 : 15));
+    process.exit(128 + osConstants.signals[signal]);
   };
-  if (handle) {
-    process.once("SIGTERM", onSignal);
-    process.once("SIGINT", onSignal);
-  }
+  if (handle) for (const signal of RELOCK_SIGNALS) process.on(signal, onSignal);
   // A process.exit inside fn would otherwise leave the set open.
   const onExit = exitRelock(section);
   process.once("exit", onExit);
@@ -433,12 +431,15 @@ export async function withUnlocked<T>(root: string, fn: () => T | Promise<T>, op
   } finally {
     section.finish();
     process.removeListener("exit", onExit);
-    if (handle) {
-      process.removeListener("SIGTERM", onSignal);
-      process.removeListener("SIGINT", onSignal);
-    }
+    if (handle) for (const signal of RELOCK_SIGNALS) process.removeListener(signal, onSignal);
   }
 }
+
+/**
+ * A closed terminal (SIGHUP) would otherwise leave the set open and the lock held. The listeners stay installed while
+ * the relock runs, so that a second signal cannot fall back to the default kill half way through it.
+ */
+const RELOCK_SIGNALS: readonly NodeJS.Signals[] = ["SIGTERM", "SIGINT", "SIGHUP", "SIGQUIT"];
 
 /** The exit listener of a writer's section: relock when the process ends early, and say so when the relock is incomplete. */
 function exitRelock(section: { finish(): Tally }): () => void {
@@ -462,12 +463,9 @@ export function withUnlockedSync<T>(root: string, fn: () => T, options: WithUnlo
   const handle = options.signals === true;
   const onSignal = (signal: NodeJS.Signals): void => {
     section.finish();
-    process.exit(128 + (signal === "SIGINT" ? 2 : 15));
+    process.exit(128 + osConstants.signals[signal]);
   };
-  if (handle) {
-    process.once("SIGTERM", onSignal);
-    process.once("SIGINT", onSignal);
-  }
+  if (handle) for (const signal of RELOCK_SIGNALS) process.on(signal, onSignal);
   const onExit = exitRelock(section);
   process.once("exit", onExit);
   try {
@@ -477,10 +475,7 @@ export function withUnlockedSync<T>(root: string, fn: () => T, options: WithUnlo
   } finally {
     section.finish();
     process.removeListener("exit", onExit);
-    if (handle) {
-      process.removeListener("SIGTERM", onSignal);
-      process.removeListener("SIGINT", onSignal);
-    }
+    if (handle) for (const signal of RELOCK_SIGNALS) process.removeListener(signal, onSignal);
   }
 }
 

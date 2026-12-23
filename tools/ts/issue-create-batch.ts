@@ -15,7 +15,6 @@
 
 import { basename, join } from "node:path";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 
 import { load, JSON_SCHEMA } from "js-yaml";
 
@@ -29,6 +28,7 @@ import { childOfMap } from "../lib/domain/issues/types.ts";
 import { providerRepoTarget, requireRepoTarget } from "../lib/providers/provider-core.ts";
 import { issuesList } from "../lib/providers/facade/issues.ts";
 import { spawnSync } from "node:child_process";
+import { diskTempBase } from "../lib/core/temp-dir.ts";
 
 assertNodeFloor();
 
@@ -609,7 +609,7 @@ async function main(argv: string[]): Promise<number> {
   const count = mode === "fast" ? fastEntries.length : entries.length;
 
   const createMode = values["create"] === true && cli.common.dryRun !== true;
-  const tempDir = mkdtempSync(join(tmpdir(), "issue-create-batch."));
+  const tempDir = mkdtempSync(join(diskTempBase(), "issue-create-batch."));
   const ctx: BatchCtx = {
     defaults: manifestDefaults,
     tempDir,

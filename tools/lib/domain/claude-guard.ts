@@ -9,7 +9,8 @@
 // settings here; the step does the file I/O.
 //
 // On by default: the guard is installed unless the opt-out file exists.
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { bashQuote } from "../core/shell-quote.ts";
 
 /** The devenv config directory for machine-local guard files, outside every repository. */
@@ -152,3 +153,15 @@ export function removeGuard(settings: Obj, options: { attribution?: boolean } = 
 
 /** The text to write back. */
 export const settingsText = (settings: Obj): string => `${JSON.stringify(settings, null, 2)}\n`;
+
+/** Write a user settings file beside itself and rename; one that is a link is written through, never replaced. */
+export function writeSettingsFile(file: string, settings: Obj): void {
+  const target = existsSync(file) ? realpathSync(file) : file;
+  mkdirSync(dirname(target), { recursive: true });
+  const part = `${target}.${process.pid}.part`;
+  // An existing file keeps its permission bits (a settings file is often 0600); a new one is written as usual.
+  const mode = existsSync(target) ? statSync(target).mode & 0o7777 : undefined;
+  writeFileSync(part, settingsText(settings), mode === undefined ? undefined : { mode });
+  if (mode !== undefined) chmodSync(part, mode);
+  renameSync(part, target);
+}

@@ -16,10 +16,10 @@
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, chmodSync, existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bashQuote } from "../../lib/core/shell-quote.ts";
 import { toolbox, setupDir, seed } from "./lib.ts";
+import { diskTempBase } from "../../lib/core/temp-dir.ts";
 
 const root = toolbox();
 const out = join(root, ".runtime", "env-vars.sh");
@@ -80,7 +80,7 @@ function dropUserFileSourcing(tail: string): string {
 
 /** True when the content parses as bash (`bash -n`, nothing is executed). */
 function isValidBash(content: string): boolean {
-  const dir = mkdtempSync(join(tmpdir(), "env-vars-check-"));
+  const dir = mkdtempSync(join(diskTempBase(), "env-vars-check-"));
   try {
     const file = join(dir, "candidate.sh");
     writeFileSync(file, content, { mode: 0o600 });

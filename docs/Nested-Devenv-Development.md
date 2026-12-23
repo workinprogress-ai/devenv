@@ -40,7 +40,7 @@ no root file can change. The directories under the root keep their own permissio
 tools write to stay writable: `repos/`, `tmp/`, `playground/`, `.runtime/`, `.local-artifacts/`,
 `.local-memory/`, `.prompts/`, `.debug/`, `.cache/`, `.installs/`, `.setup/`, `mnt/`,
 `node_modules/`, `.pnpm-store/` and `.git/`. Setup creates these while the environment is open (the
-`directories` setup step); the lock tool never creates anything. A new root-level runtime directory
+`guard-open` and `directories` setup steps, and the lock step before it locks); the lock tool never creates anything. A new root-level runtime directory
 therefore has to be added to `ROOT_RUNTIME_DIRS` in
 [guard-lock-set.ts](../tools/lib/domain/guard-lock-set.ts), which the setup step and the
 agent guard both read.

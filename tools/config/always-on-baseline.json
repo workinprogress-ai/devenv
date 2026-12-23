@@ -8,7 +8,7 @@
     },
     "rules": {
       "path": "copilot/copilot-rules.md",
-      "ceiling": 26993
+      "ceiling": 27453
     },
     "agents": {
       "path": "AGENTS.md",
@@ -20,6 +20,6 @@
     }
   },
   "lastReset": {
-    "reason": "lowered to measured size"
+    "reason": "temporary-files-on-disk rule added: agents filled the memory-backed /tmp"
   }
 }

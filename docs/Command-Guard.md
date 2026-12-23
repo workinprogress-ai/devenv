@@ -866,6 +866,11 @@ it is friction against accidents, not a barrier.
   shows each tree, the marker and any writer lock). The updaters (`git-update`, the setup steps, the
   side-repo sync) open the trees, do their work and relock; `exec-unlocked` does the same for any
   command. A container start clears a stuck writer lock and locks the trees again.
+- **Setup holds the trees open once.** `setup` takes the writer lock for its whole run, so a step that
+  writes joins it instead of locking the root for the steps after it, and any other writer waits its turn
+  until setup ends; one that waits longer than about 130 seconds gives up, so run it again afterwards. The trees are locked again when the run ends, also after a failed step, Ctrl-C or
+  `SIGTERM`. Setup and the container start create missing runtime directories (`repos/`, `tmp/` and the
+  others) before they lock the root, because nothing can add one afterwards.
 - **Writers take turns.** An atomic directory under `.runtime/guard-lock` is the writer lock. A writer
   that cannot take it within about 130 seconds fails without running its command. A dead holder is
   never taken over automatically; `lock --force` clears it, and a container start does too. A writer

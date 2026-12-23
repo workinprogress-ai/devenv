@@ -147,6 +147,39 @@ from a normal terminal is never affected. The toolbox's own code (`tools/` subdi
 
 The `claude-state` setup step keeps Claude Code's `projects/` (sessions), `file-history/` and `plans/` under `.runtime/claude/` on the workspace volume and links `~/.claude/<folder>` to them, so a rebuilt container finds them again. Data already in a real `~/.claude/<folder>` is merged in first and never overwrites what is there. Credentials, `settings.json` and `sessions/` stay in the home directory; you sign in again after a rebuild.
 
+### Temporary files stay out of memory
+
+`/tmp` in the dev container is held in memory (a tmpfs), so files left there take RAM. Temporary data
+therefore has two homes on disk:
+
+- **Agents** use `tmp/` in the workspace root. The `claude-integration` setup step sets
+  `CLAUDE_CODE_TMPDIR` in `~/.claude/settings.json` to that folder, so Claude Code's own scratch files
+  land there too (from the next session on). A value you set yourself is kept. Nothing cleans this
+  folder automatically, because research prototypes live there; Claude Code removes its own old
+  scratch folders.
+- **Setup, the installers and the test suite** use `/var/tmp`. Set `TMPDIR` to send setup and the
+  installers somewhere else.
+
+`container-start.sh` also removes what programs left behind in `/tmp` and in `/var/tmp`, which
+survives a restart:
+
+- **At container start** it removes entries in which nothing is newer than this start.
+- **Every hour** it removes entries in which nothing was written or changed for 6 hours. Reading a
+  file does not reliably keep it.
+
+It keeps what a running process has open or names, entries of other users, and the names other programs
+look up (X11, dbus, VS Code and the container's own logs). It sees other users' open files through
+`sudo`; without password-less sudo, or for a process that hides from it, only their mounts and command
+lines count. The hourly sweep also keeps sockets, and Claude Code's and VS Code's entries while those
+programs run. To see what it would do without removing anything:
+
+```bash
+node tools/ts/setup-steps/temp-sweep.ts idle --dry-run   # or: boot --dry-run
+```
+
+Do not keep anything you need in `/tmp` or `/var/tmp`. The hourly results are in
+`/tmp/session-reaper.log`.
+
 ### Agent command-line tools
 
 The bootstrap's `copilot-cli` step installs the GitHub Copilot CLI (the `@github/copilot` npm

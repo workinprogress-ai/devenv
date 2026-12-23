@@ -8,10 +8,10 @@
 
 import { basename } from "node:path";
 import { spawnSync } from "node:child_process";
-import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { scopedTempDir } from "../lib/core/temp-dir.ts";
 import { EXIT_API_FAILURE, EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logError, logInfo } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
@@ -161,17 +161,16 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (useEditor) {
-    const tmp = mkdtempSync(join(tmpdir(), "gh-pr-reply."));
-    const tmpFile = join(tmp, "reply.md");
+    const temp = scopedTempDir("gh-pr-reply.");
+    const tmpFile = join(temp.path, "reply.md");
     writeFileSync(tmpFile, "");
     const ed = openInEditor(tmpFile);
     if (!ed.ok) {
-      rmSync(tmp, { recursive: true, force: true });
       logError("Editor exited with error");
       return EXIT_GENERAL_ERROR;
     }
     bodyText = readFileSync(tmpFile, "utf8");
-    rmSync(tmp, { recursive: true, force: true });
+    temp.cleanup();
     if (bodyText.replace(/\s/g, "") === "") {
       logError("Comment body is empty — aborting");
       return EXIT_GENERAL_ERROR;

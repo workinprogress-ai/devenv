@@ -41,12 +41,11 @@ echo "Downloading doctl v${DOCTL_VERSION}..."
 
 # Download and install doctl
 DOWNLOAD_URL="https://github.com/digitalocean/doctl/releases/download/v${DOCTL_VERSION}/doctl-${DOCTL_VERSION}-linux-${ARCH_SUFFIX}.tar.gz"
-TMP_TARBALL="$(mktemp --suffix=.tar.gz)"
+TMP_TARBALL="$(mktemp -p "${TMPDIR:-/var/tmp}" --suffix=.tar.gz)"
 trap 'rm -f "$TMP_TARBALL"' EXIT
 
 if ! curl -fsSL "$DOWNLOAD_URL" -o "$TMP_TARBALL"; then
   echo "ERROR: Failed to download doctl from $DOWNLOAD_URL"
-  rm -f "$TMP_TARBALL"
   exit 1
 fi
 
@@ -56,14 +55,12 @@ if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
   echo "ERROR: doctl checksum mismatch for ${ARCH_SUFFIX}"
   echo "  expected: $EXPECTED_SHA256"
   echo "    actual: $ACTUAL_SHA256"
-  rm -f "$TMP_TARBALL"
   exit 1
 fi
 
 # Extract and install
 if ! sudo tar xf "$TMP_TARBALL" -C /usr/local/bin; then
   echo "ERROR: Failed to extract doctl"
-  rm -f "$TMP_TARBALL"
   exit 1
 fi
 

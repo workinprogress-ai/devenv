@@ -5,9 +5,9 @@
 // resolved through resolveTier with a no-manifests repos root, serialized in
 // the baseline's recorded shape. Run once after a descriptor change; verify
 // with the tier-resolve suite; delete afterwards.
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { scopedTempDir } from "../lib/core/temp-dir.ts";
 import { generatedTierSnapshot } from "../lib/domain/tier-snapshot.ts";
 import { resolveTier } from "../lib/domain/command-descriptors.ts";
 import { corpusInvocations, declaredInvocations } from "../tests/ts/lib/tier-invocations.ts";
@@ -15,7 +15,7 @@ import { corpusInvocations, declaredInvocations } from "../tests/ts/lib/tier-inv
 const BASELINE = "tools/tests/fixtures/tier-resolve-baseline.json";
 // An empty repos root — the manifest layer is machine-specific and excluded,
 // exactly as the vitest global snapshot builds it.
-const none = mkdtempSync(join(tmpdir(), "tier-resolve-regen-"));
+const none = scopedTempDir("tier-resolve-regen-").path;
 const noRepos = join(none, "repos");
 mkdirSync(noRepos, { recursive: true });
 

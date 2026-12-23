@@ -4,9 +4,9 @@
 // each database into a timestamped subfolder. A failed dump is non-zero.
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { scopedTempDir } from "../lib/core/temp-dir.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { EXIT_API_FAILURE, EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
@@ -68,8 +68,8 @@ console.log("Listing non-built-in databases from the MongoDB cluster...");
 // Run mongosh to a temp file and capture its exit code directly: a mongosh
 // failure must abort, not feed warnings/failures into the backup loop as
 // database names.
-const listDir = mkdtempSync(join(tmpdir(), "mongobackup-"));
-const listFile = join(listDir, "dbs.txt");
+const listDir = scopedTempDir("mongobackup-");
+const listFile = join(listDir.path, "dbs.txt");
 let listRc: number;
 {
   const r = spawnSync(
@@ -87,7 +87,6 @@ let listRc: number;
 }
 
 if (listRc !== 0) {
-  rmSync(listDir, { recursive: true, force: true });
   console.error("Error: failed to list databases from the cluster (mongosh exited non-zero).");
   process.exit(EXIT_API_FAILURE);
 }
@@ -104,13 +103,12 @@ for (const line of readFileSync(listFile, "utf8").split("\n")) {
     continue;
   }
   if (!/^[A-Za-z0-9_.-]+$/.test(name)) {
-    rmSync(listDir, { recursive: true, force: true });
     console.error(`Error: mongosh returned an invalid database name: '${name}' — aborting backup.`);
     process.exit(EXIT_API_FAILURE);
   }
   databases.push(name);
 }
-rmSync(listDir, { recursive: true, force: true });
+listDir.cleanup();
 
 if (databases.length === 0) {
   console.error("Error: no non-built-in databases found to back up.");

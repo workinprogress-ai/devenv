@@ -29,7 +29,6 @@
 
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync, appendFileSync, mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { azureHttp } from "./http.ts";
 import { azureOrgProject, azureUri } from "./urls.ts";
@@ -91,6 +90,7 @@ import { pipelinesWorkflowList } from "./pipelines.ts";
 import { EXIT_MISUSE } from "../../core/exit-codes.ts";
 import { createTeardown, installSignalHandlers } from "../smoke-teardown.ts";
 import { ignoreNotFound, settleDeleteAttempts } from "./live-guards.ts";
+import { diskTempBase } from "../../core/temp-dir.ts";
 
 // ---------------------------------------------------------------------------
 // Harness
@@ -559,7 +559,7 @@ if (tier === "write") {
 
   // 2. Push a branch with one commit (git ops via CLI + askpass; the default
   // branch is seeded first because an empty repo has none).
-  const smokeTmp = mkdtempSync(join(tmpdir(), "azu-smoke-"));
+  const smokeTmp = mkdtempSync(join(diskTempBase(), "azu-smoke-"));
   td.record("tempdir", smokeTmp, `rm -rf ${smokeTmp}`, () => rmSync(smokeTmp, { recursive: true, force: true }));
   tmpClone = join(smokeTmp, "clone");
   const askpass = join(smokeTmp, "askpass.sh");

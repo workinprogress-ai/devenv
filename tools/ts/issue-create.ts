@@ -14,9 +14,9 @@
 // with named errors under automation.
 
 import { basename, isAbsolute, join } from "node:path";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 
+import { scopedTempDir } from "../lib/core/temp-dir.ts";
 import { EXIT_API_FAILURE, EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logDebug, logError, logInfo, logWarn } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
@@ -604,8 +604,8 @@ async function main(argv: string[]): Promise<number> {
       const frontmatterTitle = parseFrontmatterTitle(raw);
       const tmpl = templateBody(raw);
       if (useEditor) {
-        const tmp = mkdtempSync(join(tmpdir(), "gh-issue."));
-        const tmpFile = join(tmp, "issue.md");
+        const temp = scopedTempDir("gh-issue.");
+        const tmpFile = join(temp.path, "issue.md");
         writeFileSync(tmpFile, `${title !== "" ? title : frontmatterTitle}\n---\n${tmpl}`);
         logDebug(`Opening template in editor: ${process.env["EDITOR"] ?? "nano"}`);
         const ed = openInEditor(tmpFile);
@@ -623,7 +623,7 @@ async function main(argv: string[]): Promise<number> {
           title = nl === -1 ? edited : edited.slice(0, nl);
           body = nl === -1 ? "" : edited.slice(nl + 1);
         }
-        rmSync(tmp, { recursive: true, force: true });
+        temp.cleanup();
       } else {
         body = tmpl;
         if (title === "") title = frontmatterTitle;

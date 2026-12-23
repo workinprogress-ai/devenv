@@ -4,9 +4,9 @@
 // pickers map to clack multiselect on a TTY and fail closed without one.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { diskTempBase, scopedTempDir } from "../lib/core/temp-dir.ts";
 import { confirm, multiSelect } from "../lib/ui/prompts.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
@@ -645,17 +645,14 @@ endSha = finalCommits[finalCommits.length - 1] as string;
 
 // --- output ---
 let outputRoot = join(repoRoot, ".local-artifacts", "fork-export", rangeSlug);
-let tempOutputRoot = "";
 if (applyTo !== "") {
-  tempOutputRoot = mkdtempSync(join(tmpdir(), "fork-export."));
-  outputRoot = tempOutputRoot;
+  outputRoot = scopedTempDir("fork-export.", diskTempBase()).path;
 } else {
   mkdirSync(outputRoot, { recursive: true });
 }
 const tempRefs: { name: string; tip: string }[] = [];
 process.on("exit", () => {
   for (const { name, tip } of tempRefs) g(["-C", repoRoot, "update-ref", "-d", name, tip]);
-  if (tempOutputRoot !== "") rmSync(tempOutputRoot, { recursive: true, force: true });
 });
 
 let bundleFile = "";

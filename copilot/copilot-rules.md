@@ -184,7 +184,7 @@ When a terminal command is run asynchronously, or a synchronous command times ou
 - **If and only if genuine overlap is required** (a server the user will use now, a watch task that must keep running), use the terminal tool's ASYNC mode — that is the tracked background mechanism: it returns a terminal ID, tracks the process, and notifies automatically on completion or input need. Its "indefinitely" wording describes the typical use, not a restriction: a finite 8-minute run qualifies when overlap is genuinely wanted. Never end a turn with an untracked background job.
 - **Do not actively poll for completion.** Never call a terminal-output tool repeatedly "just to check," and never invent your own wait loop (`sleep`, spin-checking, re-running a status command on a timer) to substitute for the automatic notification.
 - **End the turn and wait.** If a long-running command hasn't finished, stop — don't fill the wait with filler commentary, speculative edits, or unrelated work "to stay busy" while it runs.
-- **Hand back a monitor command.** When you end the turn with a legitimately tracked process running (async mode), include a quick one-liner bash command the user can run to watch it (e.g. `tail -f /tmp/build.log`, `ps -p <pid>`, or `lsof -p <pid>`). This gives the user visibility during the wait without the agent polling.
+- **Hand back a monitor command.** When you end the turn with a legitimately tracked process running (async mode), include a quick one-liner bash command the user can run to watch it (e.g. `tail -f <log file>`, `ps -p <pid>`, or `lsof -p <pid>`). This gives the user visibility during the wait without the agent polling.
 - **If a detached job is discovered already running**, do not adopt it silently: say so, hand back the one-line check command for its log, and make checking its result the FIRST action of the next turn. If you doubt a notification will come (a process may have died silently or the harness missed it), say so explicitly and ask the user to check, rather than silently falling back to polling.
 - This rule is model-agnostic: it applies to every session regardless of which model is running it. If you catch yourself reaching for a poll-and-check pattern — or reaching for `nohup` — that is the signal to stop and let the tracked mechanism do its job instead.
 
@@ -216,6 +216,10 @@ When a terminal command is run asynchronously, or a synchronous command times ou
 // GOOD: // --help must never be treated as a token: an unrecognized flag would otherwise fall through to the token path.
 // GOOD: // _id is guaranteed to be a string by the ingest layer; no fallback path is required.
 ```
+
+## `temporary-files-on-disk`
+
+**Temporary files go in `tmp/` at the workspace root (`$DEVENV_ROOT/tmp`), in a folder named for the task, never in `/tmp`.** The dev container keeps `/tmp` in memory, so what lands there takes RAM from everything else. This covers scripts, logs, downloads and saved command output, and it holds when a tool or prompt suggests a `/tmp` path. Remove the folder when the task is done. Ephemeral markdown follows the next rule instead.
 
 ## `ephemeral-markdown`
 

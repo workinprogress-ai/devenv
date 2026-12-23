@@ -271,17 +271,16 @@ install_yq() {
     # A private temp file, not a fixed /tmp path: a predictable name in a
     # world-writable directory can be pre-created or swapped by another user
     # between the download and the move into /usr/local/bin.
-    local yq_tmp
-    yq_tmp=$(mktemp) || return 1
-    if download_verified "$yq_url" "$yq_tmp" "${!yq_sha_var}"; then
+    # The subshell gives the file its own EXIT trap, so an interrupt removes it too.
+    (
+        yq_tmp=$(mktemp -p "${TMPDIR:-/var/tmp}") || exit 1
+        trap 'rm -f "$yq_tmp"' EXIT
+        # download_verified says why it failed (download failure or digest mismatch)
+        download_verified "$yq_url" "$yq_tmp" "${!yq_sha_var}" || exit 1
         sudo chmod +x "$yq_tmp"
         sudo mv "$yq_tmp" /usr/local/bin/yq
-        echo "✓ yq installed successfully"
-    else
-        # download_verified has already said why (download failure or digest mismatch)
-        rm -f "$yq_tmp"
-        exit 1
-    fi
+    ) || exit 1
+    echo "✓ yq installed successfully"
 }
 
 # Fail fast and loudly when the host `setup` answers are missing: nothing below

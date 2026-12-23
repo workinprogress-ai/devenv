@@ -199,9 +199,11 @@ describe("setup --all (stubbed module chain)", () => {
   }
 
   function runWithSteps(args: string[], stepsDir: string): RunResult {
-    // The toolbox root is named explicitly: without it setup refuses to run from a clone nested under a
-    // running environment, and this suite must pass wherever the checkout happens to live.
-    const r = runHarness("setup", args, { env: { DEVENV_SETUP_STEPS_DIR: stepsDir, DEVENV_TOOLBOX_ROOT: REPO_ROOT } });
+    // The toolbox root is an empty directory: setup opens and locks the root it is given, which must never be the
+    // checkout under test, and without one it refuses to run from a nested clone.
+    const root = mkdtempSync(join(tmpdir(), "sfr-root-"));
+    tempRoots.push(root);
+    const r = runHarness("setup", args, { env: { DEVENV_SETUP_STEPS_DIR: stepsDir, DEVENV_TOOLBOX_ROOT: root } });
     return { status: r.status, stdout: r.stdout, stderr: r.stderr, output: r.output };
   }
 

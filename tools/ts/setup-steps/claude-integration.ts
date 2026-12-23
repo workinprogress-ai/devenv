@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 // claude-integration.ts — provision step: link Copilot instructions and the
-// skills entries into ~/.claude so Claude Code reads the same instructions.
-//
+// skills entries into ~/.claude so Claude Code reads the same instructions, and
+// point its temp directory at the workspace tmp/.
 //
 // Contract: never replace Claude's personal skills directory (a real
 // ~/.claude/skills dir is preserved with a warning + failure, matching the
 // bash step's return 1); individual real-file entries are preserved; the
 // `synced` account-skills dir is never linked.
 
-import { existsSync, lstatSync, mkdirSync, readdirSync, symlinkSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, symlinkSync, unlinkSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { toolbox, home } from "./lib.ts";
 import { COMPOSED_FILE } from "../../lib/core/instruction-layers.ts";
+import { parseSettings, settingsPath, writeSettingsFile } from "../../lib/domain/claude-guard.ts";
+import { errorMessage } from "../../lib/core/logging.ts";
 
 function linkReplacingSymlinkOnly(src: string, dest: string): void {
   try {
@@ -41,6 +43,23 @@ if (existsSync(instrSrc)) {
   linkReplacingSymlinkOnly(instrSrc, instrDest);
 } else {
   console.error(`WARNING: ${COMPOSED_FILE} not found (run setup instructions-compose), skipping`);
+}
+
+// Claude Code keeps its scratch files under this directory and tells its model to write there. Its default is /tmp, which
+// the dev container holds in memory. The variable works from the user's settings only, and a value already there is kept.
+try {
+  const file = settingsPath(home());
+  const settings = parseSettings(existsSync(file) ? readFileSync(file, "utf8") : null);
+  const env = settings["env"] ?? {};
+  if (typeof env !== "object" || env === null || Array.isArray(env)) {
+    console.error(`WARNING: "env" in ${file} is not an object; Claude Code's temp directory was not set`);
+  } else if (!("CLAUDE_CODE_TMPDIR" in env)) {
+    const tmp = join(root, "tmp");
+    writeSettingsFile(file, { ...settings, env: { ...env, CLAUDE_CODE_TMPDIR: tmp } });
+    console.log(`claude-integration: Claude Code keeps its temp files under ${tmp} (new sessions)`);
+  }
+} catch (err) {
+  console.error(`WARNING: Claude Code's temp directory was not set: ${errorMessage(err)}`);
 }
 
 // Skills entries (without touching a real personal skills root)

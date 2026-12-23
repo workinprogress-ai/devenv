@@ -16,6 +16,8 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { realSetFs, writeToolboxSync } from "../lib/domain/guard-lock.ts";
+import { resolveLockRoot } from "../lib/domain/guard-lock-set.ts";
 import { refreshTierSnapshot } from "../lib/domain/tier-snapshot-refresh.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
@@ -42,7 +44,7 @@ function requireWorkspace(): void {
     console.error("ERROR: DEVENV_ROOT is not established");
     process.exit(EXIT_GENERAL_ERROR);
   }
-  if (!existsSync(reposDir)) mkdirSync(reposDir, { recursive: true });
+  if (!existsSync(reposDir)) writeToolboxSync(resolveLockRoot(devenvRoot, realSetFs), undefined, () => mkdirSync(reposDir, { recursive: true }));
 }
 
 const USAGE_TEXT = `Usage: repo-get [--select|--all] [<repository-name>|<repository-url>]

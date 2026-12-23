@@ -9,9 +9,9 @@
 
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
+import { diskTempBase } from "../core/temp-dir.ts";
 import { SPAWN_MAX_BUFFER, assertSpawnCompleted } from "../core/spawn.ts";
 
 export interface CommitInfo {
@@ -497,7 +497,7 @@ async function inWorktree<T>(repo: string | null, baseRef: string, prefix: strin
     stop(false);
   };
   for (const signal of SIGNALS) process.on(signal, onSignal);
-  const dir = mkdtempSync(join(tmpdir(), prefix));
+  const dir = mkdtempSync(join(diskTempBase(), prefix));
   try {
     read(repo, [...REPLAY_CONFIG, "worktree", "add", "--quiet", "--detach", dir, baseRef]);
     const result = await work({ dir, interrupted: () => interrupted, stopped });

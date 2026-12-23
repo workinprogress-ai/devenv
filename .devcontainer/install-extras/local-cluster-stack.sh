@@ -42,8 +42,10 @@ esac
 # ---------------------------------------------------------------------------
 install_verified_binary() {
   local name="$1" url="$2" expected_sha256="$3" dest="$4"
-  local tmp; tmp="$(mktemp)"
-  trap 'rm -f "$tmp"' RETURN
+  local tmp; tmp="$(mktemp -p "${TMPDIR:-/var/tmp}")"
+  # EXIT covers an interrupt or a failing command, which skip RETURN. The path is expanded now: the local is gone by then.
+  # shellcheck disable=SC2064
+  trap "rm -f '$tmp'" RETURN EXIT
   if ! curl -fsSL "$url" -o "$tmp"; then
     echo "ERROR: failed to download ${name} from ${url}"
     return 1
@@ -103,18 +105,19 @@ if age_installed; then
   echo "• age ${AGE_VERSION} already installed — skipping"
 else
   echo "• Installing age ${AGE_VERSION} (age + age-keygen)..."
-  tmp_age="$(mktemp --suffix=.tar.gz)"
-  dir_age="$(mktemp -d)"
+  tmp_age="$(mktemp -p "${TMPDIR:-/var/tmp}" --suffix=.tar.gz)"
+  dir_age="$(mktemp -d -p "${TMPDIR:-/var/tmp}")"
+  trap 'rm -rf "$tmp_age" "$dir_age"' EXIT
   if ! curl -fsSL "$AGE_URL" -o "$tmp_age"; then
     echo "ERROR: failed to download age from ${AGE_URL}"
-    rm -rf "$tmp_age" "$dir_age"; exit 1
+    exit 1
   fi
   actual_age="$(sha256sum "$tmp_age" | awk '{print $1}')"
   if [[ "$actual_age" != "$AGE_SHA256" ]]; then
     echo "ERROR: age checksum mismatch"
     echo "  expected: ${AGE_SHA256}"
     echo "    actual: ${actual_age}"
-    rm -rf "$tmp_age" "$dir_age"; exit 1
+    exit 1
   fi
   tar xf "$tmp_age" -C "$dir_age"
   sudo install -m 755 "$dir_age/age/age" /usr/local/bin/age

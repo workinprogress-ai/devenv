@@ -40,8 +40,8 @@ case "$ARCH" in
 esac
 
 DOWNLOAD_URL="https://dl.pstmn.io/download/version/${POSTMAN_VERSION}/${ARCH_SUFFIX}"
-TMP_TAR="$(mktemp --suffix=.tar.gz)"
-EXTRACT_DIR="$(mktemp -d)"
+TMP_TAR="$(mktemp -p "${TMPDIR:-/var/tmp}" --suffix=.tar.gz)"
+EXTRACT_DIR="$(mktemp -d -p "${TMPDIR:-/var/tmp}")"
 trap 'rm -rf "$TMP_TAR" "$EXTRACT_DIR"' EXIT
 
 if ! curl -fsSL "$DOWNLOAD_URL" -o "$TMP_TAR"; then

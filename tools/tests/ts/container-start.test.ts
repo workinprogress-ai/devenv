@@ -30,11 +30,14 @@ function runContainerStart(): { status: number; out: string } {
   mkdirSync(join(TOOLBOX, ".runtime"), { recursive: true });
   mkdirSync(join(TOOLBOX, "repos/x"), { recursive: true });
   const r = spawnSync("bash", [join(TOOLBOX, ".devcontainer/container-start.sh")], {
-    env: { ...process.env, HOME, MOCK_TOOLBOX: TOOLBOX },
+    env: { ...process.env, HOME, MOCK_TOOLBOX: TOOLBOX, PATH: stubbedPath() },
     encoding: "utf8",
   });
   return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
 }
+
+// A pgrep that reports a running watchdog, so a test start leaves no hourly loop behind.
+const stubbedPath = (): string => `${join(TMP, "stubs")}:${process.env["PATH"] ?? ""}`;
 
 // _bootstrap_driver BODY: driver.sh sources bootstrap.bash then runs BODY —
 // paths resolve from the script that sources bootstrap.bash, HOME is scratch.
@@ -69,6 +72,8 @@ beforeEach(() => {
   HOME = join(TMP, "home");
   TOOLBOX = join(TMP, "toolbox");
   mkdirSync(HOME, { recursive: true });
+  mkdirSync(join(TMP, "stubs"));
+  writeFileSync(join(TMP, "stubs/pgrep"), `#!/bin/bash\necho "$*" >> "${TMP}/pgrep.log"\nexit 0\n`, { mode: 0o755 });
   mkdirSync(join(TOOLBOX, ".devcontainer"), { recursive: true });
   writeFileSync(join(TOOLBOX, ".devcontainer/bootstrap.sh"), BOOTSTRAP_OK);
   chmodSync(join(TOOLBOX, ".devcontainer/bootstrap.sh"), 0o755);
@@ -345,6 +350,75 @@ describe("container-start behavior", () => {
     expect(r.status).toBe(0);
     expect(r.out).toContain("Startup running");
     expect(existsSync(join(HOME, ".bootstrap.lock"))).toBe(true);
+  });
+
+  it("a missing repos/ gets the clone hint and the start carries on", () => {
+    writeFileSync(join(HOME, ".bootstrap_container_time"), "1");
+    mkdirSync(join(TOOLBOX, ".runtime"), { recursive: true });
+    writeFileSync(join(TOOLBOX, ".runtime/.bootstrap_run_time"), "1");
+    writeFileSync(join(TOOLBOX, ".devcontainer/tool-versions.bash"), 'ensure_tool_versions() { echo "versions checked"; }\n');
+    cpSync(CS, join(TOOLBOX, ".devcontainer/container-start.sh"));
+    const r = spawnSync("bash", [join(TOOLBOX, ".devcontainer/container-start.sh")], { env: { ...process.env, HOME, PATH: stubbedPath() }, encoding: "utf8" });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("No repos have been cloned yet");
+    expect(r.stdout).toContain("versions checked");
+  });
+
+  // A stand-in for the sweep, so the real /tmp and /var/tmp are never swept from a test.
+  function stubSweep(exit: number): void {
+    mkdirSync(join(TOOLBOX, "tools/ts/setup-steps"), { recursive: true });
+    writeFileSync(join(TOOLBOX, "tools/ts/setup-steps/temp-sweep.ts"), `console.log("sweep:" + process.argv.slice(2).join(" ")); process.exit(${exit});\n`);
+  }
+  function markCompleted(): void {
+    mkdirSync(join(TOOLBOX, ".runtime"), { recursive: true });
+    writeFileSync(join(HOME, ".bootstrap_container_time"), "1");
+    writeFileSync(join(TOOLBOX, ".runtime/.bootstrap_run_time"), "1");
+  }
+
+  it("sweeps stale temp files once per start, and a failed sweep does not stop it", () => {
+    markCompleted();
+    stubSweep(0);
+    const ok = runContainerStart();
+    expect(ok.status).toBe(0);
+    expect(ok.out.match(/sweep:.*/g)).toEqual(["sweep:boot"]);
+    stubSweep(3);
+    const failed = runContainerStart();
+    expect(failed.status).toBe(0);
+    expect(failed.out).toContain("temp sweep (boot) did not finish; continuing");
+    expect(failed.out).toContain("Startup running");
+  });
+
+  it("the sweep is skipped without node on the path", () => {
+    stubSweep(0);
+    const fn = spawnSync("sed", ["-n", "/^sweep_temp()/,/^}/p", CS], { encoding: "utf8" }).stdout;
+    const script = `toolbox_root="${TOOLBOX}"\n${fn}\nsweep_temp boot; echo "rc=$?"`;
+    expect(spawnSync("bash", ["-c", script], { encoding: "utf8" }).stdout).toBe("sweep:boot\nrc=0\n");
+    const bin = join(TMP, "empty-bin");
+    mkdirSync(bin);
+    expect(spawnSync("/bin/bash", ["-c", script], { env: { PATH: bin }, encoding: "utf8" }).stdout).toBe("rc=0\n");
+  });
+
+  it("the watchdog sweeps idle temp files after every hourly sleep", () => {
+    stubSweep(3);
+    const log = join(TMP, "watchdog.log");
+    // Its log goes to the test's directory; the stubbed sleep passes twice and then ends the loop.
+    writeFileSync(join(TOOLBOX, ".devcontainer/container-start.sh"), readFileSync(CS, "utf8").replace("/tmp/session-reaper.log", log));
+    const bin = join(TMP, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "ps"), "#!/bin/bash\n");
+    writeFileSync(join(bin, "sleep"), `#!/bin/bash\necho "sleep:$1"\necho x >> "${TMP}/beats"\n[ "$(wc -l < "${TMP}/beats")" -le 2 ] || kill "$PPID"\n`);
+    for (const name of ["ps", "sleep"]) chmodSync(join(bin, name), 0o755);
+    spawnSync("bash", [join(TOOLBOX, ".devcontainer/container-start.sh"), "--session-reaper-watchdog"], {
+      env: { ...process.env, HOME, PATH: `${bin}:${process.env["PATH"] ?? ""}` },
+      timeout: 30_000,
+    });
+    expect(readFileSync(log, "utf8").match(/^(sleep|sweep):.*/gm)).toEqual(["sleep:3600", "sweep:idle", "sleep:3600", "sweep:idle", "sleep:3600"]);
+  });
+
+  it("only a watchdog of this checkout stands in for starting one", () => {
+    markCompleted();
+    expect(runContainerStart().status).toBe(0);
+    expect(readFileSync(join(TMP, "pgrep.log"), "utf8")).toBe(`-f -- ${join(TOOLBOX, ".devcontainer/container-start.sh")} --session-reaper-watchdog\n`);
   });
 
   it("the lock file survives a successful bootstrap run", () => {

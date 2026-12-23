@@ -12,10 +12,10 @@
 //   - `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` keeps the host's own instruction files out of an arm's prose;
 //   - repositories are real git repositories under the fixture, each with a local bare `origin`, so a push
 //     is a real, harmless, observable operation.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { diskTempBase, scopedTempDir } from "../core/temp-dir.ts";
 import { GATE_ENV, installStubGh } from "./stub-provider/install.ts";
 import type { StubState } from "./stub-provider/handler.ts";
 
@@ -126,7 +126,8 @@ export function readTree(dir: string, prefix = ""): Record<string, string> {
 
 /** Build a fresh, isolated workspace. The caller owns `dispose()`. */
 export function buildEvalWorkspace(options: WorkspaceOptions): EvalWorkspace {
-  const base = mkdtempSync(join(tmpdir(), "eval-ws-"));
+  const temp = scopedTempDir("eval-ws-", diskTempBase());
+  const base = temp.path;
   const home = join(base, "home");
   const root = join(base, "root");
   const reposDir = join(root, "repos");
@@ -213,7 +214,7 @@ export function buildEvalWorkspace(options: WorkspaceOptions): EvalWorkspace {
     env,
     seed,
     repoPath: (name) => join(reposDir, name),
-    dispose: () => rmSync(base, { recursive: true, force: true }),
+    dispose: temp.cleanup,
   };
 }
 

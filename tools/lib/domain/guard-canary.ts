@@ -11,8 +11,8 @@
 // would refuse it and still not be understood, so the form of the deny is part of the contract.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { diskTempBase } from "../core/temp-dir.ts";
 
 export interface CanaryResult {
   ok: boolean;
@@ -49,7 +49,7 @@ function denyDecisionOf(lane: Lane, stdout: string): string | null {
  *  call goes through that command line in bash, so quoting and the fail-closed suffix are exercised as installed. */
 export function runOfflineCanary(enginePath: string, lane: Lane = "claude", hookCommand?: string): CanaryResult {
   const payload = payloads[lane];
-  const dir = mkdtempSync(join(tmpdir(), "guard-canary-"));
+  const dir = mkdtempSync(join(diskTempBase(), "guard-canary-"));
   const problems: string[] = [];
   try {
     const snapshot = join(dir, "tiers.json");

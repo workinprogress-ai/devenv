@@ -24,6 +24,10 @@ source "$(dirname "$_self")/bootstrap.bash"
 # (sourced by bootstrap.bash below). Do not re-declare them here — duplicate
 # defaults drift, which is exactly how node/pnpm version skew happened before.
 
+# Downloads and unpacked archives go to disk: /tmp is held in memory in the dev
+# container. mktemp, npm, pnpm and dotnet all follow TMPDIR.
+export TMPDIR="${TMPDIR:-/var/tmp}"
+
 # Serialize every entry path (container start, devenv-update, a manual run) on
 # one lock file. container-start.sh already holds it when it launches this
 # script and says so via DEVENV_BOOTSTRAP_LOCK_HELD; a second flock on the
@@ -49,6 +53,14 @@ trap on_error ERR
 # can echo secrets, so it is owner-only like the other generated files.
 bootstrap_root="$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")"
 bootstrap_log="$bootstrap_root/.runtime/bootstrap.log"
+# A locked root without .runtime/ refuses the mkdir, and nothing has opened it yet:
+# make the root directory alone writable for that one step and close it again.
+if [ ! -d "$bootstrap_root/.runtime" ] && [ ! -w "$bootstrap_root" ]; then
+    chmod u+w "$bootstrap_root"
+    # A failure here is reported by the mkdir below, after the root is closed again.
+    mkdir -p "$bootstrap_root/.runtime" || true
+    chmod u-w "$bootstrap_root"
+fi
 mkdir -p "$bootstrap_root/.runtime"
 # Relative paths in the tasks resolve against the toolbox root, not wherever the
 # caller happened to be standing.

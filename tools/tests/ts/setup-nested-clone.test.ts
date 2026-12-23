@@ -9,6 +9,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { unlockTrees } from "../../lib/domain/guard-lock.ts";
 
 const REAL_ROOT = dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url)))));
 const STEP_NAMES = ["guard-open", "devenvrc", "guard-lock"];
@@ -46,7 +47,11 @@ beforeAll(() => {
   }
 });
 
-afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+afterAll(() => {
+  // The run in the standalone checkout ends with that checkout locked.
+  unlockTrees(standalone);
+  rmSync(scratch, { recursive: true, force: true });
+});
 
 function runSetup(checkout: string, args: string[], extraEnv: Record<string, string> = {}): { status: number; out: string; home: string } {
   const home = mkdtempSync(join(scratch, "home-"));

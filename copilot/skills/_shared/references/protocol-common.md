@@ -224,7 +224,7 @@ for the active provider's own statement, and see
 
 ```bash
 DEVENV_REPO=<owner>/<repo> issue-create --no-template --no-interactive \
-    --title "..." --body-file /tmp/body.md --type Task|Bug|Feature|Epic
+    --title "..." --body-file .local-artifacts/tmpN.md --type Task|Bug|Feature|Epic
 ```
 
 - `DEVENV_REPO` prefix resolves the target through the wrapper's own git-context gate (it exempts the devenv-repo refusal). Whether the recipe needs a repo target at all is provider-specific — `provider-explain issues` states it for the active provider, and `provider-protocols/<provider>.md` carries the deep page.
@@ -237,7 +237,7 @@ DEVENV_REPO=<owner>/<repo> issue-create --no-template --no-interactive \
 
 ```bash
 DEVENV_REPO=<owner>/<repo> issue-create --type Task --label upstream-impact \
-    --no-template --title "..." --body-file /tmp/body.md
+    --no-template --title "..." --body-file .local-artifacts/tmpN.md
 ```
 
 Used when execution reveals an upstream design artifact is wrong; body covers

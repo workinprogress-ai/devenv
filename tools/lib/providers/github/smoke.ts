@@ -37,7 +37,6 @@
 
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EXIT_MISUSE, EXIT_SUCCESS } from "../../core/exit-codes.ts";
 import { providerOrgGet } from "../provider-core.ts";
@@ -54,6 +53,7 @@ import * as fUrls from "../facade/urls.ts";
 import * as ghProjects from "./projects.ts";
 import * as ghPipelines from "./pipelines.ts";
 import * as ghUrls from "./urls.ts";
+import { diskTempBase } from "../../core/temp-dir.ts";
 
 // ---------------------------------------------------------------------------
 // Coverage registry (data only; the guard test reads it through --list-coverage)
@@ -1072,7 +1072,7 @@ if (configuredOrg !== "" && configuredOrg.toLowerCase() === owner.toLowerCase() 
 // ---------------------------------------------------------------------------
 
 async function main(): Promise<void> {
-  state.tmp = mkdtempSync(join(tmpdir(), "gh-smoke-"));
+  state.tmp = mkdtempSync(join(diskTempBase(), "gh-smoke-"));
   record("tempdir", state.tmp, `rm -rf ${state.tmp}`, async () => {
     rmSync(state.tmp, { recursive: true, force: true });
   });

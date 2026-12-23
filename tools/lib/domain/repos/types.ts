@@ -7,7 +7,6 @@
 // Dependency direction: domain → core + providers (never ui).
 
 import { existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { logError, logInfo, logWarn } from "../../core/logging.ts";
@@ -20,6 +19,7 @@ import {
 } from "../../providers/facade/repos.ts";
 import { ProviderError } from "../../providers/provider-core.ts";
 import { errorMessage } from "../../core/logging.ts";
+import { diskTempBase } from "../../core/temp-dir.ts";
 
 /** A settings verb's boolean outcome, with the provider's own refusal (a
  * ProviderError such as "not supported on provider 'azure'") reported as a
@@ -582,7 +582,7 @@ export async function configureRulesetsForType(
   // The payload lives in a private, freshly created directory (never a fixed
   // path another process or a planted symlink could redirect) and is removed
   // whatever the outcome.
-  const payloadDir = mkdtempSync(join(tmpdir(), "ruleset-payload-"));
+  const payloadDir = mkdtempSync(join(diskTempBase(), "ruleset-payload-"));
   try {
     const tmp = join(payloadDir, "payload.json");
     writeFileSync(tmp, payloadJson);

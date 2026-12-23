@@ -44,8 +44,8 @@ if [ "$ARCH_SUFFIX" = "arm64" ]; then
 fi
 
 DOWNLOAD_URL="https://github.com/grafana/loki/releases/download/v${LOGCLI_VERSION}/logcli-linux-${ARCH_SUFFIX}.zip"
-TMP_ZIP="$(mktemp --suffix=.zip)"
-EXTRACT_DIR="$(mktemp -d)"
+TMP_ZIP="$(mktemp -p "${TMPDIR:-/var/tmp}" --suffix=.zip)"
+EXTRACT_DIR="$(mktemp -d -p "${TMPDIR:-/var/tmp}")"
 trap 'rm -rf "$TMP_ZIP" "$EXTRACT_DIR"' EXIT
 
 if ! curl -fsSL "$DOWNLOAD_URL" -o "$TMP_ZIP"; then

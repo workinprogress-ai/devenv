@@ -17,10 +17,9 @@
 //
 // Idempotent: a converged file is not rewritten.
 
-import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, statSync, chmodSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { guardRoot, toolbox, home } from "./lib.ts";
 import { DescriptorReaderError } from "../../lib/domain/command-descriptors.ts";
 import { DESCRIPTOR_OUTPUTS, syncOutput } from "../../lib/domain/descriptor-outputs.ts";
@@ -35,8 +34,10 @@ import {
   removeGuard,
   settingsPath,
   settingsText,
+  writeSettingsFile,
 } from "../../lib/domain/claude-guard.ts";
 import { runOfflineCanary } from "../../lib/domain/guard-canary.ts";
+import { diskTempBase } from "../../lib/core/temp-dir.ts";
 
 process.env["DEVENV_ROOT"] ??= toolbox();
 
@@ -88,22 +89,10 @@ try {
   throw e;
 }
 
-// Write beside the file and rename; a settings file that is a link is written through, never replaced.
-function writeUserFile(): void {
-  const target = existsSync(file) ? realpathSync(file) : file;
-  mkdirSync(dirname(target), { recursive: true });
-  const part = `${target}.${process.pid}.part`;
-  // An existing file keeps its permission bits (a settings file is often 0600); a new one is written as usual.
-  const mode = existsSync(target) ? statSync(target).mode & 0o7777 : undefined;
-  writeFileSync(part, settingsText(result.settings), mode === undefined ? undefined : { mode });
-  if (mode !== undefined) chmodSync(part, mode);
-  renameSync(part, target);
-}
-
 if (!result.changed) {
   console.log(`claude-guard: ${enabled ? "installed, unchanged" : `off (opt-out file ${optOut} present), nothing to remove`}`);
 } else {
-  writeUserFile();
+  writeSettingsFile(file, result.settings);
   console.log(enabled ? `claude-guard: installed the guard hook in ${file}` : `claude-guard: off (opt-out file ${optOut} present): removed the guard's entries from ${file}`);
 }
 
@@ -112,7 +101,7 @@ if (!result.changed) {
 // failure here leaves the user-level hook in place, says so loudly, and does not fail the step: the doctor
 // reports the missing layer until it is repaired.
 function writeManaged(target: string, text: string): string | null {
-  const scratch = mkdtempSync(join(tmpdir(), "claude-guard-managed-"));
+  const scratch = mkdtempSync(join(diskTempBase(), "claude-guard-managed-"));
   const part = join(scratch, "managed-settings.json");
   try {
     writeFileSync(part, text);

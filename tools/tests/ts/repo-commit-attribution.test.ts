@@ -5,7 +5,7 @@
 // real temp git repo with a scripted GIT_EDITOR.
 import { describe, expect, it, beforeAll, afterAll, afterEach } from "vitest";
 import { createRepoCommitHarness, harnessSetEditorMode, runRepoCommitTty, type Harness } from "./harness/repo-commit.ts";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -59,6 +59,15 @@ describe("repo-commit attribution gate (suggested message)", () => {
     expect(r.out).not.toContain("opening editor");
     expect(head()).toBe(before);
     expect(staged()).toBe("a.txt");
+  });
+
+  it("a rejected message leaves no temp directory behind", () => {
+    stageFile("t.txt", "one\n");
+    const temp = join(h.root, "tmp-rejected");
+    mkdirSync(temp);
+    const r = runRepoCommitTty([message(CLAUDE_TRAILER)], { cwd: h.repo, env: { GIT_EDITOR: h.editorScript, TMPDIR: temp } });
+    expect(r.status).not.toBe(0);
+    expect(readdirSync(temp).filter((n) => n.startsWith("repo-commit"))).toEqual([]);
   });
 
   it("rejects a generated-with footer and reports every offending line", () => {

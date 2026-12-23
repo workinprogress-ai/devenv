@@ -53,7 +53,7 @@ ${usageCommonFlags({ noDevenv: true })}
 Examples:
     pipelines-artifacts 12345678 --repo <org>/my-service
     pipelines-artifacts 12345678 --repo <org>/my-service --json | jq '.[].name'
-    pipelines-artifacts 12345678 --repo <org>/my-service --download --name coverage-report --dir /tmp/artifacts`);
+    pipelines-artifacts 12345678 --repo <org>/my-service --download --name coverage-report --dir tmp/artifacts`);
   process.exit(0);
 }
 

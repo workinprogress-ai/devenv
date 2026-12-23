@@ -20,16 +20,18 @@
 // manual recovery instructions — this tool never runs in that world.
 
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
 import { logInfo, logError } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
-import { realSetFs } from "../lib/domain/guard-lock.ts";
-import { enclosingToolboxRoot } from "../lib/domain/guard-lock-set.ts";
+import { diskTempBase } from "../lib/core/temp-dir.ts";
+import { realSetFs, writeToolbox } from "../lib/domain/guard-lock.ts";
+import { enclosingToolboxRoot, resolveToolboxLockRoot } from "../lib/domain/guard-lock-set.ts";
 import { errorMessage } from "../lib/core/logging.ts";
+import { ensureStateParent } from "../lib/domain/runtime-layout.ts";
 
 assertNodeFloor();
 
@@ -124,7 +126,9 @@ const INSTALL_STEPS: InstallStep[] = [
 // The run is bracketed by the two lock steps, so the order is read in one place: open, the install stage, the
 // provisioning steps, lock. File modes live on the bind-mounted checkout and outlive a container, so a rebuilt
 // container's first run meets the toolbox as the previous one left it, read-only; opening it first lets every step
-// write as on a first create, and locking it last means no step meets a locked tree. Both run under node: the image
+// write as on a first create. The steps in between run inside one writer section (see runSteps): a step that writes
+// through the lock joins that section, where on its own it would lock the root again for the steps after it. The lock
+// step runs after the section, because inside it it would only join and lock nothing. Both run under node: the image
 // provides it and the bootstrap puts it on PATH before it starts this tool, so the bash steps before this tool
 // (which write nothing under the toolbox) are the only ones that run ahead of the open step. Steps named on the
 // command line are bracketed the same way.
@@ -167,17 +171,29 @@ Exit codes:
  * way a bash step failure does. Stdio: inherited for live output in normal
  * mode; piped under --json so the step's chatter (apt lines, npm progress)
  * cannot corrupt the JSON document on stdout. */
-function runModuleStep(step: StepImpl, quiet: boolean): void {
+async function runModuleStep(step: StepImpl, quiet: boolean): Promise<void> {
   const modulePath = join(STEP_MODULES_DIR, step.module);
-  const r = spawnSync(process.execPath, [modulePath], {
-    stdio: quiet ? ["pipe", "pipe", "pipe"] : "inherit",
-    env: { ...process.env, DEVENV_TOOLBOX_ROOT: toolboxRoot },
+  // Asynchronous, so a signal is handled while the step runs: the writer section relocks the toolbox and exits, and
+  // the exit listener stops the step.
+  const child = spawn(process.execPath, [modulePath], {
+    stdio: quiet ? ["ignore", "pipe", "pipe"] : "inherit",
+    // npm, pnpm and dotnet unpack into the temp directory, which must not be the memory-backed /tmp.
+    env: { ...process.env, DEVENV_TOOLBOX_ROOT: toolboxRoot, TMPDIR: diskTempBase() },
   });
-  if (r.status !== 0) {
-    throw new StepFailure(
-      `install step ${step.name} failed (exit ${r.status ?? "signal"})`,
-      `${r.stdout ?? ""}${r.stderr ?? ""}`.trim(),
-    );
+  const stopChild = (): void => void child.kill("SIGTERM");
+  process.once("exit", stopChild);
+  let stdout = "";
+  let stderr = "";
+  child.stdout?.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+  child.stderr?.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+  try {
+    const status = await new Promise<number | null>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", resolve);
+    });
+    if (status !== 0) throw new StepFailure(`install step ${step.name} failed (exit ${status ?? "signal"})`, `${stdout}${stderr}`.trim());
+  } finally {
+    process.removeListener("exit", stopChild);
   }
 }
 
@@ -281,11 +297,23 @@ async function main(argv: string[]): Promise<number> {
     // Cross-step state travels by file (the .setup seeds), not shell
     // globals: git-config resolves identity from the seeds the credentials
     // step read (the single source of truth).
-    for (const s of selected) {
-      runModuleStep(s, json);
-      logInfo(`[setup] ${s.name}: ${s.description}`);
-      results.push({ step: s.name, status: "ok" });
-    }
+    const runSteps = async (steps: Step[]): Promise<void> => {
+      for (const s of steps) {
+        await runModuleStep(s, json);
+        logInfo(`[setup] ${s.name}: ${s.description}`);
+        results.push({ step: s.name, status: "ok" });
+      }
+    };
+    // The writer lock is taken before anything opens the toolbox, so a busy or stuck lock leaves it closed. The open
+    // step therefore runs inside the writer section, except when nothing else needs one.
+    const open = selected.filter((s) => s !== GUARD_LOCK);
+    if (open.some((s) => s !== GUARD_OPEN)) {
+      const lockRoot = resolveToolboxLockRoot(process.env, toolboxRoot, realSetFs);
+      // The writer lock keeps its state under .runtime/, which a locked root without it would refuse to create.
+      if (lockRoot.ok) ensureStateParent(lockRoot.root);
+      await writeToolbox(lockRoot, undefined, () => runSteps(open));
+    } else await runSteps(open);
+    await runSteps(selected.filter((s) => s === GUARD_LOCK));
   } catch (err) {
     // Attribute the failure to the first step that has not yet been reported
     // ok. bash -e stops at the failing function; install-step failures throw
@@ -294,7 +322,7 @@ async function main(argv: string[]): Promise<number> {
       (err instanceof Error ? err.message.match(/install step (\S+) failed/)?.[1] : undefined) || "";
     const failedIdx = Math.max(
       0,
-      selected.findIndex((s) => s.name === failName),
+      selected.findIndex((s) => (failName !== "" ? s.name === failName : !results.some((r) => r.step === s.name))),
     );
     for (let i = 0; i < selected.length; i++) {
       const step: Step = selected[i] as Step;

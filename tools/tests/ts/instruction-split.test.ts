@@ -37,6 +37,7 @@ const EXPECTED_RULE_IDS = [
   "tracked-long-running-commands",
   "chat-formatting",
   "no-ephemeral-references",
+  "temporary-files-on-disk",
   "ephemeral-markdown",
 ];
 
