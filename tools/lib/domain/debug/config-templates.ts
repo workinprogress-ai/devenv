@@ -13,13 +13,8 @@ import { configGet } from "../../core/config.ts";
 import { selfRoot } from "../../core/self-root.ts";
 import { join } from "node:path";
 
-/** The fallback literals — today's org practice, fork-overridable. */
-export const DEFAULT_GITOPS_REPO_TEMPLATE = "gitops.{app}";
+/** The fallback literal — today's org practice, fork-overridable. */
 export const DEFAULT_CONFIG_REPO_TEMPLATE = "config.{app}.services";
-
-/** The master-list filename inside the gitops repo (the tool's contract,
- * fixed — the repo NAME is org practice, the FILE is not). */
-export const DEBUG_PORTS_FILENAME = "debug-ports.yaml";
 
 /** Read a template key with the documented fallback: absent OR empty
  * (present-but-blank) both yield the default — configGet returns "" for a
@@ -39,11 +34,6 @@ export function configRepoTemplate(): string {
   return templateOr(devenvConfigFile(), "config_repo_template", DEFAULT_CONFIG_REPO_TEMPLATE);
 }
 
-/** The configured gitops-repo template (raw, `{app}` intact). */
-export function gitopsRepoTemplate(): string {
-  return templateOr(devenvConfigFile(), "gitops_repo_template", DEFAULT_GITOPS_REPO_TEMPLATE);
-}
-
 function substitute(template: string, app: string): string {
   if (!/^[a-z0-9-]+$/.test(app)) {
     throw new Error(`invalid app name '${app}' (lowercase letters, digits, dashes only)`);
@@ -55,18 +45,7 @@ function substitute(template: string, app: string): string {
   return repo;
 }
 
-/** The gitops repo name for an app (e.g. reqord → gitops.reqord by
- * default; a fork's [debug] gitops_repo_template governs). */
-export function gitopsRepoFor(app: string): string {
-  return substitute(gitopsRepoTemplate(), app);
-}
-
 /** The per-app services config repo name (the sync tool's clone target). */
 export function configRepoFor(app: string): string {
   return substitute(configRepoTemplate(), app);
-}
-
-/** The master-list filename, for callers joining the full path. */
-export function debugPortsFilename(): string {
-  return DEBUG_PORTS_FILENAME;
 }

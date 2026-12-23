@@ -15,6 +15,7 @@ import { gitTransportUrl } from "../lib/providers/facade/urls.ts";
 import { providerOrgGet } from "../lib/providers/provider-core.ts";
 import { selfRoot } from "../lib/core/self-root.ts";
 import { configRepoFor } from "../lib/domain/debug/config-templates.ts";
+import { debugListFile, writeRedirects } from "../lib/domain/debug/endpoints.ts";
 
 assertNodeFloor();
 
@@ -24,7 +25,9 @@ function usage(): never {
 Sync an app's service configuration repository (config.<app>.services)
 into that app's local services-config folder
 (.debug/services-config/<app>). Per-app folders coexist, so several
-apps can be synced side by side; an existing folder is replaced. The
+apps can be synced side by side; an existing folder is replaced. A synced
+debug/client.rest.json leaves every service pointing at the cluster, as
+local/client.rest.json says (redirect with debug-point-services). The
 clone URL is derived from the organization; pass --repo-url or set
 SERVICES_CONFIG_REPO to clone from somewhere else.
 
@@ -239,6 +242,18 @@ if (branch !== "") {
 logInfo("Cleaning up artifacts");
 for (const artifact of [".git", ".gitignore", ".husky", ".repo", ".vscode", "node_modules", "scripts"]) {
   rmSync(join(staging, artifact), { recursive: true, force: true });
+}
+
+// The committed debug list points every service at localhost; a fresh sync
+// ends with everything on the cluster, until debug-point-services says otherwise.
+if (existsSync(debugListFile(staging))) {
+  // A committed .orig must not stand in for the port list.
+  rmSync(`${debugListFile(staging)}.orig`, { force: true });
+  try {
+    writeRedirects(staging, []);
+  } catch (err) {
+    failAndCleanUp(`${errorMessage(err).replaceAll(staging, "<config repo>")} Nothing was replaced.`);
+  }
 }
 
 // Create info file with metadata.

@@ -679,7 +679,7 @@ commands:
   - name: debug-point-services
     tier: mutating
     summary: "Redirect service traffic to local instances for debugging."
-    note: redirect service traffic for local debugging (rewrites the active app's synced debug/client.rest.json — named services to localhost master-list ports, rest to the internal-DNS baseline; reset restores the pre-tool snapshot)
+    note: redirect service traffic for local debugging (rewrites the active app's synced debug/client.rest.json — named services to localhost on their debug-list ports, the rest to the cluster addresses; reset points all of them at the cluster)
   - name: server-run-smb
     tier: mutating
     summary: "Run or start a local Samba container."

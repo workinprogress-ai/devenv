@@ -1,60 +1,53 @@
 // debug-point-services — redirect service traffic for local debugging.
 //
 // Rewires the ACTIVE app's synced debug config (debug/client.rest.json in
-// the folder CONFIG_FOLDER resolves to): the named services point at
-// localhost:<port> (ports from the gitops repo's debug-ports.yaml master
-// list), everything else returns to the internal-DNS baseline. ENV_NAME=debug
-// chassis processes read this file at process start and cache per key —
-// rewire BEFORE (re)starting the debugger process.
+// the folder CONFIG_FOLDER resolves to): the named services point at their
+// committed localhost address, everything else at the cluster address in
+// local/client.rest.json. ENV_NAME=debug chassis processes read this file at
+// process start and cache per key — rewire BEFORE (re)starting the debugger
+// process.
 //
 // The argv is the COMPLETE desired redirect set (set semantics): re-running
 // with the same argv changes nothing (idempotent); dropping a name from the
-// argv un-redirects it. `reset` restores the byte-identical pre-tool
-// content from the snapshot written on first redirect; `status` reports the
-// current set with warn-only TCP probes.
+// argv un-redirects it. `reset` points everything at the cluster again;
+// `status` lists every service's port with warn-only TCP probes.
 //
 // Resolution chain (never hardcoded org names): the active app comes from
 // .debug/services-config/default.env → CONFIG_FOLDER → info.txt (the
-// repository URL embeds config.<app>.services). The gitops repo name comes from
-// the [debug] section's template (default gitops.{app}); the list is its
-// debug-ports.yaml. DEBUG_PORTS_FILE overrides the
-// master-list path for one run. The traffic-level complement (in-cluster →
-// local interception) is kube-intercept, not this tool.
+// repository URL embeds config.<app>.services). The traffic-level complement
+// (in-cluster → local interception) is kube-intercept, not this tool.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { load, JSON_SCHEMA } from "js-yaml";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../lib/core/exit-codes.ts";
-import { logError, logInfo, logSuccess, logWarn } from "../lib/core/logging.ts";
+import { logError, logInfo, logSuccess } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { selfRoot } from "../lib/core/self-root.ts";
-import { gitopsRepoFor, debugPortsFilename, configRepoTemplate } from "../lib/domain/debug/config-templates.ts";
+import { configRepoTemplate } from "../lib/domain/debug/config-templates.ts";
+import { EndpointsError, debugListFile, loadServiceEndpoints, readEndpoints, writeRedirects, type ServiceEndpoints } from "../lib/domain/debug/endpoints.ts";
 
 assertNodeFloor();
 
 function usage(): never {
   console.log(`Usage: debug-point-services <service>... | reset | status
 
-Redirect service traffic for local debugging. The named services point
-at localhost:<port> in the active app's synced debug/client.rest.json
-(ports from the gitops master list); every other key returns to the
-internal-DNS baseline. The argv is the COMPLETE redirect set — dropping
-a name un-redirects it; re-running is idempotent. ENV_NAME=debug
+Redirect service traffic for local debugging. The named services point at
+localhost in the active app's synced debug/client.rest.json, on the port the
+committed debug list gives them; every other service points at the cluster,
+as local/client.rest.json says. The argv is the COMPLETE redirect set —
+dropping a name un-redirects it; re-running is idempotent. ENV_NAME=debug
 processes read the config at startup: rewire before (re)starting the
 debugger.
 
-  reset     restore the pre-tool content byte-identically (the snapshot
-            written on first redirect)
-  status    show the current redirect set, ports, and whether anything
-            is listening (warn-only)
+  reset     point every service at the cluster again
+  status    list every service with its port, where it points and whether
+            anything is listening (warn-only)
 
 The active app is whichever CONFIG_FOLDER resolves to (switch with
-debug-use-config). The master list is <gitops repo>/debug-ports.yaml
-(the [debug] templates resolve the repo name); DEBUG_PORTS_FILE
-overrides the list's path for one run.
+debug-use-config).
 
 Options:
 ${usageCommonFlags({ noDryRun: true, noDevenv: true })}
@@ -88,7 +81,6 @@ try {
 
 const ROOT = process.env["DEVENV_ROOT"] ?? selfRoot(fileURLToPath(import.meta.url));
 const SERVICES_ROOT = join(ROOT, ".debug", "services-config");
-const REPOS_ROOT = join(ROOT, "repos");
 
 // --- the refusal ladder (each rung names its repair) ---
 
@@ -121,8 +113,6 @@ if (!existsSync(debugDir)) {
   process.exit(EXIT_MISUSE);
 }
 
-const clientRestFile = join(debugDir, "client.rest.json");
-
 // --- the active app (derived from the synced repository URL) ---
 
 function appFromInfo(): string {
@@ -152,39 +142,25 @@ function appFromInfo(): string {
 }
 const activeApp = appFromInfo();
 
-// --- endpoints reading (shared by every verb) ---
+// --- the two endpoint lists ---
 
-function readEndpoints(): Record<string, string> {
-  let parsed: { Endpoints?: Record<string, string> };
-  try {
-    parsed = JSON.parse(readFileSync(clientRestFile, "utf8")) as { Endpoints?: Record<string, string> };
-  } catch (err) {
-    logError(`${clientRestFile} is unparseable: ${errorMessage(err)}`);
-    logError("Re-sync the app config: debug-sync-services-config <app>");
-    process.exit(EXIT_GENERAL_ERROR);
-  }
-  if (
-    parsed?.Endpoints === undefined
-    || parsed.Endpoints === null
-    || Array.isArray(parsed.Endpoints)
-    || typeof parsed.Endpoints !== "object"
-  ) {
-    logError(`${clientRestFile} has no Endpoints object.`);
-    logError("Re-sync the app config: debug-sync-services-config <app>");
-    process.exit(EXIT_GENERAL_ERROR);
-  }
-  return parsed.Endpoints;
-}
-
-const SNAPSHOT = `${clientRestFile}.orig`;
 const ENV_REMINDER = "ENV_NAME=debug processes read this config at startup — (re)start the debugger after rewiring.";
 
-// --- verbs that need no master list (dispatched before its resolution) ---
+function lists<T>(run: () => T): T {
+  try {
+    return run();
+  } catch (err) {
+    if (!(err instanceof EndpointsError)) throw err;
+    logError(err.message);
+    logError("Re-sync: debug-sync-services-config <app>. If a fresh sync reports the same, fix the app's services config repo.");
+    process.exit(err.missing ? EXIT_MISUSE : EXIT_GENERAL_ERROR);
+  }
+}
 
-function refuseMissingClientRest(): never {
-  logError(`No ${clientRestFile} — the synced config has no debug client endpoints file.`);
-  logError("Re-sync the app config: debug-sync-services-config <app>");
-  process.exit(EXIT_MISUSE);
+const services = lists(() => loadServiceEndpoints(configFolder));
+
+function listening(port: number): string {
+  return probeLocal(port) ? "(listening)" : "(not listening yet)";
 }
 
 if (positionals[0] === "status") {
@@ -192,20 +168,16 @@ if (positionals[0] === "status") {
     logError("'status' takes no service arguments.");
     process.exit(EXIT_MISUSE);
   }
-  if (!existsSync(clientRestFile)) refuseMissingClientRest();
-  const endpoints = readEndpoints();
+  const current = lists(() => currentEndpoints());
   logInfo(`Active app: ${activeApp}`);
-  const redirected = Object.entries(endpoints).filter(([, url]) => url.startsWith("http://localhost:"));
-  if (redirected.length === 0) {
-    logInfo("No redirects — every endpoint is on the internal-DNS baseline.");
-  } else {
-    for (const [key, url] of redirected) {
-      const port = Number(new URL(url).port);
-      const listening = port > 0 ? probeLocal(port) : false;
-      logInfo(`  ${key} → localhost:${port} ${listening ? "(listening)" : "(not listening yet)"}`);
-    }
-    logInfo(`Debugger env: PORT=<the service's master-list port>, ${ENV_REMINDER}`);
+  for (const service of services) {
+    const url = current[service.key];
+    const target = url === service.debugUrl
+      ? `localhost ${listening(service.port)}`
+      : url === service.clusterUrl ? "cluster" : `custom (${url ?? "not listed"})`;
+    logInfo(`  ${service.key}: port ${service.port} → ${target}`);
   }
+  logInfo(`Debugger env for a redirected service: PORT=<its port>. ${ENV_REMINDER}`);
   process.exit(0);
 }
 
@@ -214,63 +186,9 @@ if (positionals[0] === "reset") {
     logError("'reset' takes no service arguments.");
     process.exit(EXIT_MISUSE);
   }
-  if (existsSync(SNAPSHOT)) {
-    copyFileSync(SNAPSHOT, clientRestFile);
-    logSuccess(`Restored ${clientRestFile} to the pre-tool content (byte-identical).`);
-  } else if (!existsSync(clientRestFile)) {
-    refuseMissingClientRest();
-  } else {
-    const endpoints = readEndpoints();
-    const redirected = Object.entries(endpoints).filter(([, url]) => url.startsWith("http://localhost:"));
-    if (redirected.length === 0) {
-      logInfo("Nothing to reset — no redirects active and no snapshot exists.");
-    } else {
-      logError(`Redirects are active but no snapshot exists (${SNAPSHOT}); cannot restore byte-identically.`);
-      logError("Re-sync the config to replace the folder wholesale: debug-sync-services-config <app>");
-      process.exit(EXIT_GENERAL_ERROR);
-    }
-  }
+  const changed = lists(() => writeRedirects(configFolder, []));
+  logSuccess(changed ? "Every service points at the cluster again." : "Every service already points at the cluster.");
   process.exit(0);
-}
-
-if (!existsSync(clientRestFile)) refuseMissingClientRest();
-
-// --- the master list (the redirect verb only) ---
-
-const portsFileOverride = process.env["DEBUG_PORTS_FILE"] ?? "";
-const gitopsRepo = gitopsRepoFor(activeApp);
-const portsFile = portsFileOverride !== ""
-  ? portsFileOverride
-  : join(REPOS_ROOT, gitopsRepo, debugPortsFilename());
-if (!existsSync(portsFile)) {
-  logError(`No master list at ${portsFile} (gitops repo '${gitopsRepo}' not cloned or list missing).`);
-  logError("Clone the gitops repo, or set DEBUG_PORTS_FILE to the list's path.");
-  process.exit(EXIT_MISUSE);
-}
-
-interface PortsFile {
-  ports?: Record<string, number>;
-}
-let masterPorts: Record<string, number>;
-try {
-  const parsed = load(readFileSync(portsFile, "utf8"), { schema: JSON_SCHEMA }) as PortsFile;
-  masterPorts = parsed?.ports ?? {};
-} catch (err) {
-  logError(`Master list ${portsFile} is unparseable: ${errorMessage(err)}`);
-  process.exit(EXIT_GENERAL_ERROR);
-}
-if (Object.keys(masterPorts).length === 0) {
-  logError(`Master list ${portsFile} declares no ports.`);
-  process.exit(EXIT_GENERAL_ERROR);
-}
-// Ports are validated at load — never guessed, never interpolated into a
-// shell command unvalidated.
-for (const [key, value] of Object.entries(masterPorts)) {
-  if (!Number.isInteger(value) || value < 1 || value > 65535) {
-    logError(`Master list ${portsFile}: port for '${key}' is '${String(value)}' — expected an integer 1–65535.`);
-    logError("Fix the master list (the gitops repo owns it).");
-    process.exit(EXIT_GENERAL_ERROR);
-  }
 }
 
 // --- service name normalization (repo path → key) ---
@@ -280,103 +198,43 @@ function serviceKey(input: string): string {
   return input;
 }
 
-// --- the baseline (derived convention; the snapshot is the reset oracle) ---
-
-function baselineUrl(key: string): string {
-  // Keys carry the service identifier's own casing; component names are lowercase.
-  const component = `service-${key.toLowerCase().replaceAll(".", "-")}`;
-  return `http://internal.local.reqord.dev:8081/services/${component}/`;
-}
-
 // --- set semantics: the argv is the complete set ---
-
-const wanted = positionals.map(serviceKey);
 
 // Names match in any casing: keys are case-sensitive service identifiers,
 // while repo names are lowercase.
 const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
-// Ambiguity: a partial name matching several master-list keys refuses.
-const resolved: Array<[string, number]> = [];
-for (const raw of wanted) {
-  const exact = Object.entries(masterPorts).find(([k]) => sameName(k, raw));
-  if (exact !== undefined) {
-    resolved.push(exact);
-    continue;
-  }
-  const candidates = Object.keys(masterPorts).filter((k) => k.toLowerCase().includes(raw.toLowerCase()));
-  if (candidates.length === 1) {
-    const candidate = candidates[0];
-    const port = candidate !== undefined ? masterPorts[candidate] : undefined;
-    if (candidate !== undefined && port !== undefined) {
-      resolved.push([candidate, port]);
-      continue;
-    }
-  }
+const resolved: ServiceEndpoints[] = [];
+for (const raw of positionals.map(serviceKey)) {
+  const exact = services.find((s) => sameName(s.key, raw));
+  const candidates = exact !== undefined ? [exact] : services.filter((s) => s.key.toLowerCase().includes(raw.toLowerCase()));
   if (candidates.length > 1) {
-    logError(`'${raw}' is ambiguous — candidates: ${candidates.join(", ")}`);
+    logError(`'${raw}' is ambiguous — candidates: ${candidates.map((s) => s.key).join(", ")}`);
     process.exit(EXIT_MISUSE);
   }
-  // Unique match nowhere: an unlisted service (in the synced file but not
-  // the master list) — the master list is the port source; never guess.
-  const inEndpoints = Object.keys(readEndpoints()).some((k) => sameName(k, raw));
-  logError(
-    inEndpoints
-      ? `'${raw}' is not in the master list (${portsFile}) — add it there before redirecting it.`
-      : `'${raw}' matches nothing in the master list (${portsFile}).`,
-  );
-  process.exit(EXIT_MISUSE);
-}
-
-const endpoints = readEndpoints();
-const before = readFileSync(clientRestFile, "utf8");
-
-// Snapshot (write-once): the pristine truth for this sync generation. A
-// re-sync replaces the whole folder, so the snapshot cannot outlive its
-// generation.
-if (!existsSync(SNAPSHOT)) {
-  // Local-edit guard: warn when the pre-tool content differs from the
-  // derived baseline beyond nothing — reset returns to THOSE edits.
-  const differs = Object.entries(endpoints).some(([key, url]) => url !== baselineUrl(key));
-  if (differs) {
-    logWarn("the current client.rest.json differs from the derived internal-DNS baseline — it carries local edits; reset will return to THOSE, not to the baseline");
+  const [match] = candidates;
+  if (match === undefined) {
+    logError(`'${raw}' matches no service in the app's debug list (debug/client.rest.json in its config repo).`);
+    process.exit(EXIT_MISUSE);
   }
-  writeFileSync(SNAPSHOT, before);
+  resolved.push(match);
 }
 
-// Master-list/synced-file drift surfaces as a refusal, never a lying
-// success: a resolved key absent from the synced file cannot be
-// redirected.
-const missingFromFile = resolved.filter(([k]) => endpoints[k] === undefined);
-if (missingFromFile.length > 0) {
-  logError(`Not in the synced endpoints file (${clientRestFile}): ${missingFromFile.map(([k]) => k).join(", ")} — the master list knows services the synced config does not.`);
-  logError("Re-sync the app config (debug-sync-services-config <app>), or the master list carries entries the app config lacks (the gitops repo owns the list).");
-  process.exit(EXIT_MISUSE);
-}
-
-const next: Record<string, string> = {};
-for (const key of Object.keys(endpoints)) {
-  const hit = resolved.find(([k]) => k === key);
-  next[key] = hit !== undefined ? `http://localhost:${hit[1]}/` : baselineUrl(key);
-}
-// Sibling top-level keys ride along untouched — the rewrite is the
-// Endpoints object, not the whole file.
-const rawFile = JSON.parse(before) as Record<string, unknown>;
-const rewritten: Record<string, unknown> = { ...rawFile, Endpoints: next };
-writeFileSync(clientRestFile, `${JSON.stringify(rewritten, null, 2)}\n`);
-
-const changed = before !== readFileSync(clientRestFile, "utf8");
+const changed = lists(() => writeRedirects(configFolder, resolved.map((s) => s.key)));
 if (!changed) {
-  logInfo(`Redirect set unchanged (${resolved.map(([k]) => k).join(", ")}) — already in the desired state.`);
+  logInfo(`Redirect set unchanged (${resolved.map((s) => s.key).join(", ")}) — already in the desired state.`);
 } else {
-  logSuccess(`Redirect set: ${resolved.map(([k, p]) => `${k} → localhost:${p}`).join(", ")}`);
+  logSuccess(`Redirect set: ${resolved.map((s) => `${s.key} → localhost:${s.port}`).join(", ")}`);
 }
-for (const [key, port] of resolved) {
-  const listening = probeLocal(port);
-  logInfo(`  ${key}: PORT=${port} ${listening ? "(listening)" : "(not listening yet)"}`);
+for (const service of resolved) {
+  logInfo(`  ${service.key}: PORT=${service.port} ${listening(service.port)}`);
 }
 logInfo(`Debugger env per service: PORT=<port>, ENV_NAME=debug. ${ENV_REMINDER}`);
 process.exit(0);
+
+function currentEndpoints(): Record<string, string> {
+  return readEndpoints(debugListFile(configFolder));
+}
 
 // --- warn-only TCP probe (never a gate) ---
 //

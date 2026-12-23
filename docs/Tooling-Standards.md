@@ -282,40 +282,44 @@ on `PATH`, are excluded from the `tools/*` gitignore whitelist via
 
 Local service debugging is a config-level rewire plus a port contract:
 
+- `debug-sync-services-config <app>` — clones the app's services config repo
+  into `.debug/services-config/<app>`. The synced `debug/client.rest.json`
+  points every service at the cluster; the committed port list is kept beside
+  it as `client.rest.json.orig`.
 - `debug-point-services <service>...` — the redirect. The argv is the
-  COMPLETE desired set: named services point at
-  `http://localhost:<port>/` in the active app's synced
-  `debug/client.rest.json`, everything else returns to the internal-DNS
-  baseline. A service is named by its master-list key (`reqord.audit`),
-  its repo name (`service.reqord.audit`), or any unambiguous substring
-  (bare `audit`; ambiguous partials refuse with the candidates).
-  `reset` restores the pre-tool content byte-identically from
-  the snapshot taken on first redirect; `status` reports the current set
-  with warn-only TCP probes. `ENV_NAME=debug` chassis processes read the
-  config at process start and cache per key — rewire before (re)starting
-  the debugger, and pass the debugger `PORT=<port>` (the chassis binds
-  the `PORT` env var; the master list is the value's source).
-- The **master list** (`debug-ports.yaml` in the app's gitops repo) is
-  the single port source — never guessed, never restated in docs (see
-  the gitops repo's `docs/Debug-Environment.md`). A service absent from the
-  list is refused with the gap named.
-- Repo names are never hardcoded: the `[debug]` section's
-  `gitops_repo_template` / `config_repo_template` (`{app}` placeholder;
-  defaults `gitops.{app}` / `config.{app}.services`) are the fork
-  customization surface — an absent section falls back to the defaults.
-  `debug-sync-services-config` clones the config repo via the same
-  template. `DEBUG_PORTS_FILE` overrides the master-list path for one
-  run.
+  COMPLETE desired set: named services point at their localhost address in the
+  synced `debug/client.rest.json`, every other service at the cluster. A
+  service is named by its `Endpoints` key (`reqord.audit`), its repo name
+  (`service.reqord.audit`), or any unambiguous substring (bare `audit`;
+  ambiguous partials refuse with the candidates). `reset` points everything at
+  the cluster again; `status` lists every service's port, where it points and
+  whether something listens. `ENV_NAME=debug` chassis processes read the config
+  at process start and cache per key — rewire before (re)starting the
+  debugger, and pass the debugger `PORT=<port>` (the chassis binds the `PORT`
+  env var).
 - The active app is whichever folder the shared `default.env`'s
-  `CONFIG_FOLDER` line resolves to (switch with `debug-use-config`);
-  the tool derives the app from the synced `info.txt`, so app switching
-  and redirecting stay one mechanism. The traffic-level complement
-  (in-cluster → local interception) is `kube-intercept` — a different
-  layer, documented in the gitops repo.
-- Synced config folders are git-less (sync strips `.git`), so reset is
-  tool-owned (the snapshot), never git-based. The snapshot's lifecycle
-  is bounded by sync generations — a re-sync replaces the folder and
-  the snapshot with it.
+  `CONFIG_FOLDER` line resolves to (switch with `debug-use-config`); the tool
+  derives the app from the synced `info.txt`, so app switching and redirecting
+  stay one mechanism. The traffic-level complement (in-cluster → local
+  interception) is `kube-intercept` — a different layer, documented in the
+  gitops repo.
+
+### What devenv expects of a services config repo
+
+- **Name:** the `[debug]` section's `config_repo_template` in `devenv.config`
+  (`{app}` placeholder; default `config.{app}.services`). Repo names are never
+  hardcoded; this template is the fork customization point.
+- **One folder per environment**, holding the services' JSON config files.
+- **`local/client.rest.json`**: an `Endpoints` object mapping every service's
+  key to its address on the cluster.
+- **`debug/client.rest.json`**: an `Endpoints` object listing the **same
+  services**, each at `http://localhost:<port>/`. This is the one list of debug
+  ports; the port is what the service binds when you debug it, so its
+  `launchSettings.json` carries the same value.
+
+`debug-point-services` refuses a repo whose two lists name different services
+or whose debug address is not localhost, and a sync of such a repo replaces
+nothing. A repo without a `debug/client.rest.json` syncs as it is.
 
 ## Repo template sync (`.repo/update-config.json`)
 
