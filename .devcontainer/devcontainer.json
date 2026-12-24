@@ -48,11 +48,12 @@
 	},
 
     "runArgs": [
-                // PID ceiling for the container: the default (2048) is thin for a
-                // container hosting a desktop session + docker-in-docker + VS Code
-                // server + concurrent test-runner worker pools (cgroup v2 counts
-                // every thread); 4096 leaves headroom for a full vitest lane at peak.
-                "--pids-limit=4096"
+                // PID ceiling for the container, a guard against runaway processes.
+                // cgroup v2 counts every thread, and the count includes all nested
+                // Docker containers. 4096 was reached with two k3d clusters beside
+                // a sharded MongoDB test, on top of the editor, AI sessions and
+                // dockerd; at the ceiling no new process or thread can start.
+                "--pids-limit=16384"
                 // "--cap-add=NET_ADMIN",
                 // "--cap-add=SYS_ADMIN",
                 // "--device=/dev/net/tun"

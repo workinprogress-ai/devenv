@@ -447,3 +447,118 @@ describe("guard/parse: malformed input", () => {
     }
   });
 });
+
+describe("guard/parse: an assignment after a control-flow word", () => {
+  it("still sees the program that follows it", () => {
+    for (const c of ["if true; then FOO=1 git push; fi", "for i in 1; do FOO=1 git push; done", "{ FOO=1 git push; }", "! FOO=1 git push"]) {
+      const git = parse(c).invocations.find((i) => i.program === "git");
+      expect(git?.args, c).toEqual(["push"]);
+      expect(git?.env, c).toEqual({ FOO: "1" });
+    }
+  });
+});
+
+describe("guard/parse: a wrapper given by its path", () => {
+  it("is seen through like the bare name", () => {
+    for (const c of ["/usr/bin/env git push", "/usr/bin/env -i FOO=1 git push", "/usr/bin/timeout 5 git push", "/usr/bin/sudo -u bob git push", "/usr/bin/nohup git push", "/usr/bin/time -f '%e s' -o t.log git push", "find . | /usr/bin/xargs git push"]) {
+      expect(programs(c), c).toContain("git");
+    }
+    expect(programs("/usr/bin/env bash -c 'git push'")).toEqual(["bash", "git"]);
+  });
+
+  it("runs only the command after it", () => {
+    expect(programs("/usr/bin/env python3 git")).toEqual(["python3"]);
+    expect(programs("ls /usr/bin/env git")).toEqual(["ls"]);
+    expect(programs("/opt/environment git push")).toEqual(["environment"]);
+  });
+});
+
+describe("guard/parse: the options before a shell's script", () => {
+  it("reads the script after an option that takes a value, alone or in a cluster", () => {
+    for (const c of ["bash -euo pipefail -c 'git push'", "bash -o pipefail -c 'git push'", "bash -oe pipefail -c 'git push'", "bash -ceuo pipefail 'git push'", "bash -xeuo pipefail +o posix -c 'git push'", "bash -O extglob -c 'git push'"]) {
+      expect(programs(c), c).toEqual(["bash", "git"]);
+    }
+  });
+
+  it("reads a heredoc or a pipe as the script when only options are given", () => {
+    for (const c of ["bash -euo pipefail <<'EOF'\ngit push\nEOF", "bash -o pipefail <<'EOF'\ngit push\nEOF", "bash -euo pipefail -s <<'EOF'\ngit push\nEOF"]) {
+      expect(programs(c), c).toEqual(["bash", "git"]);
+    }
+    expect(programs("echo 'git push' | bash -euo pipefail")).toEqual(["echo", "bash", "git"]);
+  });
+
+  it("does not take a script file's input or arguments as the script", () => {
+    expect(programs("bash -euo pipefail run.sh <<'EOF'\ngit push\nEOF")).toEqual(["bash"]);
+    expect(programs("bash -euo pipefail run.sh -c 'git push'")).toEqual(["bash"]);
+    expect(programs("bash -euo pipefail -c ls 'git push'")).toEqual(["bash", "ls"]);
+  });
+});
+
+describe("guard/parse: a heredoc attached to a compound command or an assignment", () => {
+  it("still runs the substitutions of an unquoted body", () => {
+    for (const c of ["while read -r x; do echo; done <<EOF\n$(git push)\nEOF", "if true; then echo; fi <<EOF\n$(git push)\nEOF", "X=1 <<EOF\n`git push`\nEOF"]) {
+      expect(programs(c), c).toContain("git");
+    }
+  });
+
+  it("runs nothing of a quoted body", () => {
+    expect(programs("while read -r x; do echo; done <<'EOF'\n$(git push)\nEOF")).not.toContain("git");
+  });
+});
+
+describe("guard/parse: where a ${...} ends", () => {
+  it("is the first closing brace outside quotes: an opening brace alone does not nest", () => {
+    for (const c of ["base=${line%%{*}\ngit push", "echo ${x:-{a}; git push", "echo \"${line%%{*}\"; git push", "echo ${x:-'}'}; git push", "echo ${x:-${y:-}}}; git push", "echo ${x:-$(echo })}; git push"]) {
+      const r = parse(c);
+      expect(r.problems, c).toEqual([]);
+      expect(r.invocations.some((i) => i.program === "git"), c).toBe(true);
+    }
+  });
+
+  it("skips a brace in quotes, in either kind of quote and inside a quoted word", () => {
+    for (const c of ["echo ${x:-'}'}", "echo ${x:-\"}\"}", "echo \"${x:-'}'}\"", "echo \"${x:-\"}\"}\"", "echo ${x%\\}}"]) {
+      const r = parse(c);
+      expect(r.problems, c).toEqual([]);
+      expect(r.invocations.map((i) => i.program), c).toEqual(["echo"]);
+    }
+  });
+
+  it("reports an expansion that never ends instead of swallowing the rest", () => {
+    expect(parse("echo ${x; git push").problems.join(" ")).toMatch(/unterminated expansion/);
+  });
+});
+
+describe("guard/parse: a heredoc or a comment inside $(...)", () => {
+  it("may hold quotes, backticks and parentheses", () => {
+    for (const text of ["it's fine", "a ` alone", "1) first", "say \"hi", "a ( b"]) {
+      for (const c of [
+        `issue-comment 5 --body "$(cat <<'EOF'\n${text}\nEOF\n)"; git push`,
+        `issue-comment 5 --body "$(cat <<-'EOF'\n\t${text}\n\tEOF\n)"; git push`,
+        `issue-comment 5 --body "$(cat <<'EOF'\n${text}\nEOF)"; git push`,
+        `issue-comment 5 --body $(cat <<'A' <<'B'\n${text}\nA\n${text}\nB\n); git push`,
+        `issue-comment 5 --body "$(ls # ${text}\n)"; git push`,
+      ]) {
+        const r = parse(c);
+        expect(r.problems, c).toEqual([]);
+        expect(r.invocations.map((i) => i.program), c).toEqual(["issue-comment", c.includes("$(ls") ? "ls" : "cat", "git"]);
+      }
+    }
+  });
+
+  it("still shows the commands after the heredoc and in an unquoted body", () => {
+    expect(programs("echo \"$(cat <<'EOF'\nit's\nEOF\ngit push)\"")).toContain("git");
+    expect(programs('echo "$(cat <<EOF\n1) $(git push)\nEOF\n)"')).toContain("git");
+  });
+
+  it("does not take a shift, a here-string or a # inside a word for one", () => {
+    for (const c of ["x=$(\ny=$((1 << 2))\necho $y)", "x=$((1 << 2))\necho", "x=$(cat <<< a\necho b)", "x=$(echo a#b ${#y} ${y/ #/})\necho"]) {
+      const r = parse(c);
+      expect(r.problems, c).toEqual([]);
+      expect(r.invocations.some((i) => i.program === "echo"), c).toBe(true);
+    }
+  });
+
+  it("reports a heredoc in it that never closes", () => {
+    expect(parse("echo \"$(cat <<'EOF'\ntext\n)\"").problems).not.toEqual([]);
+  });
+});

@@ -176,15 +176,17 @@ describe("guard/engine: the deny output", () => {
 });
 
 describe("guard/engine: commands the parser cannot fully read", () => {
-  it("denies with the policy's instruction when parsing leaves a problem", () => {
-    const reason = expectDeny(engine.run(claude("echo 'unterminated"), { rules: [allowAll] }));
-    expect(reason).toContain(loadPolicy().parse.problemDenyText);
-    expect(reason).toMatch(/unterminated quote/);
+  const nest = (n: number, inner = "echo hi"): string => (n === 0 ? inner : `bash -c ${JSON.stringify(nest(n - 1, inner))}`);
+
+  it("allows a command that leaves a parse problem, and one nested past the depth limit", () => {
+    expectAllow(engine.run(claude("echo 'unterminated")));
+    expectAllow(engine.run(claude(nest(12))));
   });
 
-  it("denies nesting past the depth limit", () => {
-    const nest = (n: number): string => (n === 0 ? "echo hi" : `bash -c ${JSON.stringify(nest(n - 1))}`);
-    expect(expectDeny(engine.run(claude(nest(12)), { rules: [allowAll] }))).toMatch(/depth/);
+  it("still judges the parts it did read", () => {
+    for (const c of ["git push; echo 'unterminated", "echo $(git push; echo 'x", "cat <<EOF; git push\nnever closed", `git push; ${nest(12)}`, nest(3, "git push")]) {
+      expectDeny(engine.run(claude(c)));
+    }
   });
 
   it("allows a program it cannot resolve, and reports it as observed", () => {
@@ -200,10 +202,13 @@ describe("guard/engine: commands the parser cannot fully read", () => {
     expect(reason).toContain(policy.parse.dynamicDenyText);
   });
 
-  it("allows a parse problem when the policy says so", () => {
+  it("denies a parse problem with the policy's instruction when the policy says so", () => {
     const policy = loadPolicy();
-    policy.parse.onProblem = "allow";
-    expectAllow(engine.run(claude("echo 'unterminated"), { rules: [allowAll], policy }));
+    policy.parse.onProblem = "deny";
+    const reason = expectDeny(engine.run(claude("echo 'unterminated"), { rules: [allowAll], policy }));
+    expect(reason).toContain(policy.parse.problemDenyText);
+    expect(reason).toMatch(/unterminated quote/);
+    expect(expectDeny(engine.run(claude(nest(12)), { rules: [allowAll], policy }))).toMatch(/depth/);
   });
 });
 
@@ -304,8 +309,8 @@ describe("guard/engine: as a process", () => {
     expect(r.stderr).toBe("");
   });
 
-  it("denies an unparseable command with all three channels", () => {
-    const r = runScript(join(GUARD_DIR, "engine.ts"), copilotShared("echo 'oops"));
+  it("denies a prohibited command beside unreadable text with all three channels", () => {
+    const r = runScript(join(GUARD_DIR, "engine.ts"), copilotShared("git push; echo 'oops"));
     expect(r.status).toBe(2);
     const reason = JSON.parse(r.stdout).permissionDecisionReason as string;
     expect(r.stderr.trimEnd()).toBe(reason);

@@ -29,21 +29,10 @@ export function namesCtlTool(word: string): boolean {
   return base === CTL_TOOL || TOOL_EXTENSIONS.some((ext) => base === `${CTL_TOOL}${ext}`);
 }
 
-/** True when text, such as the program string of `awk` or `python3 -c`, mentions the control tool as a token: the name,
- *  optionally with a script extension, not part of a longer name. */
-export function mentionsCtlTool(text: string): boolean {
-  return /(^|[^A-Za-z0-9_.-])devenv-guard-ctl(\.(ts|js|mjs|cjs|sh))?(?![A-Za-z0-9_.-])/.test(text);
-}
-
 /** True when a word names the lock tool: its stub or its source, by any path (the file name only, as for the control tool). */
 export function namesLockTool(word: string): boolean {
   const base = posix.basename(word);
   return base === LOCK_TOOL || TOOL_EXTENSIONS.some((ext) => base === `${LOCK_TOOL}${ext}`);
-}
-
-/** True when text mentions the lock tool as a token: the name, optionally with a script extension, not part of a longer name. */
-export function mentionsLockTool(text: string): boolean {
-  return /(^|[^A-Za-z0-9_.-])devenv-guard-lock(\.(ts|js|mjs|cjs|sh))?(?![A-Za-z0-9_.-])/.test(text);
 }
 
 /** True when a word names the opt-out file or its write-in-progress file, by any path. */
@@ -52,13 +41,7 @@ export function namesOptOutFile(word: string): boolean {
   return base === OPT_OUT_FILE || base === `${OPT_OUT_FILE}.part`;
 }
 
-/** True when text mentions the opt-out file as a token, anywhere in it: the name, not part of a longer name. */
-export function mentionsOptOutFile(text: string): boolean {
-  return /(^|[^A-Za-z0-9_.-])guard-disabled(\.part)?(?![A-Za-z0-9_.-])/.test(text);
-}
-
 const STEP_SCRIPTS = ["claude-guard", "copilot-guard"];
-const STEP_FILES = [...STEP_SCRIPTS, "setup"].flatMap((name) => TOOL_EXTENSIONS.map((ext) => `${name}${ext}`));
 
 /** A word as the shell would read it from `cwd`: a path with `.`, `..` and doubled slashes collapsed, joined to the
  *  working directory when it is relative and the directory is known. */
@@ -67,42 +50,20 @@ function settle(word: string, cwd: string | null): string {
   return posix.normalize(joined);
 }
 
-/** True when a word could name a guard step: the name itself, or a glob that matches one. */
-function stepWord(base: string): boolean {
-  if (STEP_FILES.includes(base)) return true;
-  if (!/[?*[]/.test(base)) return false;
-  const re = globRegExp(base);
-  return re !== null && STEP_FILES.some((n) => re.test(n));
-}
-
 /** True when a word names one of the setup steps that install or remove the guard's hooks (`tools/ts/setup-steps/claude-guard.ts`),
- *  or the setup orchestrator that runs them (`tools/ts/setup.ts`, `tools/setup`), in any path spelling or as a pattern that matches
- *  one. Running one applies the opt-out file at once, so an agent run of any of them is the same act as running the control tool.
- *  `cwd` is the directory a relative word is read from. */
+ *  or the setup orchestrator that runs them (`tools/ts/setup.ts`, `tools/setup`), in any path spelling. Running one
+ *  applies the opt-out file at once, so an agent run of any of them is the same act as running the control tool. `cwd` is the directory a relative word is read from. */
 export function namesGuardStep(word: string, cwd: string | null = null): boolean {
-  const spellings = braceSpellings(word);
-  if (spellings === null) return /guard|setup/.test(word);
-  return spellings.some((w) => {
+  return (braceSpellings(word) ?? []).some((w) => {
     const settled = settle(w, cwd);
     const base = posix.basename(settled);
     // The domain libraries share the steps' names but are not run as steps.
     if (/(^|\/)lib\/domain\//.test(settled)) return false;
-    if (STEP_SCRIPTS.some((name) => TOOL_EXTENSIONS.some((ext) => base === `${name}${ext}`)) || (/[?*[]/.test(base) && stepWord(base) && /(^|\/)tools\/ts\//.test(settled))) return true;
+    if (STEP_SCRIPTS.some((name) => TOOL_EXTENSIONS.some((ext) => base === `${name}${ext}`))) return true;
     const inTools = /(^|\/)tools\/ts\/[^/]+$/.test(settled) || /(^|\/)tools\/ts$/.test(posix.dirname(settled));
     if (TOOL_EXTENSIONS.some((ext) => base === `setup${ext}`)) return inTools || /(^|\/)ts\/setup\.[a-z]+$/.test(settled);
-    if (base === "setup") return /(^|\/)tools\/setup$/.test(settled);
-    if (/[?*[]/.test(base)) {
-      const re = globRegExp(base);
-      if (re !== null && re.test("setup") && /(^|\/)tools$/.test(posix.dirname(settled))) return true;
-      return stepWord(base) && inTools;
-    }
-    return false;
+    return /(^|\/)tools\/setup$/.test(settled);
   });
-}
-
-/** True when text mentions a guard step script as a token (a program string that runs it). */
-export function mentionsGuardStep(text: string): boolean {
-  return /(^|[^A-Za-z0-9_.-])(claude-guard|copilot-guard)\.(ts|js|mjs|cjs|sh)(?![A-Za-z0-9_.-])|(^|[^A-Za-z0-9_.-])tools\/(ts\/setup\.(ts|js|mjs|cjs)|setup)(?![A-Za-z0-9_.-])/.test(text);
 }
 
 const GUARD_CODE_PATHS: readonly RegExp[] = [

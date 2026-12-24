@@ -18,6 +18,7 @@
 //     args      the argument words, quotes removed, expansions kept as text
 //     env       leading VAR=value assignments (also those given to `env`)
 //     cwd       the cd in effect: null, { path } or { unresolvable: true }
+//     vars      the literal values each variable may hold where the command runs
 //     wrappers  wrapper programs seen through, outermost first (command, env, ...)
 //     via       how the text was reached when nested: shell-c, eval, substitution,
 //               process-substitution, heredoc-script, find-exec
@@ -47,6 +48,9 @@ export interface Heredoc {
   body: string;
 }
 
+/** The literal values each variable the command assigns may hold at one point of it: more than one when an assignment may not have run. */
+export type Vars = ReadonlyMap<string, readonly string[]>;
+
 export interface Invocation {
   program: string | null;
   /** The program word as written when it named a path (`./run.sh`, `tools/x`): `program` is its file name alone. Absent for a bare name. */
@@ -54,6 +58,7 @@ export interface Invocation {
   args: string[];
   env: Record<string, string>;
   cwd: Cwd | null;
+  vars: Vars;
   wrappers: string[];
   via: string[];
   dynamic: boolean;
@@ -96,6 +101,8 @@ interface Base {
   carry: string | null;
   out: string | null;
   env: Record<string, string>;
+  /** The variables a shell started by this command sees: those in force plus its own leading assignments. */
+  vars: Vars;
   wrappers: string[];
   via: string[];
   heredoc: HeredocRef | null;
@@ -107,6 +114,9 @@ interface Ctx {
   depth: number;
   via: string[];
   cwd: Cwd | null;
+  vars: Vars;
+  /** How many compound commands (`if`, a loop, `case`, a function body) are open: an assignment inside one may not run. */
+  compound: number;
 }
 
 export const MAX_DEPTH = 8;
@@ -115,6 +125,10 @@ export const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "ash", "fish"
 const KEYWORDS = new Set(["if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "esac"]);
 // A segment that starts with these runs no command of its own.
 const SKIP_SEGMENT = new Set(["for", "select", "case", "function"]);
+const COMPOUND_OPEN = new Set(["if", "while", "until", "{"]);
+const COMPOUND_CLOSE = new Set(["fi", "done", "esac", "}"]);
+// Builtins whose `NAME=value` arguments assign in the running shell.
+const DECLARERS = new Set(["export", "local", "declare", "typeset", "readonly"]);
 const XARGS_SHORT_WITH_ARG = new Set(["I", "n", "P", "L", "d", "s", "a", "E"]);
 const XARGS_LONG_WITH_ARG = new Set(["--max-args", "--max-procs", "--max-lines", "--delimiter", "--arg-file", "--eof", "--max-chars"]);
 const SUDO_SHORT_WITH_ARG = new Set(["u", "g", "h", "p", "C", "D", "r", "t", "T", "U"]);
@@ -151,9 +165,36 @@ function skipDouble(text: string, i: number): number {
   return -1;
 }
 
+/** i is at the first body line of the heredocs in `pending`: return the index past the last closing line, or -1 when one never
+ *  closes. Bash also takes a closing line that the `)` of the substitution follows directly (`EOF)`). */
+function skipHeredocBodies(text: string, i: number, pending: { delimiter: string; strip: boolean }[]): number {
+  for (const { delimiter, strip } of pending) {
+    for (;;) {
+      if (i >= text.length) return -1;
+      const newline = text.indexOf("\n", i);
+      const eol = newline === -1 ? text.length : newline;
+      let start = i;
+      if (strip) while (text[start] === "\t") start++;
+      const closes = text.startsWith(delimiter, start);
+      const after = start + delimiter.length;
+      if (closes && text[after] === ")") {
+        i = after;
+        break;
+      }
+      i = eol + 1;
+      if (closes && after === eol) break;
+    }
+  }
+  return i;
+}
+
 /** i is just past an opening "(": return the index of its matching ")". */
 function scanParen(text: string, i: number): number {
+  const from = i;
   let depth = 1;
+  // The depth of an open `((`, where `<<` shifts and `#` is a digit base; 0 outside one.
+  let arithmetic = 0;
+  const heredocs: { delimiter: string; strip: boolean }[] = [];
   while (i < text.length) {
     const c = text[i];
     if (c === "\\") i += 2;
@@ -168,27 +209,62 @@ function scanParen(text: string, i: number): number {
       const end = findBacktick(text, i + 1);
       if (end === -1) return -1;
       i = end + 1;
+    } else if (c === "$" && text[i + 1] === "{") {
+      const end = scanBrace(text, i + 2);
+      if (end === -1) return -1;
+      i = end + 1;
     } else if (c === "(") {
       depth++;
+      if (arithmetic === 0 && (text[i - 1] === "(" || text[i + 1] === "(")) arithmetic = depth;
       i++;
     } else if (c === ")") {
       depth--;
       if (depth === 0) return i;
+      if (depth < arithmetic) arithmetic = 0;
       i++;
+    } else if (c === "#" && arithmetic === 0 && (i === from || /[\s;|&(]/.test(text[i - 1] as string))) {
+      while (i < text.length && text[i] !== "\n") i++;
+    } else if (c === "<" && text[i + 1] === "<" && arithmetic === 0) {
+      if (text[i + 2] === "<") {
+        i += 3;
+        continue;
+      }
+      const strip = text[i + 2] === "-";
+      i += strip ? 3 : 2;
+      while (text[i] === " " || text[i] === "\t") i++;
+      const d = readDelimiter(text, i);
+      heredocs.push({ delimiter: d.value, strip });
+      i = d.end;
+    } else if (c === "\n" && heredocs.length > 0) {
+      i = skipHeredocBodies(text, i + 1, heredocs);
+      if (i === -1) return -1;
+      heredocs.length = 0;
     } else i++;
   }
   return -1;
 }
 
-/** i is just past "${": return the index of its matching "}". */
+/** i is just past "${": return the index of its matching "}". Only another "${" nests; a lone "{" is text, and so is
+ *  anything in quotes. */
 function scanBrace(text: string, i: number): number {
   let depth = 1;
   while (i < text.length) {
     const c = text[i];
     if (c === "\\") i += 2;
-    else if (c === "{") {
+    else if (c === "'" || c === "`") {
+      const end = c === "'" ? text.indexOf("'", i + 1) : findBacktick(text, i + 1);
+      if (end === -1) return -1;
+      i = end + 1;
+    } else if (c === '"') {
+      i = skipDouble(text, i + 1);
+      if (i === -1) return -1;
+    } else if (c === "$" && text[i + 1] === "(") {
+      const end = scanParen(text, i + 2);
+      if (end === -1) return -1;
+      i = end + 1;
+    } else if (c === "$" && text[i + 1] === "{") {
       depth++;
-      i++;
+      i += 2;
     } else if (c === "}") {
       depth--;
       if (depth === 0) return i;
@@ -227,6 +303,7 @@ function dollar(text: string, i: number, w: Word, problems: string[]): number {
     const end = scanBrace(text, i + 2);
     w.dynamic = true;
     if (end === -1) {
+      problems.push("unterminated expansion");
       w.value += text.slice(i);
       return text.length;
     }
@@ -532,10 +609,52 @@ function tokenize(text: string, problems: string[]): Token[] {
 
 const isAssignment = (w: Word): boolean => /^[A-Za-z_][A-Za-z0-9_]*=/.test(w.value);
 
+const isKeyword = (w: Word): boolean => !w.dynamic && !w.quoted && KEYWORDS.has(w.value);
+
 function setEnv(env: Record<string, string>, w: Word): void {
   const eq = w.value.indexOf("=");
   const key = w.value.slice(0, eq);
   if (key !== "__proto__") env[key] = w.value.slice(eq + 1);
+}
+
+const MAX_SPELLINGS = 64;
+
+/** Every text a word can stand for: each `$name` or `${name}` with known literal values replaced by each of them. An
+ *  unknown variable stays as written. Null when there are more than 64, too many to try. */
+export function expandVars(word: string, vars: Vars): string[] | null {
+  let out = [""];
+  let last = 0;
+  for (const m of word.matchAll(/\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g)) {
+    const before = word.slice(last, m.index);
+    const values = vars.get((m[1] ?? m[2]) as string) ?? [m[0]];
+    if (out.length * values.length > MAX_SPELLINGS) return null;
+    out = out.flatMap((o) => values.map((v) => o + before + v));
+    last = m.index + m[0].length;
+  }
+  return out.map((o) => o + word.slice(last));
+}
+
+/** Both sets of possible values, for a point the shell may reach with either. */
+function eitherVars(a: Vars, b: Vars): Vars {
+  if (a === b) return a;
+  const out = new Map(a);
+  for (const [name, values] of b) out.set(name, [...new Set([...(out.get(name) ?? []), ...values])]);
+  return out;
+}
+
+/** The variables after the assignment word `w`. A value that cannot be resolved leaves the earlier ones standing, so a
+ *  known protected path is not forgotten; inside a compound command the new value joins the earlier ones. */
+function assign(vars: Vars, w: Word, ctx: Ctx): Vars {
+  const eq = w.value.indexOf("=");
+  const values = expandVars(w.value.slice(eq + 1), vars);
+  if (values === null) {
+    ctx.out.problems.push("a variable with too many possible values");
+    return vars;
+  }
+  const literal = values.filter((v) => !/[$`]/.test(v));
+  if (literal.length === 0) return vars;
+  const next = new Map(vars).set(w.value.slice(0, eq), literal);
+  return ctx.compound > 0 || literal.length < values.length ? eitherVars(vars, next) : next;
 }
 
 function recurse(text: string, via: string, ctx: Ctx): void {
@@ -544,7 +663,7 @@ function recurse(text: string, via: string, ctx: Ctx): void {
     if (!ctx.out.problems.includes(msg)) ctx.out.problems.push(msg);
     return;
   }
-  parseInto(text, { out: ctx.out, maxDepth: ctx.maxDepth, depth: ctx.depth + 1, via: ctx.via.concat([via]), cwd: ctx.cwd });
+  parseInto(text, { out: ctx.out, maxDepth: ctx.maxDepth, depth: ctx.depth + 1, via: ctx.via.concat([via]), cwd: ctx.cwd, vars: ctx.vars, compound: 0 });
 }
 
 function scanSubs(w: Word, ctx: Ctx): void {
@@ -658,8 +777,9 @@ function skipWrapper(name: string, words: Word[], i: number, base: Base, ctx: Ct
     }
     return j;
   }
-  // builtin, exec, nohup, setsid, time: skip leading options (exec -a takes a name).
-  while (j < words.length && /^-[A-Za-z-]*$/.test(v(j)) && v(j) !== "-") j += name === "exec" && v(j) === "-a" ? 2 : 1;
+  // builtin, exec, nohup, setsid, time: skip leading options (exec -a takes a name, /usr/bin/time -f a format and -o a file).
+  const takesArg = name === "exec" ? /^-a$/ : name === "time" ? /^-[fo]$/ : /^$/;
+  while (j < words.length && /^-[A-Za-z-]*$/.test(v(j)) && v(j) !== "-") j += takesArg.test(v(j)) ? 2 : 1;
   return j;
 }
 
@@ -672,6 +792,7 @@ function record(ctx: Ctx, base: Base, program: string | null, dynamic: boolean, 
     args,
     env: Object.assign({}, base.env),
     cwd: ctx.cwd,
+    vars: ctx.vars,
     wrappers: base.wrappers.slice(),
     via: base.via.slice(),
     dynamic,
@@ -701,18 +822,22 @@ function afterCd(args: Word[], ctx: Ctx): void {
   ctx.cwd = { path: next };
 }
 
-/** Find the script argument of `bash -c`: the first non-flag word after a flag cluster containing c. */
-function shellScript(args: Word[]): Word | null {
-  let wantsScript = false;
-  for (let j = 0; j < args.length; j++) {
-    const a = args[j] as Word;
-    if (a.value === "--") return wantsScript && args[j + 1] ? (args[j + 1] ?? null) : null;
-    if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(a.value)) wantsScript = true;
-    else if (a.value === "-o" || a.value === "-O") j++;
-    else if (/^[-+]/.test(a.value)) continue;
-    else return wantsScript ? a : null;
+/** Read a shell's options: its first word that is not one, and whether a `c` among them makes that word the script text
+ *  rather than a file. `o` and `O`, alone or in a cluster (`-euo pipefail`), take the next word. */
+function shellOperand(args: Word[]): { operand: Word | null; isScript: boolean } {
+  let isScript = false;
+  let j = 0;
+  for (; j < args.length; j++) {
+    const v = (args[j] as Word).value;
+    if (v === "--") {
+      j++;
+      break;
+    }
+    if (!/^[-+]/.test(v)) break;
+    if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(v)) isScript = true;
+    if (/^[-+][a-zA-Z]*[oO][a-zA-Z]*$/.test(v)) j++;
   }
-  return null;
+  return { operand: args[j] ?? null, isScript };
 }
 
 function resolveWords(words: Word[], ctx: Ctx, base: Base): void {
@@ -720,11 +845,11 @@ function resolveWords(words: Word[], ctx: Ctx, base: Base): void {
   while (i < words.length) {
     const w = words[i] as Word;
     const name = baseName(w.value);
-    if (!w.dynamic && !w.quoted && KEYWORDS.has(w.value)) {
+    if (isKeyword(w)) {
       i++;
       continue;
     }
-    if (!w.dynamic && WRAPPERS.has(name) && w.value === name) {
+    if (!w.dynamic && WRAPPERS.has(name)) {
       const next = skipWrapper(name, words, i, base, ctx);
       if (next === null) return;
       base.wrappers.push(name);
@@ -754,6 +879,7 @@ function resolveWords(words: Word[], ctx: Ctx, base: Base): void {
   if (program === "cat" && base.heredoc !== null) base.out = base.heredoc.body;
   else if (program === "echo" || program === "printf") base.out = args.filter((a) => !a.startsWith("-")).join(" ");
 
+  if (DECLARERS.has(program)) for (const a of rest.filter(isAssignment)) ctx.vars = assign(ctx.vars, a, ctx);
   if (program === "cd") afterCd(rest, ctx);
   else if (program === "pushd" || program === "popd") {
     // The directory stack is not tracked, so where pushd lands is unresolvable; its literal target is kept as text.
@@ -763,11 +889,14 @@ function resolveWords(words: Word[], ctx: Ctx, base: Base): void {
   else if (program === "eval") {
     if (args.length > 0) recurse(args.join(" "), "eval", ctx);
   } else if (SHELLS.has(program)) {
-    const script = shellScript(rest);
-    if (script !== null) recurse(script.value, "shell-c", ctx);
-    else if (!rest.some((x) => !/^[-+]/.test(x.value) && x.value !== "-s")) {
-      if (base.heredoc !== null) recurse(base.heredoc.body, "heredoc-script", ctx);
-      else if (base.carry !== null) recurse(base.carry, "pipe-script", ctx);
+    const { operand, isScript } = shellOperand(rest);
+    // The shell started here has the command's own leading assignments in its environment.
+    const inner = { ...ctx, vars: base.vars };
+    if (operand !== null) {
+      if (isScript) recurse(operand.value, "shell-c", inner);
+    } else {
+      if (base.heredoc !== null) recurse(base.heredoc.body, "heredoc-script", inner);
+      else if (base.carry !== null) recurse(base.carry, "pipe-script", inner);
     }
   } else if (program === "find") {
     for (let j = 0; j < rest.length; j++) {
@@ -776,7 +905,7 @@ function resolveWords(words: Word[], ctx: Ctx, base: Base): void {
       while (k < rest.length && (rest[k] as Word).value !== ";" && (rest[k] as Word).value !== "+") k++;
       const inner = rest.slice(j + 1, k);
       if (inner.length > 0) {
-        resolveWords(inner, ctx, { carry: null, out: null, env: {}, wrappers: [], via: ctx.via.concat(["find-exec"]), heredoc: null, redirects: [] });
+        resolveWords(inner, ctx, { carry: null, out: null, env: {}, vars: ctx.vars, wrappers: [], via: ctx.via.concat(["find-exec"]), heredoc: null, redirects: [] });
       }
       j = k;
     }
@@ -788,33 +917,41 @@ function emit(words: Word[], redirs: Redir[], heredocRef: HeredocRef | null, ctx
     carry,
     out: null,
     env: {},
+    vars: ctx.vars,
     wrappers: [],
     via: ctx.via,
     heredoc: heredocRef,
     redirects: redirs.map((r) => `${r.fd}${r.op}${r.target === null ? "" : r.target.value}`),
   };
   let i = 0;
+  // Control-flow words come before the leading assignments: `then FOO=1 git push` runs git.
+  for (; i < words.length && isKeyword(words[i] as Word); i++) {
+    const v = (words[i] as Word).value;
+    if (COMPOUND_OPEN.has(v)) ctx.compound++;
+    else if (COMPOUND_CLOSE.has(v)) ctx.compound = Math.max(0, ctx.compound - 1);
+  }
   while (i < words.length && isAssignment(words[i] as Word)) {
     setEnv(base.env, words[i] as Word);
+    base.vars = assign(base.vars, words[i] as Word, ctx);
     scanSubs(words[i] as Word, ctx);
     i++;
   }
   const rest = words.slice(i);
   if (rest.length === 0) {
+    // With no command to run them for, the assignments are the shell's own.
+    ctx.vars = base.vars;
     // A command that is only redirections (`> file`, `{ > file; }`) writes: keep it as an invocation with no program.
     if (base.redirects.length > 0) record(ctx, base, null, false, []);
     return null;
   }
   const head = rest[0] as Word;
   if (!head.dynamic && !head.quoted && SKIP_SEGMENT.has(head.value)) {
+    ctx.compound++;
     for (const w of rest) scanSubs(w, ctx);
     return null;
   }
   resolveWords(rest, ctx, base);
   for (const w of rest) scanSubs(w, ctx);
-  if (heredocRef !== null && !heredocRef.quoted) {
-    for (const s of bodySubstitutions(heredocRef.body)) recurse(s, "substitution", ctx);
-  }
   return base.out;
 }
 
@@ -825,9 +962,22 @@ function build(tokens: Token[], ctx: Ctx): void {
   let expectTarget = false;
   let carry: string | null = null;
   let lastOut: string | null = null;
-  const scopes: (Cwd | null)[] = [];
+  // Variables as they stood where the running `&&`/`||` list may have stopped; null when every command so far surely ran.
+  let skipped: Vars | null = null;
+  const scopes: { cwd: Cwd | null; vars: Vars; skipped: Vars | null; joined: string }[] = [];
+  // The `&&`, `||` or `|` that joins the next command to the last one.
+  let joined = "";
+  // The last token closed a group, so a line break after it ends the command.
+  let closed = false;
+  const settle = () => {
+    if (skipped !== null) ctx.vars = eitherVars(ctx.vars, skipped);
+    skipped = null;
+  };
   const end = () => {
     lastOut = words.length > 0 || redirs.length > 0 || heredocRef !== null ? emit(words, redirs, heredocRef, ctx, carry) : null;
+    if (heredocRef !== null && !heredocRef.quoted) {
+      for (const s of bodySubstitutions(heredocRef.body)) recurse(s, "substitution", ctx);
+    }
     words = [];
     redirs = [];
     heredocRef = null;
@@ -849,15 +999,39 @@ function build(tokens: Token[], ctx: Ctx): void {
     } else if (t.v === "(") {
       end();
       carry = null;
-      scopes.push(ctx.cwd);
+      scopes.push({ cwd: ctx.cwd, vars: ctx.vars, skipped, joined });
+      skipped = null;
+      joined = "";
     } else if (t.v === ")") {
       end();
+      settle();
       carry = null;
-      if (scopes.length > 0) ctx.cwd = scopes.pop() as Cwd | null;
+      const outer = scopes.pop();
+      if (outer !== undefined) {
+        ctx.cwd = outer.cwd;
+        // A `)` may also close a `case` pattern inside the subshell, so its values are kept beside the outer ones.
+        ctx.vars = eitherVars(ctx.vars, outer.vars);
+        ({ skipped, joined } = outer);
+      }
     } else {
+      // A line break after `&&`, `||` or `|` continues the list.
+      if (t.v === "\n" && joined !== "" && words.length === 0 && redirs.length === 0 && !closed) continue;
+      const before = ctx.vars;
+      const pipe = t.v === "|" || t.v === "|&";
       end();
-      carry = t.v === "|" || t.v === "|&" ? lastOut : null;
+      // Each command of a pipeline, and one sent to the background, runs in a subshell.
+      if (pipe || joined === "|" || t.v === "&") ctx.vars = eitherVars(ctx.vars, before);
+      if (t.v === "&&") {
+        if (joined === "||") settle();
+        skipped ??= ctx.vars;
+      } else if (!pipe) {
+        settle();
+        if (t.v === "||") skipped = ctx.vars;
+      }
+      joined = t.v === "&&" || t.v === "||" ? t.v : pipe ? "|" : "";
+      carry = pipe ? lastOut : null;
     }
+    closed = t.t === "op" && t.v === ")";
   }
   end();
 }
@@ -871,7 +1045,7 @@ export function parseCommand(text: string, options?: { maxDepth?: number } | nul
   if (typeof text !== "string") return out;
   const maxDepth = options !== undefined && options !== null && typeof options.maxDepth === "number" && Number.isInteger(options.maxDepth) ? options.maxDepth : MAX_DEPTH;
   try {
-    parseInto(text, { out, maxDepth, depth: 0, via: [], cwd: null });
+    parseInto(text, { out, maxDepth, depth: 0, via: [], cwd: null, vars: new Map(), compound: 0 });
   } catch (e) {
     out.problems.push(`internal parser error: ${(e as { message?: string } | null)?.message ? (e as { message: string }).message : String(e)}`);
   }

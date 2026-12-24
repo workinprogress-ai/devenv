@@ -63,8 +63,8 @@ describe("guard/policy.json", () => {
     });
   });
 
-  it("denies what it cannot parse and allows, while observing, a program it cannot resolve", () => {
-    expect(committed().parse.onProblem).toBe("deny");
+  it("allows what it cannot parse, and allows, while observing, a program it cannot resolve", () => {
+    expect(committed().parse.onProblem).toBe("allow");
     expect(committed().parse.onDynamicProgram).toBe("allow");
     expect(committed().parse.problemDenyText).toMatch(/simplify|split/i);
     expect(committed().parse.dynamicDenyText).toMatch(/program name/i);

@@ -6,6 +6,11 @@ direct provider CLI calls. It catches accidents. It is not a security boundary: 
 determined session can route around it, and commands hidden inside heredocs or scripts
 are not visible to it.
 
+**When the guard is unsure, it lets the command through.** It refuses only what it can plainly read:
+a prohibited command, a write to a protected path, or a run of the guard's own tools. A false stop
+costs more than an odd spelling that slips past. A fault in the guard itself is different: a
+missing command table, an invalid policy or unreadable hook input refuses every command.
+
 This page is the I/O contract of the guard engine: what it reads from the host, what it
 must write back, and how it must fail. The policy it enforces is data and is documented
 separately; this contract does not change when the policy does.
@@ -177,8 +182,9 @@ otherwise be silently ignored. The sections are:
   refusals of a read-only path. A grantable unit adds the
   exact `devenv-guard-grant <unit>` line for the user to run; the agent never runs it. Refusals of
   the guard's own tools and state, parse problems and heredocs keep their own wording.
-- **parse**: what to do with a command the parser cannot read (`onProblem`, `deny` by
-  default) and with a program name built at run time (`onDynamicProgram`, `allow` by
+- **parse**: what to do with a command the parser cannot fully read (`onProblem`, `allow` by
+  default: the parts it did read are still judged, so a plain `git push` beside an unbalanced
+  quote stays refused; `deny` refuses the whole command) and with a program name built at run time (`onDynamicProgram`, `allow` by
   default, so ordinary shell loops keep working).
 - **scope**: where a git rule applies (see Where a git command lands).
 - **heredoc**: the stance toward heredocs the guard cannot read (see Heredocs).
@@ -192,7 +198,7 @@ dependencies and understands enough shell to see through the usual wrappers: cha
 subshells, command substitutions, `bash -c` and `eval`, wrappers such as `env`, `sudo`,
 `xargs` and `find -exec`, literal scripts piped into a shell, and heredoc bodies. It
 tracks `cd` so a rule can tell which directory a command runs in. Nesting is limited to
-eight levels; deeper than that is a parse problem and follows `onProblem`.
+eight levels; deeper than that is a parse problem, follows `onProblem`, and is not read.
 
 ## Command tiers
 
@@ -258,7 +264,7 @@ stays the gate for the rest.
   `drain` and `taint` to `kube-node-cordon`, `kube-node-uncordon`, `kube-node-drain` and
   `kube-node-taint`, `label` and `annotate` to `kube-pod-label` and `kube-pod-annotate`, `exec`, `port-forward`, `config`) and open read forms (`get`, `describe`,
   `logs`, `top`, `events`, `rollout status`, `rollout history`, `version`, `api-resources`,
-  `api-versions`, `explain`, `cluster-info`, `auth can-i`). `helm` is `mutating`; its `install`, `upgrade`, `uninstall` and `rollback` forms are `prohibited` and
+  `api-versions`, `explain`, `cluster-info`, `auth can-i`). `helm` is `mutating`; its `install`, `upgrade`, `uninstall` (also as `delete`, `del` and `un`) and `rollback` forms are `prohibited` and
   grantable on purpose, with a `reason` the refusal states (release changes normally go through the chart in
   git and its deploy pipeline), while its read verbs and `helm repo add`, which only edits the local
   repository list, stay open. `terraform` is wholly `prohibited`
@@ -688,90 +694,82 @@ the suite fails the day one starts to be denied. The families:
 - **Read forms with side effects.** An allowed read can run a program named by git
   configuration given on the command line (`git -c alias.log='!...' log`), by its options
   (`git grep -O`) or by its environment (`GIT_EXTERNAL_DIFF`), and can write a file
-  (`git diff --output=`). Aimed at the grants file, the options known to do this
-  (`git --output` and `-O`, `rg --pre` and `--hostname-bin`, `ag` and `bat --pager`, `fd -x`,
-  `tree -o`, `eslint -o`) make a reader lose its exemption in the grants rules. That list is
-  best-effort: a reader option not on it is a gap, and the grant tool's terminal and
+  (`git diff --output=`). The output options the guard knows (`git --output`, `sort -o`, `curl -o`,
+  `tree -o`, `eslint -o` and a few more) are judged as writes to the file they name. A program
+  started by an option (`git grep -O`, `rg --pre` and `--hostname-bin`, `ag` and `bat --pager`,
+  `fd -x`) is not looked for, so a guard tool named there passes; the tool's own terminal and
   typed-confirmation gate is what still stands.
 - **Variables set in an earlier statement.** An exported `GIT_DIR` from a previous command
   is not carried into the next.
-- **Wrapper list.** The parser unwraps the wrappers it knows. A wrapper it does not know
-  runs its payload unseen.
-- **What grants do not cover.** The grant tool is refused when it is a command or a word of
-  one (by any path, through `node`, `env`, `bash -c`, a chain or a heredoc). It is not
-  refused when its name is assembled at run time (`node -e`, a variable), when a script file
-  runs it, or when the grants file is edited through a file-edit tool the guard never
+- **Values assigned later in the text.** A function or loop body is judged once, with the values its
+  variables have where it is written. A value assigned after a function's definition
+  (`f() { rm $d/x; }; d=tools; f`), or late in a loop body for its next pass
+  (`while true; do rm $p/x; p=tools; done`), is not seen.
+- **Wrapper list.** The parser unwraps the wrappers it knows, by bare name or by path
+  (`/usr/bin/env`). A wrapper it does not know runs its payload unseen.
+- **What grants do not cover.** The grant tool is refused when it is plainly run: as the
+  command (by any path), as the file `node`, `bash` or another interpreter is given, or behind
+  `env`, `sudo`, `xargs`, `bash -c`, a chain or a shell heredoc. Naming it is not running it. It is not
+  refused when its name is assembled at run time (a variable, a wildcard), when an interpreter's
+  code (`node -e`) or a script file runs it, or when the grants file is edited through a file-edit tool the guard never
   sees. What holds then is the tool's own terminal and typed-confirmation gate (the terminal
   check is `isTTY`, which a script that drives a pseudo-terminal can satisfy), and the
   engine ignoring any grant that is expired, over the ceiling, not of one unit or not
-  grantable. A glob in the grants file's name (`guard-gran?s.json`) is refused when it fixes
-  eight or more positions, so a loose pattern such as `*.json` is not; that is a deliberate
-  false block for a pattern like `guard-gran*`. A position is a literal character or a whole
-  bracket expression, which matches one character whatever it lists (`[gG]` and
-  `[Contoso.Billing]` fix one each); `*` and `?` fix none here (only the user-only-tool rule
-  below counts a `?`). A build filter such as
-  `[Contoso.Billing]*` therefore fixes one position and is not read as naming the file, while
-  `guard-gr[a]nts.json` fixes seventeen and is. The refusal ends by naming the word that
-  matched (`` Matched word: `<word>`. ``, cut to 120 characters), so a false block can be traced
-  to its trigger. A word longer than that (a program string such as the code of `python3 -c`,
-  or a here-string body) is narrowed to the piece that mentions the file. Control characters,
+  grantable. The refusal of a write to the grants file ends by naming the word that
+  matched (`` Matched word: `<word>`. ``, cut to 120 characters; a refused path also names the
+  program it was given to, `` Program: `<program>`. ``), so a false block can be traced
+  to its trigger. Control characters,
   line and paragraph separators and bidirectional marks in the word become spaces, and
   backticks become quotes.
 - **What the setting file and the grant file are protected by.** `devenv-guard-unlisted` is protected
-  as `devenv-guard-grant` is: both tools are refused as a command or a word of one, an interpreter
-  that reads its program from standard input (`node`, `bash`, `sh`, `python3`, `nodejs`, `php`,
-  `ksh`, `fish` and the like, given no script word) is refused when the command gives it either
-  tool (`node < tools/ts/devenv-guard-grant.ts`, `cat tools/ts/devenv-guard-unlisted.ts | node`), and a
-  write to either file is refused. A glob in a path segment after a `devenv` directory that
-  sits in the config or state home and could name one of the files is refused whatever its
-  length (`~/.config/devenv/guard-*`); a `devenv` directory anywhere else, such as a clone
-  under `repos/devenv/`, is not the guard's. Removing or moving the config or state home or
-  its `devenv` directory is refused when the path starts at the user's home or at a
-  state-home variable (`rm -rf ~/.config/devenv`, `rm -rf $HOME/.config`, `rm -rf ~/.config/*`,
-  `mv ~/.local/state /tmp/x`); a repository's own relative `.config` is not. The issue and
-  pull-request wrappers (`issue-*`, `pr-*`) post text and never run it, so a guard tool named
-  inside a title, body or comment is a mention, not a call. `find ... -delete` and `find ... -exec rm`, and `xargs rm` or `env -C <dir> rm` given the path, are read as the removal they run, and the Copilot hooks directory is protected like the state directory. What it does not see: a loop
-  over a glob (`for f in guard-*; do rm $f; done`), a removal whose path arrives on standard input
-  (`ls ~/.config/devenv | xargs rm`), a path held in a
-  variable outside the config and state homes, and the stdin spellings that carry a script word
-  (`... | node - foo`). A brace, bracket or variable segment under a `devenv` directory in the
-  config or state home is refused (`guard-disable{d,}`, `$f`),. A bare name or pattern after a `cd` into that directory is refused too, resolved or not. A relative `cd` extends the place the guard knows. After a `cd` whose target is a variable or `cd -`, a pattern that fixes six or more positions is refused and a looser one such as `*` is not; a brace pattern is measured per spelling, so `{g,u,a,r,d,-}*` (each spelling as loose as `g*`) is not refused. A copy, move, link or install whose destination is inside that directory is refused whatever its source is called (an opt-out file cannot be planted by a copy). A command that is only a redirection
+  as `devenv-guard-grant` is: both tools are refused when they are run, also when an interpreter
+  reads one with a redirection (`node < tools/ts/devenv-guard-grant.ts`), and a write to either
+  file is refused wherever the file is. The `devenv` directories in the config and state homes and the
+  Copilot hooks directory are protected paths, so any known writer given a file in them is refused,
+  in a brace or wildcard spelling (`~/.config/devenv/guard-*`, `guard-disable{d,}`) and after a `cd`
+  into the directory too. A copy, link or install into them is refused whatever its source is
+  called. A `devenv` directory anywhere else, such as a clone under `repos/devenv/`, is not the guard's.
+  Removing or moving the config or state home or its `devenv` directory is refused
+  (`rm -rf ~/.config/devenv`, `rm -rf $HOME/.config`, `rm -rf ~/.config/*`, `mv ~/.local/state /tmp/x`); a
+  repository's own relative `.config` is not. `find ... -delete` and `find ... -exec rm`, and
+  `xargs rm` or `env -C <dir> rm` given the path, are read as the removal they run.
+  What it lets through: a loop over a glob (`for f in guard-*; do rm $f; done`), a path that arrives
+  on standard input (`ls ~/.config/devenv | xargs rm`), a tool's file piped into an interpreter
+  (`cat <tool> | node`), a name held in a variable the command does not set, and a wildcard after a
+  `cd` whose target the guard cannot resolve. A command that is only a redirection
   (`> ~/.config/devenv/guard-disabled`, `exec 3> file`) counts as a write. Removing the setting file turns a `deny` into
   the default `allow`, so the setting is accident prevention here, not containment. A
   function name quoted in text (`echo 'foo()'`) is read as a function definition and exempts
   that name from `deny`.
 - **The install steps and the guard's own files.** Running `setup.ts`, `tools/setup` or the
   `claude-guard` and `copilot-guard` step scripts applies the opt-out file at once, so an agent
-  run of any of them (as the program, as the script an interpreter or `xargs` is given, inside
-  `bash -c`, or in a program string; in any path spelling, with `.` and `..` collapsed, or as a
-  pattern that matches one) is refused like the control tool. `npm`, `yarn` and the sourcing builtins (`.`, `source`) count as running one. Checking one is not
+  run of any of them (as the program, as the script an interpreter or `xargs` is given, or inside
+  `bash -c`; in any path spelling, with `.` and `..` collapsed) is refused like the control tool. `npm`, `yarn` and the sourcing builtins (`.`, `source`) count as running one. Checking one is not
   running it: `npx prettier --check`, `npx eslint`, `npx tsc`, `node --check` and `bash -n` over a
   step are allowed when the check flag comes before the script and no flag loads the step as code
   (`--config`, `--plugin`, `--globalSetup`, `--require`, `--eval`, `NODE_OPTIONS`); the domain
   libraries that share the steps' names are allowed. The same exemption covers the user-only tools' sources. The user-only tools are
-  refused in a brace spelling (`guard-{grant,x}`), as a program path with a pattern in a
-  directory (`./t*/devenv-guard-ctl`), as a glob in command position or in a string runner's
-  command, and as a glob given to an interpreter, a runner or a copier. Only the part of a pattern
-  before a script extension counts, so `*.ts` is not a tool name; a pattern given to a runner or
-  copier needs to fix three positions, and one given to any other program needs eight (either
-  needs only two under a `tools` directory), so a loose pattern (`guard*`, `[Acme.Unlisted]*`) is
-  not a call. Here a `?` fixes a position too, so an all-`?` pattern as long as a tool's name
-  (`tools/???????????????? --disable`) is refused. A pattern such as `guard-*` given
-  to `npx` or `cp` is refused, because it could name a tool; name the files in full. That
-  refusal also names the pattern that matched.
-- **Prohibited paths and the reader allowlist.** The agent holds root in this container
+  refused in a brace spelling (`guard-{grant,x}`; braces in quoted text are left as they are, as in the shell) and
+  under a pattern in a directory (`./t*/devenv-guard-ctl`), because the name itself is written in
+  full. A wildcard in the name (`tools/*-ctl`, `guard-gr*`) only resembles a tool, so it passes, as does
+  a brace pattern with more spellings than the guard tries.
+- **Prohibited paths and the known writers.** The agent holds root in this container
   (passwordless `sudo`, the `docker` group), so the guard stops accidents and obvious attempts,
-  not a session that is set on getting round it. Within that contract one rule replaces the
-  lists of writing programs. A command that names a prohibited path may use only a read-only
-  program (`cat`, `head`, `tail`, `ls`, `wc`, `stat`, `file`, `diff`, `grep` and `rg`, `git`
-  with its read forms, `sort` without `-o`, `find` without `-delete`, `-fprint*` or an `-exec` of
-  a non-reader, a `sed` with no `-i`, script file or `w`/`e` command, an `awk` that does not
-  redirect a print or run a command, and the like) or a program that runs or checks a file
-  (`node`, `bash`, `npx`, `pnpm`, `tsx`, `vitest`, `tsc`, `eslint`, `prettier` and the other
-  runners, and the workspace's own wrappers in `tools/`). Everything else is refused, whatever
-  its arguments: `cp`, `mv`, `rm`, `tee`, `chmod`, `chown`, `sudo`, `docker run -v`, an editor, an
-  archive or sync program, and any program no list has met. A redirection that writes onto a
-  prohibited path is refused for every program. A grant is the maintainer's override.
+  not a session that is set on getting round it. A command is refused when it plainly writes, moves
+  or removes a prohibited path, in one of two ways:
+  - **a redirection** writes onto it, whatever the program;
+  - **a known writer** is given it: `rm`, `mv`, `tee`, `touch`, `mkdir`, `truncate`, `chmod`, `chown`,
+    `patch`, an editor, a compressor and the like; the destination of `cp`, `scp`, `rsync`, `install`
+    and `ln`; the files `sed -i`, `perl -i`, `yq -i` and `awk -i inplace` edit; what a `sed` script writes; the
+    folder `tar` extracts into and the archive `tar` or `zip` makes; `dd of=`; `find` with `-delete`,
+    `-fprint*` or an `-exec` of a writer; and the output option of `curl`, `wget`, `sort`, `git` and
+    a few more.
+
+  Everything else passes: a program that reads, runs or checks the path, copying or archiving out of
+  a protected folder, and a program the guard does not know to write (`python3 fix.py tools/x`,
+  `make -C tools/guard`, `docker run -v`). The list of writers is short on purpose, so some real
+  writes slip past, such as the second operand of `uniq` and `xxd` and the output prefix of `split`.
+  A grant is the maintainer's override.
   The prohibited paths are `tools/` (not `tools/cache/` or `tools/custom/`) and
   `copilot/skills/` under the workspace root and the toolbox checkout, `docs/Skills.md`
   (the hardlink twin of the file under `copilot/skills/`), the folders the toolbox lock keeps
@@ -796,28 +794,30 @@ the suite fails the day one starts to be denied. The families:
   program (`chmod`, `chattr`, `setfacl`) that grants write on the toolbox root directory or on
   an entry directly under it is refused with or without a recursive flag, as is a recursive
   one over any directory above a prohibited path; one that only removes write access is not,
-  though it is still refused when it names a prohibited file. A word
+  though it is still refused when it names a prohibited file. A mode or a path that comes from elsewhere is
+  not guessed at (`chmod --reference`, `setfacl --restore`, a path from standard input). A word
   is read as the shell reads it: braces expanded, `.` and `..` collapsed, `~`, `$HOME`, `$PWD`
   and the config, state and Copilot home variables read through, a relative word joined to the
   working directory (the session's, or the target of a `cd` the guard can read), `key=path`
   and `-tPATH` unwrapped, a glob matched segment by segment against the prohibited paths, a
-  variable the command itself assigns a literal value (`d=tools/guard; rm -r $d`) read where
-  it is used, and a literal path that exists resolved through its symbolic links, so a link to
-  a prohibited file is the file. A word inside a longer string (a `sed` script, a message) is read
-  only where it is literal: a `*`, `?` or `[` there is taken as regex text, not as a glob, so
-  `sed -i 's/^status: .*/done/' f` is not refused for the folders that `.*` would match from the
-  working directory. This holds for a fragment that opens with a wildcard segment (`.*/x/`); a
-  fragment that opens with a literal segment (`docs/*`) is still judged, as is a literal path in
-  the string (`s/a/b/w tools/x`), and a wildcard in a whole argument or a redirection target
-  (`rm tools/g*`) is judged as before. A fragment opening with a wildcard segment that is meant
-  as a glob (`*/guard/x` inside a `perl -e` string) is not judged.
-  A non-reader given a word the guard cannot resolve
-  (`$f`, `$(ls)`) is refused when the working directory, after any `cd`, is inside a
+  variable the command itself assigns a literal value (`d=tools/guard; rm -r $d`) read with the value
+  in force where it is used (text in a heredoc, a quoted string or a comment assigns nothing, and when
+  an assignment may not have run, after `&&` or `||`, in an `if` or a loop, or ran in a subshell, the
+  earlier value is judged as well), and a literal path that exists resolved through its symbolic links, so a link to
+  a prohibited file is the file. A path inside a longer string (a message, the code of `awk`, `perl` or
+  `python3`) is not judged. A word with more brace spellings than the guard tries is judged only by the
+  part before its first brace, and one whose variables could hold too many values is not judged.
+  The script of a `sed` is read command by command: the files it edits (`-i`) and the files it writes
+  (`w`, `W` and the `w` flag of `s`, with or without `-i`) are judged, and a path it only searches
+  for or inserts is not, so `sed -i 's#(tools/x)##' f` is allowed and `sed 's/a/b/w tools/x' f` is
+  refused. Where the guard can no longer follow a script (`-f`, the `e` command, a delimiter inside a
+  bracket expression), the rest of it is not judged; the files `-i` edits still are.
+  A word the guard cannot resolve (`$f`, `$(ls)`) is not judged, also after a `cd` into a
   prohibited path. The terminal check behind `devenv-guard-ctl --disable` is `isTTY`, which a
   pseudo-terminal can satisfy, and no check inside the process can close that.
-  Still allowed, and not judged: a program name or path built from an unresolvable variable or
-  `$(...)` outside a prohibited directory (`n=devenv-guard-ctl; ./tools/$n --disable` is held by
-  the control-tool rule, but a path built the same way for a writer is not), a script or an
+  Still allowed, and not judged: a program name built from any variable
+  (`n=devenv-guard-ctl; ./tools/$n --disable`), a path built from an unresolvable variable or
+  `$(...)`, a script or an
   interpreter's program text that writes those files, a path that arrives on standard input
   (`ls ~/.config/devenv | xargs rm`), a `find` rooted above a prohibited path that names none
   (`find . -name '*.ts' -delete`), a `/tmp` copy of the tools that is renamed and run, an unusual
@@ -875,10 +875,10 @@ it is friction against accidents, not a barrier.
   that cannot take it within about 130 seconds fails without running its command. A dead holder is
   never taken over automatically; `lock --force` clears it, and a container start does too. A writer
   still waiting after two seconds says who holds the lock, and names that repair if the holder is gone.
-- **What the agent may not do.** Run the lock tool, mention it, or make a locked path writable with
-  `chmod`, `chattr` or `setfacl` (including through `sudo`, `find -exec`, `xargs`, `timeout` and the
-  other wrappers). The guard refuses those spellings. `xargs` is refused whole for any
-  write-granting `chmod`, even on a path outside the locked trees: a deliberate false block.
+- **What the agent may not do.** Run the lock tool, or make a locked path writable with
+  `chmod`, `chattr` or `setfacl`. The guard refuses both where it can read the path, also through
+  `sudo`, `find -exec`, `xargs`, `timeout` and the other wrappers. A path that reaches `xargs` or
+  `parallel` on standard input, or a command given to `su -c`, is not seen; the lock itself still is there.
 - **Limits.** Root undoes both the lock and the drift check that `devenv-guard-doctor` reports
   (a locked tree that has changed, or a writer lock left behind). A signal kill of a writer leaves
   the trees open and the writer lock held until `lock --force`; the doctor reports it. A permission
@@ -1124,6 +1124,6 @@ and the commands it must not get in the way of, in the conformance fixture forma
 (`tools/guard/policy-schema.ts`). Each fixture says what the guard does today, runs through
 the real engine in both hook dialects, and a denial names the rule that makes it. The
 families are raw mutations, wrappers, option smuggling, shell-fed text, text that only
-mentions a command, reads that must pass, provider CLIs, scope, parse refusals and odd
+mentions a command, reads that must pass, provider CLIs, scope, text the parser cannot fully read and odd
 spellings. An **unsupported cell** (tag `unsupported`) records an allow the guard cannot
 avoid, and the schema refuses one with no note or with a deny.

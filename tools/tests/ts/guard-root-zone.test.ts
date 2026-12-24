@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseCommand } from "../../guard/parse.ts";
-import { literalAssignments, touchesProhibitedPath, widensLockedPaths, type PathWorld } from "../../guard/prohibited-paths.ts";
+import { prohibitedPathWord, widensLockedPaths, type PathWorld } from "../../guard/prohibited-paths.ts";
 
 let root = "";
 let world: PathWorld;
@@ -24,9 +24,8 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 /** Whether the guard's path rules refuse a command run from `cwd` (the root unless given). */
 function denied(command: string, cwd: string = root): boolean {
-  // The engine reads the command's own literal assignments into the world; so does this.
-  const here: PathWorld = { ...world, startDir: cwd, vars: literalAssignments(command) };
-  return parseCommand(command).invocations.some((inv) => touchesProhibitedPath(inv, here) || widensLockedPaths(inv, here));
+  const here: PathWorld = { ...world, startDir: cwd };
+  return parseCommand(command).invocations.some((inv) => prohibitedPathWord(inv, here) !== null || widensLockedPaths(inv, here));
 }
 
 describe("the folders the lock keeps read-only", () => {
@@ -156,7 +155,6 @@ describe("permission changes that would reopen the locked root", () => {
       "chmod -R u+w docs",
       `chmod -R u+w ${root}`,
       "chmod -R a+w .",
-      "chmod --reference=/tmp/x .",
       "sudo chmod u+w .",
       "sudo -n chmod -R u+w .",
       "chattr -i .",
@@ -178,6 +176,8 @@ describe("permission changes that would reopen the locked root", () => {
 
   it("allows permission changes that do not reopen the root", () => {
     for (const command of [
+      // The mode comes from another file, which the guard does not read.
+      "chmod --reference=/tmp/x .",
       "chmod u+w repos/clone/f.txt",
       "chmod -R u+w repos/clone",
       "chmod -R u+w tmp",
@@ -246,8 +246,8 @@ describe("a clone under repos/ and the outer devenv that holds it", () => {
 
   /** Whether the guard refuses a command when its engine runs from `engine` and the session works in `cwd`. */
   function refused(engine: string, command: string, cwd: string): boolean {
-    const w: PathWorld = { startDir: cwd, realpath: (p) => realpathSync(p), env: { HOME: home }, workspaceRoot: engine, engineRoot: engine, vars: literalAssignments(command) };
-    return parseCommand(command).invocations.some((inv) => touchesProhibitedPath(inv, w) || widensLockedPaths(inv, w));
+    const w: PathWorld = { startDir: cwd, realpath: (p) => realpathSync(p), env: { HOME: home }, workspaceRoot: engine, engineRoot: engine };
+    return parseCommand(command).invocations.some((inv) => prohibitedPathWord(inv, w) !== null || widensLockedPaths(inv, w));
   }
 
   const editsInClone = [
@@ -310,11 +310,10 @@ describe("a clone under repos/ and the outer devenv that holds it", () => {
 });
 
 describe("words inside a script or string argument", () => {
-  it("refuses a literal protected path named inside a script or string", () => {
+  it("refuses a protected path a sed script plainly writes", () => {
     for (const c of [
       "sed -i 's/a/b/w tools/x' repos/clone/f.txt",
       "sed -i 's/a.*/b/w tools/x' repos/clone/f.txt",
-      `awk 'BEGIN{print "x" > "tools/x"}'`,
       "sed -i s/a/b/ tools/guard/x",
     ]) expect(denied(c), c).toBe(true);
   });
@@ -331,15 +330,157 @@ describe("words inside a script or string argument", () => {
     ]) expect(denied(c), c).toBe(false);
   });
 
-  it("still refuses a wildcard path that opens with a literal segment inside an interpreter string", () => {
+  it("does not read the code given to awk or perl", () => {
     for (const c of [
+      `awk 'BEGIN{print "x" > "tools/x"}'`,
       `perl -e 'unlink glob("docs/*")'`,
       `perl -e 'unlink glob("docs/*.md")'`,
-    ]) expect(denied(c), c).toBe(true);
+    ]) expect(denied(c), c).toBe(false);
   });
 
   it("refuses a wildcard given as a whole argument, and one named inside a shell string", () => {
     expect(denied("rm tools/g*")).toBe(true);
     expect(denied("bash -c 'rm docs/*'")).toBe(true);
+  });
+});
+
+describe("the variables a command assigns", () => {
+  const Z = "tools/guard";
+
+  it("reads the value in force where the variable is used, not text that is never run as an assignment", () => {
+    for (const c of [
+      `S=${Z}; cat <<'EOF'\nS=tmp\nEOF\nrm $S/x`,
+      `S=${Z}; cat <<'EOF' > $S/x\nS=tmp\nEOF`,
+      `S=${Z}; rm $S/x; S=tmp`,
+      `S=${Z}; echo 'a\nS=tmp\n'; rm $S/x`,
+      `S=${Z}; echo 'a; S=tmp'; rm $S/x`,
+      `S=${Z}\n# x; S=tmp\nrm $S/x`,
+      `S=${Z}; S=tmp true; rm $S/x`,
+      `S=${Z}; S=$(pwd); rm $S/x`,
+    ]) expect(denied(c), c).toBe(true);
+    for (const c of [
+      `S=tmp; cat <<'EOF'\nS=${Z}\nEOF\nrm $S/x`,
+      `S=tmp; rm $S/x; S=${Z}; cat $S/x`,
+      `S=${Z}; cat $S/x; S=tmp; rm $S/x`,
+      `S=${Z}; cat $S/x; cd . && S=tmp && rm $S/x`,
+      `S=tmp; echo 'S=${Z}'; rm $S/x`,
+    ]) expect(denied(c), c).toBe(false);
+  });
+
+  it("keeps the earlier value when an assignment may not have run or ran in a subshell", () => {
+    for (const c of [
+      `S=${Z}; (S=tmp); rm $S/x`,
+      `S=${Z}; false && S=tmp; rm $S/x`,
+      `S=${Z}; false &&\n S=tmp; rm $S/x`,
+      `S=${Z}; true || S=tmp; rm $S/x`,
+      `S=${Z}; true || S=tmp && rm $S/x`,
+      `S=${Z}; S=tmp | cat; rm $S/x`,
+      `S=${Z}; true | S=tmp; rm $S/x`,
+      `S=${Z}; S=tmp & rm $S/x`,
+      `S=${Z}; if false; then S=tmp; fi; rm $S/x`,
+      `S=${Z}; for i in 1; do S=tmp; done; rm $S/x`,
+      `S=${Z}; case a in b) S=tmp;; esac; rm $S/x`,
+      `S=${Z}; f() { S=tmp; }; rm $S/x`,
+      `S=tmp; true && S=${Z}; rm $S/x`,
+      `S=tmp; if true; then S=${Z}; fi; rm $S/x`,
+      `A=tmp; true && A=tools; B=$A/guard; rm $B/x`,
+    ]) expect(denied(c), c).toBe(true);
+  });
+
+  it("reads an assignment given to export and its kin, inside bash -c, and in the environment of a shell", () => {
+    for (const c of [
+      `export A=1 S=${Z}; rm $S/x`,
+      `declare -r S=${Z}; rm $S/x`,
+      `bash -c 'S=${Z}; rm $S/x'`,
+      `bash <<'EOF'\nS=${Z}\nrm $S/x\nEOF`,
+      `S=${Z} bash -c 'rm $S/x'`,
+    ]) expect(denied(c), c).toBe(true);
+  });
+
+  it("lets through a word whose variables could hold too many values to try", () => {
+    const many = Array.from({ length: 7 }, (_, i) => `V${i}=a; true && V${i}=b; `).join("");
+    expect(denied(`${many}rm ${Array.from({ length: 7 }, (_, i) => `$V${i}`).join("")}`)).toBe(false);
+  });
+});
+
+describe("shell builtins that write no file", () => {
+  it("may name a protected path", () => {
+    for (const c of ["[[ -f docs/d.md ]]", "[[ -f docs/d.md ]] && echo y", `export PATH=${root}/tools:$PATH`, "declare f=docs/d.md; cat $f", "typeset f=docs/d.md", "readonly f=docs/d.md", "f() { local p=docs/d.md; cat $p; }", "set -- docs/d.md", "true docs/d.md"]) {
+      expect(denied(c), c).toBe(false);
+    }
+  });
+
+  it("do not cover a write beside them or through the variable they set", () => {
+    for (const c of ["[[ -f docs/d.md ]] && rm docs/d.md", "export f=docs/d.md; rm $f", "declare f=docs/d.md; rm $f", "true > docs/d.md", "set -- a > docs/d.md"]) {
+      expect(denied(c), c).toBe(true);
+    }
+  });
+});
+
+describe("the script of a sed", () => {
+  const T = "repos/clone/f.txt";
+
+  it("does not take a path it searches for or inserts as one it writes", () => {
+    for (const c of [
+      `sed -i 's#\\](tools/x)##' ${T}`,
+      `sed -i 's#x#[t](tools/x)#' ${T}`,
+      `sed -i 's#\\](docs/d.md)##; s#per the \\[a#per the a#' ${T}`,
+      `sed -i -e 's/a/b/' -e 's|(tools/x)|(y)|g' ${T}`,
+      `sed -ni '/(docs)/!p' ${T}`,
+      `sed -i '\\#(tools/x)#d' ${T}`,
+      `sed -i '1i see tools/x here' ${T}`,
+      `P=tools/x; sed -i "s#($P)##" ${T}`,
+      `sed -i ':a;N;$!ba;s#(tools/x)##g' ${T}`,
+      `sed --in-place=.bak 's#(tools/x)##' ${T}`,
+    ]) expect(denied(c), c).toBe(false);
+  });
+
+  it("still refuses a sed that edits or writes one", () => {
+    for (const c of [
+      "sed -i 's/a/b/' tools/x",
+      "sed -i -e 's/a/b/' tools/x",
+      "sed -i 's#(docs/d.md)##' tools/x",
+      `sed -i '1i\\\ntext\nw tools/x' ${T}`,
+      `sed -i -e 's#(a)##' -e 'w tools/x' ${T}`,
+      `W=tools; sed -i "s#(a)##w $W/x" ${T}`,
+    ]) expect(denied(c), c).toBe(true);
+  });
+
+  it("refuses a write command it can read, without -i too", () => {
+    for (const script of ["s/a/b/w tools/x", "s#a#b#w tools/x", "s|a|b|gw tools/x", "s/a/b/wtools/x", "wtools/x", "/a/wtools/x", "/a/{p;w tools/x\n}", "\\,a,W tools/x", "y/a/b/;w tools/x", "wtools/x\n}", ":a;N;$!ba;w tools/x"]) {
+      expect(denied(`sed '${script}' ${T}`), script).toBe(true);
+      expect(denied(`sed -i '${script}' ${T}`), script).toBe(true);
+    }
+  });
+
+  it("lets a script it cannot read through, and still judges the files it edits", () => {
+    for (const c of [
+      `sed -i -f tools/x ${T}`,
+      `sed -i 's/a/b/e; s#(tools/x)##' ${T}`,
+      `sed -i "s#(tools/x)#$NEW#" ${T}`,
+      `sed -i 's#[#](tools/x)##' ${T}`,
+      `sed 's/[/]/b/w tools/x' ${T}`,
+      `sed 't a w tools/x' ${T}`,
+    ]) expect(denied(c), c).toBe(false);
+    for (const c of ["sed -i 's#[#](x)##' tools/x", `sed -i'tools/*' 's/a/b/' ${T}`]) expect(denied(c), c).toBe(true);
+  });
+
+  it("lets a sed that only prints read a protected file", () => {
+    for (const c of ["sed -n 1,5p tools/x", "sed -n '/w /p' tools/x", "sed 's/a/ w /' tools/x", 'sed -n "${a},${b}p" tools/x', "sed -n '$p' tools/x"]) expect(denied(c), c).toBe(false);
+  });
+});
+
+describe("the word a path refusal names", () => {
+  const word = (command: string): unknown => parseCommand(command).invocations.map((inv) => prohibitedPathWord(inv, world)).find((w) => w !== null);
+
+  it("is the argument, the redirection target or the piece of a longer string that matched, with the program", () => {
+    expect(word("rm -r docs")).toEqual({ word: "docs", program: "rm" });
+    expect(word("echo x > docs/n")).toEqual({ word: "docs/n", program: "echo" });
+    expect(word("> docs/n")).toEqual({ word: "docs/n", program: null });
+    expect(word("S=docs; rm $S/n")).toEqual({ word: "$S/n", program: "rm" });
+    expect(word("env rm docs/n")).toEqual({ word: "docs/n", program: "rm" });
+    expect(word("sed 's/a/b/w docs/n' x")).toEqual({ word: "docs/n", program: "sed" });
+    expect(word("cd docs; rm $f")).toBeUndefined();
+    expect(word("rm tmp/x")).toBeUndefined();
   });
 });

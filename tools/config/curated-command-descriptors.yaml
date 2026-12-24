@@ -679,7 +679,7 @@ commands:
     tier: mutating
     note: Kubernetes package manager — install, upgrade and uninstall change the cluster; the read subcommands are demoted
     forms:
-      # the four verbs that change a release are grant-only on purpose: the refusal states why and tells the agent to ask the user
+      # the verbs that change a release are grant-only on purpose: the refusal states why and tells the agent to ask the user
       - form: install
         tier: prohibited
         reason: "release changes normally go through the chart in git and its deploy pipeline, so a hand-run one is the exception and takes a grant; no wrapper covers it"
@@ -689,6 +689,19 @@ commands:
         reason: "release changes normally go through the chart in git and its deploy pipeline, so a hand-run one is the exception and takes a grant; no wrapper covers it"
         grantable: true
       - form: uninstall
+        tier: prohibited
+        reason: "release changes normally go through the chart in git and its deploy pipeline, so a hand-run one is the exception and takes a grant; no wrapper covers it"
+        grantable: true
+      # helm accepts these as other names of uninstall
+      - form: delete
+        tier: prohibited
+        reason: "release changes normally go through the chart in git and its deploy pipeline, so a hand-run one is the exception and takes a grant; no wrapper covers it"
+        grantable: true
+      - form: del
+        tier: prohibited
+        reason: "release changes normally go through the chart in git and its deploy pipeline, so a hand-run one is the exception and takes a grant; no wrapper covers it"
+        grantable: true
+      - form: un
         tier: prohibited
         reason: "release changes normally go through the chart in git and its deploy pipeline, so a hand-run one is the exception and takes a grant; no wrapper covers it"
         grantable: true
@@ -712,7 +725,7 @@ commands:
         tier: read-only
       - form: version
         tier: read-only
-    valueFlags: ["-n", "--namespace", "--kube-context", "--kubeconfig"]
+    valueFlags: ["-n", "--namespace", "--kube-context", "--kubeconfig", "--burst-limit", "--color", "--colour", "--content-cache", "--kube-apiserver", "--kube-as-group", "--kube-as-user", "--kube-ca-file", "--kube-tls-server-name", "--kube-token", "--qps", "--registry-config", "--repository-cache", "--repository-config"]
   - name: tailscale
     tier: mutating
     note: network configuration — up, down and set change it; the read subcommands are demoted

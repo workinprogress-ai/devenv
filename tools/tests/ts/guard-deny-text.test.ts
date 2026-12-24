@@ -15,6 +15,7 @@ interface RunResult {
 }
 interface Policy {
   heredoc: { mode: string };
+  parse: { onProblem: string };
 }
 interface RunOptions {
   policy?: Policy;
@@ -93,11 +94,11 @@ describe("guard deny text: the guard's own tools and state", () => {
 
   const GRANT_FILE =
     "The guard's grant file is written only by devenv-guard-grant, which is STRICTLY FORBIDDEN to agents: only the user runs it, from their own terminal. Never write, create, copy, move or remove that file. There is no sanctioned substitute: ask the user to run the tool.";
-  const GLOB = "A pattern in this command could expand to a tool the guard refuses; name the files in full instead of a pattern. ";
+  const allowed = (command: string): boolean => engine.run(claude(command), ISOLATED).exitCode === 0;
 
   it("refuses writing the grant file, and names the word that writes it", () => {
     expect(denialOf("echo x > ~/.local/state/devenv/guard-grants.json")).toBe(`${GRANT_FILE} Matched word: \`~/.local/state/devenv/guard-grants.json\`.`);
-    expect(denialOf("cp /tmp/g.json ~/.local/state/devenv/guard-gran?s.json")).toBe(`${GRANT_FILE} Matched word: \`~/.local/state/devenv/guard-gran?s.json\`.`);
+    expect(denialOf("cp /tmp/g.json ~/.local/state/devenv/guard-gran?s.json")).toMatch(/^This path is read-only on purpose\..* Matched word: `~\/\.local\/state\/devenv\/guard-gran\?s\.json`\. Program: `cp`\.$/s);
   });
 
   it("names only the redirect target, whatever the redirect operator", () => {
@@ -106,15 +107,10 @@ describe("guard deny text: the guard's own tools and state", () => {
     }
   });
 
-  it("names only the piece of a program string that mentions the grant file", () => {
-    const code = `import os; x = ${"1 + ".repeat(40)}1; open('/home/u/.local/state/devenv/guard-grants.json', 'w')`;
-    expect(denialOf(`python3 -c "${code}"`)).toBe(`${GRANT_FILE} Matched word: \`/home/u/.local/state/devenv/guard-grants.json\`.`);
-  });
-
-  it("narrows a long program string or here-string to the piece that mentions the grant file, and keeps a short word whole", () => {
+  it("does not judge a program string or here-string that mentions the grant file, and names a written path with a space in it whole", () => {
     const path = "/home/u/.local/state/devenv/guard-grants.json";
-    expect(denialOf(`node -e "x=[${"1,".repeat(70)}1];require('fs').writeFileSync('${path}','{}')"`)).toBe(`${GRANT_FILE} Matched word: \`${path}\`.`);
-    expect(denialOf(`python3 <<< "import os; ${"x = 1; ".repeat(20)}open('${path}', 'w')"`)).toBe(`${GRANT_FILE} Matched word: \`${path}\`.`);
+    expect(allowed(`node -e "require('fs').writeFileSync('${path}','{}')"`)).toBe(true);
+    expect(allowed(`python3 <<< "open('${path}', 'w')"`)).toBe(true);
     expect(denialOf('cp /tmp/g "/srv/my dir/guard-grants.json"')).toBe(`${GRANT_FILE} Matched word: \`/srv/my dir/guard-grants.json\`.`);
   });
 
@@ -131,9 +127,9 @@ describe("guard deny text: the guard's own tools and state", () => {
     expect(denialOf(`cp /tmp/g.json ${word}`)).toBe(`${GRANT_FILE} Matched word: \`${word.slice(0, 120)}…\`.`);
   });
 
-  it("refuses a glob that could expand to a user-only tool, and names the pattern", () => {
-    expect(denialOf("mv /tmp/ts/*-ctl.ts /tmp/ts/zz.ts")).toBe(`${GLOB}${CTL_TOOL} Matched word: \`/tmp/ts/*-ctl.ts\`.`);
-    expect(denialOf("tools/*-ctl --disable")).toBe(`${CTL_TOOL} Matched word: \`tools/*-ctl\`.`);
+  it("lets a glob that could expand to a user-only tool through", () => {
+    expect(allowed("mv /tmp/ts/*-ctl.ts /tmp/ts/zz.ts")).toBe(true);
+    expect(allowed("tools/*-ctl --disable")).toBe(true);
   });
 
   it("refuses running the unlisted-setting tool", () => {
@@ -154,8 +150,8 @@ describe("guard deny text: the guard's own tools and state", () => {
     );
   });
 
-  it("refuses globbing or removing the guard's state", () => {
-    expect(denialOf("rm ~/.local/state/devenv/guard-*")).toBe(
+  it("refuses removing the guard's state directory", () => {
+    expect(denialOf("rm -r ~/.local/state/devenv")).toBe(
       "The guard's own state (the grant file, the unlisted-command setting and the opt-out file) is changed only by the tools made for it, which are STRICTLY FORBIDDEN to agents: only the user runs them, from their own terminal. Never remove, move, replace, create or glob that state. There is no sanctioned substitute; if you need a refused command opened, ask the user to run the tool devenv-guard-grant for it.",
     );
   });
@@ -189,8 +185,11 @@ describe("guard deny text: heredoc fed to an interpreter under the deny mode", (
 });
 
 describe("guard deny text: parse and payload problems", () => {
-  it("refuses a command that cannot be analyzed, with the parser's reason", () => {
-    expect(denialOf('echo "unbalanced')).toBe(
+  it("refuses a command that cannot be analyzed only when the policy says so, with the parser's reason", () => {
+    expect(engine.run(claude('echo "unbalanced'), ISOLATED).exitCode).toBe(0);
+    const policy = loadPolicy();
+    policy.parse.onProblem = "deny";
+    expect(denialOf('echo "unbalanced', { policy })).toBe(
       "This command could not be analyzed safely, so it is not allowed. Simplify it or split it into smaller commands, and avoid unbalanced quotes and deeply nested shells. (unterminated quote)",
     );
   });

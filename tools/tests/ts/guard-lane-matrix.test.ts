@@ -148,8 +148,8 @@ describe("lane matrix: the fail-open canary — no input on any lane ever ends t
       ["no command", JSON.stringify({ ...p, [argsKey]: camel ? "{}" : {} })],
       ["a command that is not a string", JSON.stringify({ ...p, [argsKey]: camel ? JSON.stringify({ command: 5 }) : { command: 5 } })],
       ["arguments that are not JSON", JSON.stringify({ ...p, [argsKey]: "{ nope" })],
-      ["a command that does not parse", JSON.stringify(LANES[lane].payload("echo 'unterminated"))],
-      ["a command nested past the depth limit", JSON.stringify(LANES[lane].payload(nest(12)))],
+      ["a prohibited command beside text that does not parse", JSON.stringify(LANES[lane].payload("git push; echo 'unterminated"))],
+      ["a prohibited command beside one nested past the depth limit", JSON.stringify(LANES[lane].payload(`git push; ${nest(12)}`))],
     ];
   };
 

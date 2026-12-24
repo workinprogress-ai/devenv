@@ -25,7 +25,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, posix } from "node:path";
-import { globPositions, globRegExp } from "./grants.ts";
+import { globRegExp } from "./grants.ts";
 import type { Invocation } from "./parse.ts";
 
 export type UnlistedMode = "allow" | "deny";
@@ -114,14 +114,6 @@ export function namesUnlistedTool(word: string): boolean {
   return base === `${UNLISTED_FILE}.part` || [UNLISTED_TOOL, UNLISTED_FILE].some((name) => base === name || TOOL_EXTENSIONS.some((ext) => base === `${name}${ext}`));
 }
 
-/** True when text, such as the program string of `awk` or `python3 -c`, mentions the tool or its file as a token: the
- *  name, optionally with a script extension, not part of a longer name. */
-export function mentionsUnlistedTool(text: string): boolean {
-  return /(^|[^A-Za-z0-9_.-])(devenv-)?guard-unlisted(\.(ts|js|mjs|cjs|sh|part))?(?![A-Za-z0-9_.-])/.test(text);
-}
-
-const GUARD_STATE_FILES = ["guard-unlisted", "guard-unlisted.part", "guard-grants.json", "guard-grants.json.part", "guard-disabled", "guard-disabled.part"];
-
 /** The words a segment can expand to by brace expansion (`guard-disable{d,}` is `guard-disable` and `guard-disabled`), bounded so a
  *  hostile pattern cannot blow up. A segment with no braces is itself. */
 function expandBraces(segment: string, budget: { left: number; over: boolean } = { left: 64, over: false }): string[] {
@@ -170,47 +162,6 @@ export function braceSpellings(word: string): string[] | null {
   return budget.over ? null : out;
 }
 
-/** True when a segment could name one of the guard's state files: literally, by a glob or bracket pattern, by brace expansion,
- *  or by a variable or substitution that builds the name at run time. */
-function segmentMayNameStateFile(segment: string, maybeOnly = false): boolean {
-  if (/[$`]/.test(segment)) return !maybeOnly;
-  const budget = { left: 64, over: false };
-  const candidates = expandBraces(segment, budget);
-  // A pattern too large to expand cannot be shown not to name a state file, so it is treated as naming one.
-  if (budget.over) return true;
-  return candidates.some((candidate) => {
-    // When the working directory only may be the state directory, a pattern fixing fewer than six positions (`*`, `[Acme]*`)
-    // is too loose to say anything about.
-    if (maybeOnly && globPositions(candidate) < 6) return false;
-    if (GUARD_STATE_FILES.includes(candidate)) return segment !== candidate;
-    if (!/[?*[]/.test(candidate)) return false;
-    const re = globRegExp(candidate);
-    return re !== null && GUARD_STATE_FILES.some((name) => re.test(name));
-  });
-}
-
-/** True when a path word names, by a pattern or a built name, a file in the config or state home's `devenv` directory that could
- *  be one of the guard's own state files (`~/.config/devenv/guard-*`, `guard-disable{d,}`, `$f`). The parent directory makes even
- *  a short pattern meaningful, which the bare-pattern length rule cannot say; a `devenv` directory anywhere else (a clone under
- *  `repos/devenv/`) is not the guard's state. With `relativeToStateDir` (the command's working directory is, or may be, that
- *  directory) a word with no directory part is judged the same way. */
-export function globsGuardStateFile(word: string, relativeToStateDir: boolean | "maybe" = false): boolean {
-  const segments = word.split("/");
-  if (relativeToStateDir !== false && segments.length === 1) return segmentMayNameStateFile(word, relativeToStateDir === "maybe");
-  for (let at = 0; at < segments.length; at++) {
-    if (segments[at] !== "devenv" || !isStateHomeSegment(segments, at)) continue;
-    return segments.slice(at + 1).some((seg) => segmentMayNameStateFile(seg));
-  }
-  return false;
-}
-
-/** True when the segment before index `at` is the config home, the state home, or a variable that names one. */
-function isStateHomeSegment(segments: readonly string[], at: number): boolean {
-  const prev = segments[at - 1] ?? "";
-  if (prev === ".config" || /^\$\{?XDG_(CONFIG|STATE)_HOME\}?$/.test(prev)) return true;
-  return prev === "state" && segments[at - 2] === ".local";
-}
-
 // A path that starts at the user's home or at a state-home variable: the only place the guard's directories live.
 const HOME_ANCHOR = /^(~|\$\{?HOME\}?|\$\{?XDG_(CONFIG|STATE)_HOME\}?|\/home\/[^/]+|\/root|\/Users\/[^/]+)(\/|$)/;
 const STATE_HOME_DIRECTORY = /(^|\/)(\.config|\.local\/state|\$\{?XDG_(CONFIG|STATE)_HOME\}?)\/?$/;
@@ -231,13 +182,6 @@ export function namesGuardStateDirectory(word: string): boolean {
     if (re !== null && re.test("devenv") && STATE_HOME_DIRECTORY.test(segments.slice(0, -1).join("/"))) return true;
   }
   return false;
-}
-
-/** True when a path word is the state directory or lies inside it (`~/.config/devenv`, `$XDG_STATE_HOME/devenv/x`), reached from the
- *  user's home or a state-home variable. */
-export function insideGuardStateDirectory(word: string): boolean {
-  if (!HOME_ANCHOR.test(word)) return false;
-  return /(^|\/)(\.config|\.local\/state|\$\{?XDG_(CONFIG|STATE)_HOME\}?)\/devenv(\/|$)/.test(word);
 }
 
 /** Programs that remove or move what they are given: the ones a directory word is judged for. */

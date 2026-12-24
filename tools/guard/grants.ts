@@ -77,15 +77,6 @@ export function namesGrantFile(word: string): boolean {
   return base === "guard-grants.json" || base === "guard-grants.json.part";
 }
 
-/** True when text, such as the program string of `awk` or `python3 -c`, mentions the grant tool as a
- *  token: the name, optionally with a script extension, not part of a longer name
- *  (`guard-grants.ts`, `guard-grant.test.ts` are other files). */
-export function mentionsGrantTool(text: string): boolean {
-  return /(^|[^A-Za-z0-9_.-])(devenv-)?guard-grant(\.(ts|js|mjs|cjs|sh))?(?![A-Za-z0-9_.-])/.test(text);
-}
-
-const GRANT_FILE_NAMES = ["guard-grants.json", "guard-grants.json.part"];
-
 /** The regular expression a shell glob pattern stands for, or null when it is not a usable pattern. */
 export function globRegExp(pattern: string): RegExp | null {
   let source = "";
@@ -119,27 +110,6 @@ export function globPositions(pattern: string, { countQuestionMarks = false }: {
     positions++;
   }
   return positions;
-}
-
-/** True when a glob pattern could expand to the grants file's name. A pattern that fixes fewer than eight positions
- *  (`*`, `g*`, `[Contoso.Billing]*`) is too loose to say anything about and is not counted. */
-function globCouldNameGrantFile(pattern: string): boolean {
-  if (!/[?*[]/.test(pattern) || globPositions(pattern) < 8) return false;
-  const re = globRegExp(pattern);
-  return re !== null && GRANT_FILE_NAMES.some((n) => re.test(n));
-}
-
-/** True when text mentions the grants file (or its write-in-progress file) anywhere in it, by name or
- *  by a glob in one of its path segments that could expand to it. */
-export function mentionsGrantFile(text: string): boolean {
-  return grantFileMention(text) !== null;
-}
-
-/** The piece of text that mentions the grants file: the word holding its name, or the path segment whose glob could
- *  expand to it; null when the text does not mention it. A long program string yields only the piece that matched. */
-export function grantFileMention(text: string): string | null {
-  if (text.includes("guard-grants.json")) return text.split(/[\s'";,]+/).find((w) => w.includes("guard-grants.json")) ?? "guard-grants.json";
-  return text.split(/[/=\s'":,;]+/).find(globCouldNameGrantFile) ?? null;
 }
 
 function grantProblem(g: unknown, now: number): string | null {

@@ -580,6 +580,21 @@ describe("guard/rules-tiers: terraform and helm", () => {
     }
   });
 
+  it("the other names of helm uninstall are refused like it, and a global option with a value does not hide the verb", () => {
+    for (const verb of ["delete", "del", "un"]) {
+      const v = verdict(`helm ${verb} r`);
+      expect(v.denied, verb).toBe(true);
+      expect(v.reason, verb).toContain("Why there is no route: release changes normally go through the chart in git");
+      expect(v.reason, verb).toContain(`devenv-guard-grant helm ${verb} (`);
+    }
+    for (const flag of ["--burst-limit 100", "--kube-apiserver a", "--kube-token t", "--qps 5", "--registry-config f", "--repository-cache d", "--content-cache d", "--color never"]) {
+      expect(verdict(`helm ${flag} upgrade r chart`).denied, flag).toBe(true);
+      expect(verdict(`helm ${flag} list`).denied, flag).toBe(false);
+    }
+    expect(verdict("helm --debug upgrade r chart").denied).toBe(true);
+    expect(verdict("helm status delete").denied).toBe(false);
+  });
+
   it("helm reads and unlisted verbs stay allowed", () => {
     for (const c of ["helm list", "helm status r", "helm get values r", "helm template r chart", "helm repo add a b"]) {
       expect(verdict(c).denied, c).toBe(false);
