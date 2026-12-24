@@ -98,6 +98,11 @@ describe("devcontainer.json", () => {
     expect(r.status).toBe(1);
   });
 
+  it("remoteEnv puts the stand-in folder in front of the container's own PATH and drops none of it", () => {
+    expect(devcontainer((d: DC) => d["remoteEnv"]["PATH"])).toBe("${containerWorkspaceFolder}/tools/stand-ins:${containerEnv:PATH}");
+    expect(devcontainer((d: DC) => "PATH" in d["containerEnv"])).toBe("false");
+  });
+
   it("terminal auto-approve holds only reviewed, read-only commands (generator ≡ carrier sync)", () => {
     // The allowlist is derived from the descriptor layers + the
     // curated-at-carrier set (shapes the descriptor schema cannot

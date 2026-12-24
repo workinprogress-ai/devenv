@@ -27,7 +27,10 @@
 	},
     "remoteEnv": {
         //"NODE_TLS_REJECT_UNAUTHORIZED": "0",
-		"DEVCONTAINER": "true"
+		"DEVCONTAINER": "true",
+		// The command guard's stand-ins must be found before the real programs, so the folder goes in front.
+		// containerEnv cannot do this: it has no access to the container's own PATH. A missing folder is skipped.
+		"PATH": "${containerWorkspaceFolder}/tools/stand-ins:${containerEnv:PATH}"
 		//"SSH_AUTH_SOCK": "/ssh-agent"
     },
 

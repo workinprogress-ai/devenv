@@ -143,6 +143,15 @@ Bootstrap runs both steps with the rest of setup (a rebuild or a lost home resto
 refuses commits made inside an AI session that did not come through `repo-commit`; a commit
 from a normal terminal is never affected. The toolbox's own code (`tools/` subdirectories, `copilot/skills`, and the two copilot imports) is also read-only on disk: a container start locks it, you open it with `devenv-guard-lock unlock` from your own terminal, and the updaters open and relock it around their work. The full contract is in [Command-Guard](Command-Guard.md).
 
+### The stand-in folder on `PATH`
+
+`remoteEnv` in `.devcontainer/devcontainer.json` puts `tools/stand-ins` in front of the container's
+`PATH`, so VS Code's terminals and extensions, and what they start, look there before `/usr/local/bin`
+and `/usr/bin`. The folder is reserved for the command guard's stand-ins: programs that take the place
+of a guarded command. It is generated on each machine and ignored by git. While it is missing or empty,
+the entry has no effect and every command resolves to the real program. A program may still put its own
+folder ahead of it, as Claude Code does. Adding or changing the entry needs a container rebuild.
+
 ### Claude Code sessions survive a rebuild
 
 The `claude-state` setup step keeps Claude Code's `projects/` (sessions), `file-history/` and `plans/` under `.runtime/claude/` on the workspace volume and links `~/.claude/<folder>` to them, so a rebuilt container finds them again. Data already in a real `~/.claude/<folder>` is merged in first and never overwrites what is there. Credentials, `settings.json` and `sessions/` stay in the home directory; you sign in again after a rebuild.
