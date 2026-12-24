@@ -898,6 +898,10 @@ the real arguments and either refuses or runs the real program in its place.
 - **The canary.** `devenv-stand-in-canary` does nothing, and is refused to an agent in every mode. It shows
   that the stand-ins work in a host without running anything real.
 - **The guard's own tools** (`devenv-guard-*`) have no stand-in, so a fault here cannot block the repair.
+- **What it costs.** Steps 1 to 4 add about 2 ms to a call, because they use bash alone. Step 5 starts Node and
+  adds about 70 ms, which only a command that an agent typed pays. The devenv shell prompt makes several git
+  calls each time it is drawn, so `.devcontainer/bash-prompt.sh` sets `DEVENV_IN_TOOL` for them; without that,
+  every prompt in Copilot chat's own terminal would take about half a second.
 
 **What it does not do.** It is a second look at honest mistakes, and these limits are accepted:
 

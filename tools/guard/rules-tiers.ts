@@ -22,7 +22,7 @@
 // and the opt-out file) are guarded the same way: a redirection onto one, or a program that
 // is known to write, move or remove the files it is given, is refused.
 //
-// A command that sets DEVENV_IN_TOOL is refused too: only the tools' own launchers set it.
+// A command that sets DEVENV_IN_TOOL is refused too: only the tools' own launchers and the devenv shell prompt set it.
 //
 // What the guard is unsure of goes through: a tool's name inside a longer text, a pattern that could
 // match one, a path given to a program that is not known to write it.

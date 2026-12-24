@@ -305,3 +305,20 @@ describe("stand-in: a failure runs the real program", () => {
     expect(typed("not-installed x")).toEqual({ status: 127, stdout: "", stderr: "not-installed: command not found\n" });
   });
 });
+
+describe("the devenv shell prompt", () => {
+  it("marks every git call as a tool's own, and leaves the shell itself unmarked", () => {
+    const calls = join(base, "prompt-calls");
+    writeExecutable(join(base, "prompt-bin/git"), `#!/bin/sh\necho "\${DEVENV_IN_TOOL:-unmarked} $*" >> '${calls}'\necho main\n`);
+    const prompt = join(TOOLS, "../.devcontainer/bash-prompt.sh");
+    const r = spawnSync("/bin/bash", ["-c", `. '${prompt}'; : "\${PS1@P}"; echo "\${DEVENV_IN_TOOL-unset}"`], {
+      cwd: inWs("repos/x"),
+      encoding: "utf8",
+      env: { PATH: `${join(base, "prompt-bin")}:/usr/bin:/bin`, HOME: join(base, "home"), DEVENV_ROOT: ws },
+    });
+    expect(r.stdout.trim()).toBe("unset");
+    const lines = readFileSync(calls, "utf8").trim().split("\n");
+    expect(lines.length).toBeGreaterThan(4);
+    expect(lines.filter((l) => !l.startsWith("1 "))).toEqual([]);
+  });
+});

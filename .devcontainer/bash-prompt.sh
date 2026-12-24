@@ -20,7 +20,7 @@ __bash_prompt() {
     # back to DEVENV_ROOT so colour logic stays meaningful for the whole session rather than
     # being locked to a wrong root or going completely unanchored.
     if [[ ! "$PWD" =~ ^/vscode(/|$) && -z "${DEVENV_START_DIR:-}" ]]; then
-        _gsd=$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null)
+        _gsd=$(DEVENV_IN_TOOL=1 git -C "$PWD" rev-parse --show-toplevel 2>/dev/null)
         _gsdc="${_gsd:-$PWD}"
         _gsdr="${DEVENV_ROOT:-$_DEVENV_SELF_ROOT}"
         if [[ "$_gsdc" == "$_gsdr" || "$_gsdc" == "$_gsdr/"* ]]; then
@@ -44,7 +44,9 @@ __bash_prompt() {
         && _pu="$(cat "$DEVENV_ROOT/.setup/provider_user.txt" 2>/dev/null || true)" && [ ! -z "$_pu" ] && echo -n "${_UC}@${_pu} " || echo -n "${_UC}\u " \
         && [ "$XIT" -ne "0" ] && echo -n "\[\033[1;31m\]➜" || echo -n "\[\033[0m\]➜"`'
 
-    local gitbranch='`\
+    # DEVENV_IN_TOOL: these git calls are the prompt's own, so the command stand-ins let them through
+    # unchecked. Checked, they would add about half a second to every prompt in an agent's terminal.
+    local gitbranch='`export DEVENV_IN_TOOL=1; \
         if [ "$(git config --get devcontainers-theme.hide-status 2>/dev/null)" != 1 ] && [ "$(git config --get codespaces-theme.hide-status 2>/dev/null)" != 1 ]; then \
             if [ "$(basename $(pwd))" = "repos" ]; then \
                 export BRANCH="<>"; \
