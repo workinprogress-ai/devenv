@@ -636,3 +636,38 @@ describe("guard/rules-tiers: printing the provider token is closed to agents and
     expect(v.reason).toContain("devenv-guard-grant devenv-get-provider-token");
   });
 });
+
+describe("guard/rules-tiers: only a tool's launcher sets DEVENV_IN_TOOL", () => {
+  it.each([
+    "DEVENV_IN_TOOL=1 git status",
+    "DEVENV_IN_TOOL=1 bash -c 'git status'",
+    "FOO=1 DEVENV_IN_TOOL=yes ls",
+    "env DEVENV_IN_TOOL=1 ls",
+    "env FOO=1 DEVENV_IN_TOOL=1 ls",
+    "export DEVENV_IN_TOOL=1",
+    "export DEVENV_IN_TOOL=1 && git status",
+    "DEVENV_IN_TOOL=1; export DEVENV_IN_TOOL",
+    "declare -x DEVENV_IN_TOOL=1",
+    "bash -c 'export DEVENV_IN_TOOL=1; ls'",
+    "true && DEVENV_IN_TOOL=1 ls",
+  ])("%s is refused and told to run without it", (command) => {
+    const v = verdict(command);
+    expect(v.denied).toBe(true);
+    expect(v.reason).toContain("Run the command again without it");
+  });
+
+  it.each([
+    "echo $DEVENV_IN_TOOL",
+    'test -n "$DEVENV_IN_TOOL"',
+    "grep -rn DEVENV_IN_TOOL=1 tools",
+    "echo 'export DEVENV_IN_TOOL=1'",
+    "env -u DEVENV_IN_TOOL ls",
+    "unset DEVENV_IN_TOOL",
+    "export -n DEVENV_IN_TOOL",
+    "DEVENV_IN_TOOL= ls",
+    "DEVENV_IN_TOOLS=1 ls",
+    "cat <<'EOF'\nexport DEVENV_IN_TOOL=1\nEOF",
+  ])("%s is allowed", (command) => {
+    expect(verdict(command).denied).toBe(false);
+  });
+});

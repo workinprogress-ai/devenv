@@ -721,6 +721,10 @@ the suite fails the day one starts to be denied. The families:
   to its trigger. Control characters,
   line and paragraph separators and bidirectional marks in the word become spaces, and
   backticks become quotes.
+- **The mark on commands run by a tool.** The launchers in `tools/` set `DEVENV_IN_TOOL=1`, which says that a
+  devenv tool, not the agent, runs what follows. An agent command that sets it, as a prefix, through `env` or with
+  `export` or `declare`, is refused. Reading it, searching for it, unsetting it (`env -u`) and setting it
+  empty are allowed. A value set inside a script file is not seen.
 - **What the setting file and the grant file are protected by.** `devenv-guard-unlisted` is protected
   as `devenv-guard-grant` is: both tools are refused when they are run, also when an interpreter
   reads one with a redirection (`node < tools/ts/devenv-guard-grant.ts`), and a write to either

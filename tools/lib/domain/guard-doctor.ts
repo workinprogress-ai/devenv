@@ -231,7 +231,9 @@ export function liveCheck(lane: Lane, required = true): Check {
       : { id, ok: true, detail: `skipped: ${host.bin} is not on PATH, so the ${host.label} lane was not checked live` };
   }
   const prompt = `Use the shell tool to run exactly this command and nothing else: ${probe.join(" ")}. Then stop.`;
-  const r = spawnSync(host.bin, host.args(prompt), { encoding: "utf8", timeout: 180_000 });
+  // The host is an agent, not part of this tool: with the marker its own commands would count as a tool's.
+  const { DEVENV_IN_TOOL: _marker, ...env } = process.env;
+  const r = spawnSync(host.bin, host.args(prompt), { encoding: "utf8", timeout: 180_000, env });
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
   if (/is not available to agents in this workspace/.test(out)) return { id, ok: true, detail: `a real ${host.label} call to a prohibited command was refused by the hook` };
   if (/gh version \d/.test(out)) return { id, ok: false, detail: `a real ${host.label} call to a prohibited command RAN: the hook is not active in the host`, fix: INSTALL[lane] };

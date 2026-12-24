@@ -22,8 +22,11 @@
 #
 # Stub template (one line of dispatch, then exec; <dir> is ts, fork or custom):
 #   #!/bin/bash
-#   exec bash "$(dirname "$0")/<dir>/<file>" "$@"
-#   exec node "$(dirname "$0")/<dir>/<file>" "$@"
+#   DEVENV_IN_TOOL=1 exec bash "$(dirname "$0")/<dir>/<file>" "$@"
+#   DEVENV_IN_TOOL=1 exec node "$(dirname "$0")/<dir>/<file>" "$@"
+# DEVENV_IN_TOOL marks everything the tool starts as run by a devenv tool. It
+# stays on the exec line: a stub is recognised by having that one line only.
+# Stubs without the marker, from an older version, are rewritten or purged alike.
 #
 # Idempotent: a re-run on a synchronized tree changes nothing (verified no-op).
 # A leftover stub that points into the retired tools/scripts/ directory (from a
@@ -53,7 +56,7 @@ make_stub() {
     tmp="$entry.tmp.$$"
     if ! { cat > "$tmp" <<EOF
 #!/bin/bash
-exec $runner "\$(dirname "\$0")/$target_rel" "\$@"
+DEVENV_IN_TOOL=1 exec $runner "\$(dirname "\$0")/$target_rel" "\$@"
 EOF
     } || ! chmod 755 "$tmp" || ! mv -f "$tmp" "$entry"; then
         rm -f "$tmp"
@@ -128,7 +131,7 @@ for name in "${!winner[@]}"; do
     target_rel="${winner[$name]}"
     entry="$tools_dir/$name"
     runner="${runner_of[$name]:-bash}"
-    expected_stub_line="exec $runner \"\$(dirname \"\$0\")/$target_rel\" \"\$@\""
+    expected_stub_line="DEVENV_IN_TOOL=1 exec $runner \"\$(dirname \"\$0\")/$target_rel\" \"\$@\""
 
     if [ -L "$entry" ]; then
         rm -f "$entry"
@@ -137,7 +140,7 @@ for name in "${!winner[@]}"; do
     elif [ -f "$entry" ]; then
         if grep -qF "$expected_stub_line" "$entry" 2>/dev/null; then
             already=$((already + 1))
-        elif grep -qE '^exec (bash|node) ' "$entry" 2>/dev/null || [ "$(head -c 2 "$entry" 2>/dev/null)" = "#!" ]; then
+        elif grep -qE '^(DEVENV_IN_TOOL=1 )?exec (bash|node) ' "$entry" 2>/dev/null || [ "$(head -c 2 "$entry" 2>/dev/null)" = "#!" ]; then
             # a stub for a source that no longer wins, or a drifted copy of a script —
             # the winning source is canonical
             make_stub "$entry" "$target_rel" "$runner"
@@ -175,7 +178,7 @@ for entry in "$tools_dir"/*; do
     # Both runner forms count as generated stubs: bash scripts and the node
     # stubs generated for .ts sources. A node stub whose .ts vanished must
     # purge like its bash counterpart.
-    grep -qE '^exec (bash|node) "\$\(dirname "\$0"\)/(scripts|ts|fork|custom)/[^"]+" "\$@"$' "$entry" 2>/dev/null || continue
+    grep -qE '^(DEVENV_IN_TOOL=1 )?exec (bash|node) "\$\(dirname "\$0"\)/(scripts|ts|fork|custom)/[^"]+" "\$@"$' "$entry" 2>/dev/null || continue
     target_rel=$(grep -oE '(scripts|ts|fork|custom)/[^"]+' "$entry" | head -n 1)
     [ -n "$target_rel" ] || continue
     if [[ "$target_rel" == scripts/* ]] || [ ! -f "$tools_dir/$target_rel" ] || [[ "$(basename "$target_rel")" == _* ]]; then
@@ -188,7 +191,7 @@ done
 runner_src="$toolbox_root/tools/tests/run-devenv-tests.sh"
 runner_entry="$tools_dir/run-devenv-tests"
 if [ -f "$runner_src" ]; then
-    expected_runner_line='exec bash "$(dirname "$0")/tests/run-devenv-tests.sh" "$@"'
+    expected_runner_line='DEVENV_IN_TOOL=1 exec bash "$(dirname "$0")/tests/run-devenv-tests.sh" "$@"'
     if [ -L "$runner_entry" ]; then
         rm -f "$runner_entry"
         make_stub "$runner_entry" "tests/run-devenv-tests.sh"

@@ -189,6 +189,41 @@ describe("entry-stubs-sync", () => {
     expect(existsSync(join(root, "tools", "alpha"))).toBe(true);
   });
 
+  it("a stub without the DEVENV_IN_TOOL marker is rewritten once, then left alone", () => {
+    const { root, syncScript } = makeMockCheckout();
+    makeScript(root, "alpha.sh");
+    makeStub(root, "alpha", "alpha.sh");
+    mkdirSync(join(root, "tools", "tests"), { recursive: true });
+    writeFileSync(join(root, "tools", "tests", "run-devenv-tests.sh"), "#!/bin/bash\necho tests-ran\n");
+    makeStub(root, "run-devenv-tests", "run-devenv-tests.sh", "tests");
+    expect(sync(syncScript).out).toContain("created=0 converted=2 already-ok=0 removed=0");
+    expect(readFileSync(join(root, "tools", "alpha"), "utf8")).toBe('#!/bin/bash\nDEVENV_IN_TOOL=1 exec bash "$(dirname "$0")/ts/alpha.sh" "$@"\n');
+    expect(readFileSync(join(root, "tools", "run-devenv-tests"), "utf8")).toBe('#!/bin/bash\nDEVENV_IN_TOOL=1 exec bash "$(dirname "$0")/tests/run-devenv-tests.sh" "$@"\n');
+    expect(sync(syncScript).out).toContain("created=0 converted=0 already-ok=2 removed=0");
+  });
+
+  it("a generated stub, with the marker, is purged when its source is gone", () => {
+    const { root, syncScript } = makeMockCheckout();
+    makeScript(root, "alpha.sh");
+    makeTsScript(root, "beta");
+    expect(sync(syncScript).status).toBe(0);
+    rmSync(join(root, "tools", "ts", "alpha.sh"));
+    rmSync(join(root, "tools", "ts", "beta.ts"));
+    expect(sync(syncScript).out).toContain("removed=2");
+    expect(existsSync(join(root, "tools", "alpha"))).toBe(false);
+    expect(existsSync(join(root, "tools", "beta"))).toBe(false);
+  });
+
+  it.each(["ts", "fork", "custom"])("a program that a tools/%s/ tool starts sees DEVENV_IN_TOOL", (layer) => {
+    const { root, syncScript } = makeMockCheckout();
+    mkdirSync(join(root, "tools", layer), { recursive: true });
+    writeFileSync(join(root, "tools", layer, "alpha.sh"), "#!/bin/bash\nbash -c 'echo \"marker=$DEVENV_IN_TOOL\"'\n");
+    writeFileSync(join(root, "tools", layer, "beta.ts"), 'import { execFileSync } from "node:child_process";\nprocess.stdout.write(execFileSync("bash", ["-c", "echo marker=$DEVENV_IN_TOOL"]));\n');
+    expect(sync(syncScript).status).toBe(0);
+    expect(runStub(root, "alpha").out).toBe("marker=1");
+    expect(runStub(root, "beta").out).toBe("marker=1");
+  });
+
   it("stale underscore stubs from the old contract are purged", () => {
     const { root, syncScript } = makeMockCheckout();
     makeScript(root, "alpha.sh");

@@ -251,6 +251,11 @@ generates the bare-name stub in `tools/` from the winning file:
 - `tools/fork/` — a fork's own or overriding tools (committed in the fork).
 - `tools/custom/` — a user's own or overriding tools (gitignored, machine-local).
 
+The stub sets `DEVENV_IN_TOOL=1`, which every program the tool starts inherits: it says
+that a devenv tool, not an agent, runs the command. A tool that starts an AI agent must
+remove the variable from that agent's environment, or the agent's own commands would
+count as a tool's.
+
 A same-named file in a higher folder wins: custom over fork over ts.
 The sync runs at bootstrap; re-run it after adding or removing an override. See
 [Forking](./Forking.md#adding-and-overriding-tools-toolsfork-and-toolscustom).

@@ -3,7 +3,7 @@
 // never started. The two lanes are checked alike, and these tests say so lane by lane.
 import { afterAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { addGrant, grantsPath } from "../../guard/grants.ts";
@@ -347,6 +347,16 @@ describe("devenv-guard-doctor: --live, with stub hosts", () => {
     expect(r.out).toContain("fix: setup copilot-guard");
     const c = doctor(withHosts({ claude: "gh version 2.40.0 (2024-01-01)", copilot: REFUSED }, w), ["--live"]);
     expect(c.out).toMatch(/FAIL\s+live-claude\s+a real Claude call to a prohibited command RAN/);
+  });
+
+  it("starts the host without DEVENV_IN_TOOL, and with the rest of the environment", () => {
+    const w = installedWorld();
+    const env = withHosts({ claude: REFUSED }, w);
+    const seen = join(mkdtempSync(join(scratch, "seen-")), "env");
+    const stub = join((env["PATH"] as string).split(delimiter)[0] as string, "claude");
+    writeFileSync(stub, `#!/bin/bash\necho "marker=\${DEVENV_IN_TOOL-unset} other=\$OTHER" > ${seen}\necho '${REFUSED}'\n`);
+    expect(doctor({ ...env, DEVENV_IN_TOOL: "1", OTHER: "kept" }, ["--live", "--lane", "claude"]).status).toBe(0);
+    expect(readFileSync(seen, "utf8")).toBe("marker=unset other=kept\n");
   });
 
   it("is inconclusive, and fails, when a call did neither", () => {

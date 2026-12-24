@@ -21,6 +21,8 @@
 // and the opt-out file) are guarded the same way: a redirection onto one, or a program that
 // is known to write, move or remove the files it is given, is refused.
 //
+// A command that sets DEVENV_IN_TOOL is refused too: only the tools' own launchers set it.
+//
 // What the guard is unsure of goes through: a tool's name inside a longer text, a pattern that could
 // match one, a path given to a program that is not known to write it.
 //
@@ -133,6 +135,21 @@ const GUARD_STEP_DENY =
 // simple grant turns into a long investigation.
 const STOP_AND_ASK =
   "There is no route, so stop here and ask the user, in plain words, for a grant or for instructions. When the user says it is granted or done, take their word for it: run the command again and carry on, and do not check or investigate permissions, locks or grant files to confirm it.";
+
+const TOOL_MARKER = "DEVENV_IN_TOOL";
+const TOOL_MARKER_DENY =
+  `${TOOL_MARKER} says that a devenv tool runs a command. Only the tools' own launchers set it, never an agent. Run the command again without it.`;
+// Builtins that can put a variable in the environment of the commands after them.
+const EXPORTERS = new Set(["export", "declare", "typeset", "readonly"]);
+
+/** True when the invocation gives the tool marker a value: as a leading assignment, through `env`, or by exporting it.
+ *  Reading it, unsetting it and setting it empty do not mark a command. */
+function setsToolMarker(inv: Invocation): boolean {
+  if ((inv.env[TOOL_MARKER] ?? "") !== "") return true;
+  if (inv.program === null || !EXPORTERS.has(inv.program)) return false;
+  if (inv.args.some((a) => a.startsWith(`${TOOL_MARKER}=`) && a.length > TOOL_MARKER.length + 1)) return true;
+  return inv.program === "export" && inv.args[0] !== "-n" && inv.args.includes(TOOL_MARKER);
+}
 
 const LOCKED_WIDEN_DENY =
   "The toolbox is kept read-only on purpose: tools/, copilot/ (skills, knowledge, engineering), .devcontainer/, .husky/, .host/, .github/, .vscode/, docs/, the files directly in the toolbox root, and the root directory itself. Never change permissions or attributes (chmod, chattr, setfacl) to make any of them writable, directly or through a parent directory. There is no sanctioned substitute in the running workspace: do not look for another way in. Tell the user that this change has to be made in a cloned copy of the devenv repository (see docs/Nested-Devenv-Development.md)." + " " + STOP_AND_ASK;
@@ -282,6 +299,7 @@ export function evaluate(invocations: readonly Invocation[], ctx: RuleContext): 
     if (runsGuardStep(inv)) return { reason: GUARD_STEP_DENY };
   }
   if (all.some(disturbsGuardState)) return { reason: GUARD_STATE_DENY };
+  if (all.some(setsToolMarker)) return { reason: TOOL_MARKER_DENY };
   const world: PathWorld = {
     startDir: ctx.scope.startDir ?? process.cwd(),
     realpath: (p) => (ctx.scope.realpath as (p: string) => string)(p),
