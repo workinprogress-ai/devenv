@@ -14,11 +14,13 @@ export interface Policy {
   unlisted: { denyText: string };
   scope: { workspaceRoot: string; outsideWorkspace: string; unresolvableTarget: string; insideSubpaths: string[] };
   heredoc: { mode: string; denyText: string; interpreters: string[]; dataConsumers: string[] };
+  /** The programs whose stand-ins refuse; the others only report what they would have refused. */
+  standIns: { refuse: "all" | string[] };
 }
 
 export const EXPECTATIONS = ["allow", "deny"];
 export const RULES = ["tiers", "heredoc", "parse"];
-const POLICY_SECTIONS = ["schema", "tiers", "parse", "unlisted", "scope", "heredoc"];
+const POLICY_SECTIONS = ["schema", "tiers", "parse", "unlisted", "scope", "heredoc", "standIns"];
 export const CWD_KINDS = ["workspace", "outside", "unresolvable"];
 const OUTSIDE_VALUES = ["allow", "deny"];
 const UNRESOLVABLE_VALUES = ["inside", "outside"];
@@ -102,6 +104,16 @@ function checkHeredoc(h: unknown, errors: string[]): void {
   }
 }
 
+function checkStandIns(s: unknown, errors: string[]): void {
+  if (!isObject(s)) {
+    errors.push("standIns: must be an object");
+    return;
+  }
+  if (s.refuse !== "all" && !(Array.isArray(s.refuse) && s.refuse.every(isNonBlankString))) {
+    errors.push('standIns.refuse: must be "all" or an array of program names');
+  }
+}
+
 /** Validate the policy data. Returns a list of errors; empty means valid. */
 export function validatePolicy(policy: unknown): string[] {
   if (!isObject(policy)) return ["policy: must be a JSON object"];
@@ -117,6 +129,7 @@ export function validatePolicy(policy: unknown): string[] {
   checkUnlisted(policy.unlisted, errors);
   checkScope(policy.scope, errors);
   checkHeredoc(policy.heredoc, errors);
+  checkStandIns(policy.standIns, errors);
   return errors;
 }
 

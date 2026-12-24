@@ -81,6 +81,12 @@ For the user, the lock has these consequences:
   (`guard-open`) opens the locked set and the last (`guard-lock`) locks it again, so a rebuild's bootstrap
   writes as on a first create. Rebuild, rather than restart, after the toolbox itself changed: only the
   bootstrap moves the legacy personal files, creates the runtime directories and reinstalls the guard hook.
+- `tools/stand-ins/` is a generated folder inside the locked set. It comes first on `PATH` and holds one link per installed
+  program that has a form prohibited to agents, so the program's real arguments can be checked when it starts. The
+  `guard-stand-ins` step writes it in setup and at every container start, with the lock opened for the duration; restart
+  the container after installing such a program or changing a descriptor. The folder outlives a rebuild and the programs do
+  not, so `guard-open` first removes the links whose program is missing. A clone under `repos/` gets no such folder. The
+  shell finds the real programs again as soon as the folder is empty: `devenv-guard-lock unlock`, then delete its contents. The next container start fills it again.
 - On the host, a locked checkout behaves the same: `git pull`, a branch switch, a stash or deleting the folder to
   clone it again can fail on a read-only path. Run `devenv-guard-lock unlock` in the container first; the next
   container start locks it again.

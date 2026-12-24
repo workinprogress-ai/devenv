@@ -24,5 +24,8 @@
     "denyText": "`{program}` would run a script the guard cannot read: a heredoc fed to an interpreter. Put the script in a file with the editor tools and run that file, or show the user the exact command and ask them to run it.",
     "interpreters": ["python", "python3", "node", "bash", "sh", "zsh", "ruby", "perl", "pwsh"],
     "dataConsumers": ["cat", "tee", "sed", "awk", "patch", "tr", "sort", "wc", "grep", "jq"]
+  },
+  "standIns": {
+    "refuse": []
   }
 }

@@ -113,6 +113,12 @@ function splitGit(args: readonly string[]): { options: { dirs: (string | undefin
   return { options, sub: args[i], rest: args.slice(i + 1) };
 }
 
+/** The git subcommand of an argument list, or null when there is none or it is not a plain word. */
+export function gitSubcommand(args: readonly string[]): string | null {
+  const { sub } = splitGit(args);
+  return sub !== undefined && /^[a-z][a-z-]{0,30}$/.test(sub) ? sub : null;
+}
+
 /** The positional words of an argument list, skipping the values of the given options. */
 function positionals(words: readonly string[], withValue: ReadonlySet<string>): string[] {
   const out: string[] = [];

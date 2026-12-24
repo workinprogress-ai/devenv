@@ -25,6 +25,7 @@ type Policy = {
   parse: { onProblem: string; problemDenyText: string; onDynamicProgram: string; dynamicDenyText: string };
   scope: { workspaceRoot: string; outsideWorkspace: string; unresolvableTarget: string; insideSubpaths: string[] };
   heredoc: { mode: string; interpreters: string[]; dataConsumers: string[] };
+  standIns: { refuse: string | string[] };
 };
 
 function committed(): Policy {
@@ -74,6 +75,15 @@ describe("guard/policy.json", () => {
     expect(committed().heredoc.mode).toBe("observe");
   });
 
+  it("starts the stand-ins without refusing anything", () => {
+    expect(committed().standIns.refuse).toEqual([]);
+  });
+
+  it("lets the stand-ins refuse for named programs or for all of them", () => {
+    expect(errorsAfter((p) => (p.standIns.refuse = ["git"]))).toEqual([]);
+    expect(errorsAfter((p) => (p.standIns.refuse = "all"))).toEqual([]);
+  });
+
   it("owns the deny wording as templates the descriptor's route is poured into", () => {
     const t = committed().tiers;
     expect(t.denyText).toContain("{program}");
@@ -109,6 +119,9 @@ describe("guard/policy.json", () => {
       ["an unknown heredoc mode", (p) => (p.heredoc.mode = "log"), /heredoc\.mode/],
       ["an empty interpreter list", (p) => (p.heredoc.interpreters = []), /interpreters/],
       ["a program that is both interpreter and data consumer", (p) => p.heredoc.dataConsumers.push("python3"), /both/],
+      ["a stand-in setting that is neither all nor a list", (p) => (p.standIns.refuse = "git"), /standIns\.refuse/],
+      ["a blank stand-in program", (p) => (p.standIns.refuse = [""]), /standIns\.refuse/],
+      ["a missing stand-in section", (p) => delete (p as Partial<Policy>).standIns, /standIns/],
     ];
     for (const [name, mutate, re] of cases) {
       it(name, () => {

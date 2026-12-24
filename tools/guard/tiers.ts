@@ -32,6 +32,8 @@ const ENV_FILE = "DEVENV_TIER_SNAPSHOT";
 
 export interface SnapshotEntry extends ResolverEntry {
   layer: ResolverLayer;
+  /** The manifest layer only: the repository whose manifest declares the command. */
+  source?: string;
 }
 
 export interface Snapshot {

@@ -133,6 +133,7 @@ below is TypeScript.
 | shell runtime artifacts | `git-completion.bash`, `bash_completion_custom`, `bash-prompt.sh`, `zsh-prompt.sh` | files that ARE bash by their nature |
 | host-side setup | the `setup` script | runs before a container, and before node, exists |
 | container bootstrap | `.devcontainer/*.sh` / `*.bash`, and the bootstrap surface under `tools/lib/` (see below) | runs before node is installed |
+| command stand-in | `tools/guard/stand-in.sh` | it runs in front of every call of a guarded program such as `git`, where starting node costs about 20 ms and bash about 2 ms, and it must still run the real program when node is missing or broken; the decision to refuse is TypeScript (`stand-in-check.ts`) |
 
 **The bootstrap surface.** The bash under `tools/lib/` is exactly this
 allowlist, and nothing else belongs there:

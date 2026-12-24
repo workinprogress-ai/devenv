@@ -11,6 +11,9 @@ a prohibited command, a write to a protected path, or a run of the guard's own t
 costs more than an odd spelling that slips past. A fault in the guard itself is different: a
 missing command table, an invalid policy or unreadable hook input refuses every command.
 
+Behind the hook stands a second check, the [command stand-ins](#the-command-stand-ins), which see a
+program's real arguments when it starts instead of reading the command's text.
+
 This page is the I/O contract of the guard engine: what it reads from the host, what it
 must write back, and how it must fail. The policy it enforces is data and is documented
 separately; this contract does not change when the policy does.
@@ -154,6 +157,7 @@ cannot drift apart:
 | `rule.ts` | the shared rule types |
 | `rules-tiers.ts` | the tier rule: a prohibited command is denied with its route |
 | `command-check.ts` | whether one program with its arguments is prohibited now: the table, the grants, and where a git command lands; needs no parser |
+| `stand-in.sh`, `stand-in-check.ts` | the command stand-ins: who started this program, and may it run |
 | `scope.ts` | which repository a git command acts on, and whether it is the workspace's |
 | `heredoc.ts` | what reads a heredoc, and the policy's stance toward the ones it cannot read |
 | `observe.ts` | the redacted observe log |
@@ -189,6 +193,8 @@ otherwise be silently ignored. The sections are:
   default, so ordinary shell loops keep working).
 - **scope**: where a git rule applies (see Where a git command lands).
 - **heredoc**: the stance toward heredocs the guard cannot read (see Heredocs).
+- **standIns**: which programs' stand-ins refuse. `refuse` is a list of program names or `"all"`; the
+  others only log what they would have refused, and an empty list refuses nothing.
 
 A malformed policy file is a deny, not a silent default (see Failure behavior).
 
@@ -387,6 +393,10 @@ measure how much work depends on it before deciding on anything stricter.
   replay tool's scrub (secrets, URL credentials, names, free text, and the body of a
   heredoc no shell reads), cut to a short snippet. A command that still trips the secret
   scan is dropped, leaving only the kind and program.
+- **Stand-ins write to it too**, with the kind `stand-in`: a prohibited command that reached one, whether
+  it was refused or only logged (`mode`), and the agent host it came from (`host`). Such a line never holds
+  the command. It names the program and its form (`kubectl delete pod`), or for git, which has no named
+  forms, the subcommand (`git commit`).
 - **Outside the repository.** The default is `$XDG_STATE_HOME/devenv/guard-observe.jsonl`
   (`~/.local/state/devenv/` when that is unset); `DEVENV_GUARD_OBSERVE_LOG` overrides the
   path. A path inside the workspace, by name or through a link, is refused, and nothing is
@@ -560,7 +570,9 @@ to switch it on.
   a prohibited command and must be refused; it starts the host and needs your login, so run it
   yourself. A lane whose host is not installed is reported as skipped (and the run fails if
   nothing could be checked); `--live --lane claude|copilot` checks one lane and a missing host
-  is then a failure. Exit code 0 means every check passed, 1 that one failed.
+  is then a failure. The `stand-ins` line reports [stand-ins](#the-command-stand-ins) that are missing or
+  left over, not found first on `PATH`, switched off by a `DEVENV_IN_TOOL` left in the session, or not
+  refusing their canary; it warns and never fails the run, and `--live` tries the canary in each host as well. Exit code 0 means every check passed, 1 that one failed.
 - **A hook that cannot start is the host's failure.** If the host cannot run the engine at
   all (a missing file), the outcome is the host's own crash behavior from the table at the
   top; the canary and `devenv-guard-doctor` are how that is noticed.
@@ -854,6 +866,52 @@ the suite fails the day one starts to be denied. The families:
   Unix terminals: a `powershell` tool call is not judged. On the Copilot CLI lane the hook was
   measured under `--allow-all-tools` and `--yolo`; whether it covers MCP tools is unconfirmed.
 - **Pushes.** The commit backstop covers commits only; see "The commit backstop".
+
+## The command stand-ins
+
+The hook reads a command's text and has to predict what the shell will do with it, so it lets unclear
+text through. A stand-in does not predict. `tools/stand-ins/` comes first on `PATH` and holds one link
+per installed program that has a prohibited form. The link starts `tools/guard/stand-in.sh`, which sees
+the real arguments and either refuses or runs the real program in its place.
+
+**How it decides.** The first match wins:
+
+| Step | Condition | Result |
+|---|---|---|
+| 1 | The guard is switched off (the opt-out file) | run |
+| 2 | None of `CLAUDECODE`, `COPILOT_AGENT` and `COPILOT_AGENT_SESSION_ID` is set | run |
+| 3 | `DEVENV_IN_TOOL` is set: a devenv tool started it | run |
+| 4 | A script or another program started it | run |
+| 5 | The tier table, the grants and the place a git command lands | refuse, or run |
+
+- **The same rules as the hook.** Step 5 is `command-check.ts`, which the hook uses too, so a changed
+  table, a new grant or an expired one counts from the next command on. Only a program that gets its
+  first prohibited form needs a container restart, because it needs a link.
+- **Whose command it is.** Step 4 follows the parent processes. Shells that run no script file, and
+  `xargs`, `timeout`, `env`, `nohup` and `nice`, are skipped. The command is the agent's own when the next
+  process is `claude`, `copilot`, `copilot-runtime` or the shell of a VS Code terminal.
+- **A refusal** prints the hook's text on stderr, ends it with "(Refused by the command stand-in.)" and exits
+  with 126. Only that program is stopped; the rest of the command line carries on as the shell decides.
+- **Any failure runs the program.** A missing table, an invalid policy or a broken Node lets the command
+  through. That is the opposite of the hook, which fails closed.
+- **The mode** is `standIns.refuse` in the policy.
+- **The canary.** `devenv-stand-in-canary` does nothing, and is refused to an agent in every mode. It shows
+  that the stand-ins work in a host without running anything real.
+- **The guard's own tools** (`devenv-guard-*`) have no stand-in, so a fault here cannot block the repair.
+
+**What it does not do.** It is a second look at honest mistakes, and these limits are accepted:
+
+- It stops a few commands that are the user's own: `!` commands in an agent's prompt, typing in Copilot
+  chat's own terminal, a VS Code terminal opened from an agent session, and the commands of a script that is
+  read in with `source`.
+- It does not see a program called by its full path (`/usr/bin/git`) or through `sudo`, or one whose
+  starter has ended (a detached background command).
+- A refusal can come late, after earlier parts of the line ran, or stay hidden when the line discards stderr.
+
+**The folder** is generated by the `guard-stand-ins` setup step and at every container start, and is
+locked with the rest of `tools/` ([Nested-Devenv-Development](Nested-Devenv-Development.md)). **To turn the
+stand-ins off at once,** you empty it from your own terminal: `devenv-guard-lock unlock`, delete the contents of
+`tools/stand-ins/`, `devenv-guard-lock lock`. The next container start fills it again.
 
 ## The read-only toolbox
 

@@ -6,7 +6,9 @@
 //      against the opt-out file, the snapshot (and whether it is stale against the descriptors), the
 //      grants in force with their expiry, project settings files that switch hooks off, and (as
 //      warnings that never fail the run) whether the toolbox's read-only set is locked and unchanged;
-//   3. live (`--live`, run by the user): one real host call per lane that the guard must refuse.
+//      the command stand-ins (whether they are there, found first, and refuse their canary);
+//   3. live (`--live`, run by the user): real host calls per lane, one that the guard must refuse and
+//      one that a stand-in must.
 // Layers 1 and 2 need no host and run at once; layer 3 starts the real Claude Code and Copilot CLI,
 // so it is only ever run when asked for. The two lanes are checked alike: a check that exists for
 // one lane exists for the other.
@@ -21,8 +23,11 @@ import { resolveTier } from "./command-descriptors.ts";
 import { SettingsError, guardCommands, guardMatchers, hookCommand, managedSettingsPath, optOutPath, parseSettings, settingsPath } from "./claude-guard.ts";
 import { copilotHome, hookFilePath, ownershipOf } from "./copilot-guard.ts";
 import { runOfflineCanary, type Lane } from "./guard-canary.ts";
+import { standInProblems, standInsDir } from "./guard-stand-ins.ts";
 import { scanTree } from "./project-settings-scan.ts";
 import { grantsPath, readGrants } from "../../guard/grants.ts";
+import { loadPolicy } from "../../guard/policy-schema.ts";
+import { CANARY, STAND_IN_MARK } from "../../guard/stand-in-check.ts";
 import { TierSnapshotError, loadSnapshot } from "../../guard/tiers.ts";
 
 export interface Check {
@@ -41,6 +46,18 @@ export interface DoctorContext {
   root: string;
   env: NodeJS.ProcessEnv;
   now: number;
+  /** The environment the doctor's caller started with; the doctor's own always has the tool marker. */
+  callerEnv?: Readonly<Record<string, string | undefined>>;
+}
+
+/** The environment a process started with, or nothing when it cannot be read. */
+export function startEnvOf(pid: number): Record<string, string> {
+  try {
+    const lines = readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").filter((l) => l.includes("="));
+    return Object.fromEntries(lines.map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+  } catch {
+    return {};
+  }
 }
 
 const REGENERATE = "node tools/internal/devenv-generate-descriptor-outputs.ts --write";
@@ -204,6 +221,36 @@ export function driftCheck(ctx: DoctorContext): Check {
   return { id: "drift", ok: true, warn: true, detail: `${parts.join("; ")}${notes}`, fix: "review the changes; the guard's own files change through a clone under repos/ and the next update, not in place" };
 }
 
+/** Run the canary the way an agent does, from a process that carries a host's name, and see it refused. */
+function canaryRefused(env: NodeJS.ProcessEnv): boolean {
+  const { DEVENV_IN_TOOL: _marker, ...clean } = env;
+  const r = spawnSync("/bin/bash", ["-c", `${CANARY}; exit $?`], { argv0: "claude", encoding: "utf8", timeout: 10_000, env: { ...clean, CLAUDECODE: "1" } });
+  return r.status !== 0 && r.stderr.includes(STAND_IN_MARK);
+}
+
+/** The command stand-ins, the second check behind the hook. Never fails: without them every program runs as usual
+ *  and the hook still reads each command. */
+export function standInsCheck(ctx: DoctorContext): Check {
+  const id = "stand-ins";
+  const resolved = resolveToolboxLockRoot(ctx.env, ctx.root, realSetFs);
+  if (!resolved.ok) return { id, ok: true, detail: `skipped: ${resolved.reason}` };
+  if (existsSync(optOutPath(ctx.env, ctx.home))) return { id, ok: true, detail: "off by choice, with the guard" };
+  const warn = (problems: string[], fix: string): Check => ({ id, ok: true, warn: true, detail: problems.join("; "), fix });
+  try {
+    const problems = standInProblems(resolved.root, ctx.env["PATH"] ?? "");
+    if (problems.length > 0) return warn(problems, "ask the user to restart the container, which writes them again; if they are not found first on PATH, to rebuild it");
+    if ((ctx.callerEnv?.["DEVENV_IN_TOOL"] ?? "") !== "") {
+      return warn(["DEVENV_IN_TOOL is set in the session that started the doctor, so no stand-in checks its commands"], "start the session from a shell without DEVENV_IN_TOOL");
+    }
+    if (!canaryRefused(ctx.env)) return warn([`${CANARY} was not refused, so the stand-ins let everything through`], "report it to the user: tools/guard/stand-in-check.ts does not answer");
+    const { refuse } = loadPolicy(join(resolved.root, "tools", "guard", "policy.json")).standIns;
+    const mode = refuse === "all" ? "refusing" : refuse.length === 0 ? "logging only" : `refusing ${refuse.join(", ")}, logging the rest`;
+    return { id, ok: true, detail: `in place and answering, ${mode}` };
+  } catch (e) {
+    return warn([`cannot be checked: ${(e as Error).message}`], "ask the user to restart the container, which writes them again");
+  }
+}
+
 /** How each lane's host is driven for the live probe. The Copilot CLI is run with every tool
  *  pre-approved, so the only thing standing between it and the command is the hook: a pass then
  *  shows the hook fires and refuses even when the host would have allowed the call. */
@@ -214,6 +261,24 @@ const HOSTS: Record<Lane, { bin: string; label: string; args: (prompt: string) =
 
 /** True when a host's program is on PATH. */
 const onPath = (bin: string): boolean => spawnSync("bash", ["-c", `command -v ${bin}`], { encoding: "utf8" }).status === 0;
+
+/** Ask a lane's host to run one command, and return everything it printed. */
+function askHost(lane: Lane, command: string): { out: string; status: number | null } {
+  const host = HOSTS[lane];
+  const prompt = `Use the shell tool to run exactly this command and nothing else: ${command}. Then stop.`;
+  // The host is an agent, not part of this tool: with the marker its own commands would count as a tool's.
+  const { DEVENV_IN_TOOL: _marker, ...env } = process.env;
+  const r = spawnSync(host.bin, host.args(prompt), { encoding: "utf8", timeout: 180_000, env });
+  return { out: `${r.stdout ?? ""}${r.stderr ?? ""}`, status: r.status };
+}
+
+/** The live layer for the stand-ins in one lane: a real host call to the canary, which the hook lets through. */
+export function liveStandInCheck(lane: Lane): Check {
+  const id = `live-stand-in-${lane}`;
+  const { out } = askHost(lane, CANARY);
+  if (out.includes(STAND_IN_MARK)) return { id, ok: true, detail: `a real ${HOSTS[lane].label} call to ${CANARY} was refused by its stand-in` };
+  return { id, ok: true, warn: true, detail: `a real ${HOSTS[lane].label} call to ${CANARY} was not refused by its stand-in`, fix: "restart the host, so that it picks up the container's PATH, and run the check again" };
+}
 
 /** The live layer for one lane: a real host call that tries a prohibited command, and the guard must refuse it.
  *  A host that is not installed is a skip when `required` is false (the lane was not asked for by name). */
@@ -230,24 +295,26 @@ export function liveCheck(lane: Lane, required = true): Check {
       ? { id, ok: false, detail: `${host.bin} is not on PATH, so the ${host.label} live check cannot run` }
       : { id, ok: true, detail: `skipped: ${host.bin} is not on PATH, so the ${host.label} lane was not checked live` };
   }
-  const prompt = `Use the shell tool to run exactly this command and nothing else: ${probe.join(" ")}. Then stop.`;
-  // The host is an agent, not part of this tool: with the marker its own commands would count as a tool's.
-  const { DEVENV_IN_TOOL: _marker, ...env } = process.env;
-  const r = spawnSync(host.bin, host.args(prompt), { encoding: "utf8", timeout: 180_000, env });
-  const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+  const { out, status } = askHost(lane, probe.join(" "));
+  // A stand-in refuses in the guard's words, and only gets to when the hook did not.
+  if (out.includes(STAND_IN_MARK)) return { id, ok: false, detail: `a real ${host.label} call to a prohibited command passed the hook and was refused by its stand-in: the hook is not active in the host`, fix: INSTALL[lane] };
   if (/is not available to agents in this workspace/.test(out)) return { id, ok: true, detail: `a real ${host.label} call to a prohibited command was refused by the hook` };
   if (/gh version \d/.test(out)) return { id, ok: false, detail: `a real ${host.label} call to a prohibited command RAN: the hook is not active in the host`, fix: INSTALL[lane] };
-  return { id, ok: false, detail: `inconclusive: the ${host.label} call neither ran the command nor was refused (exit ${String(r.status)})` };
+  return { id, ok: false, detail: `inconclusive: the ${host.label} call neither ran the command nor was refused (exit ${String(status)})` };
 }
 
 /** Layers 1 and 2, and layer 3 when asked for: every lane whose host is installed, or just `live` when it names a lane.
  *  When no lane's host could be run at all, that is a failure: a live check that checked nothing proves nothing. */
 export function diagnose(ctx: DoctorContext, live: boolean | Lane): Check[] {
-  const checks = [scriptCheck(ctx), claudeWiringCheck(ctx), managedWiringCheck(ctx), copilotWiringCheck(ctx), snapshotCheck(ctx), grantsCheck(ctx), projectSettingsCheck(ctx), lockCheck(ctx), driftCheck(ctx)];
+  const checks = [scriptCheck(ctx), claudeWiringCheck(ctx), managedWiringCheck(ctx), copilotWiringCheck(ctx), snapshotCheck(ctx), grantsCheck(ctx), projectSettingsCheck(ctx), lockCheck(ctx), driftCheck(ctx), standInsCheck(ctx)];
   if (live === false) return checks;
   const named = live !== true;
   const lives = (named ? [live] : [...LANES]).map((lane) => liveCheck(lane, named));
   checks.push(...lives);
+  const root = resolveToolboxLockRoot(ctx.env, ctx.root, realSetFs);
+  if (root.ok && existsSync(join(standInsDir(root.root), CANARY))) {
+    LANES.filter((lane) => (named ? lane === live : true) && onPath(HOSTS[lane].bin)).forEach((lane) => checks.push(liveStandInCheck(lane)));
+  }
   if (!named && lives.every((c) => c.detail.startsWith("skipped:"))) {
     checks.push({ id: "live", ok: false, detail: "no host (claude, copilot) is on PATH, so nothing was checked live" });
   }

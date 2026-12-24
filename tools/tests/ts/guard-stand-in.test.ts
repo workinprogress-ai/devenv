@@ -1,0 +1,307 @@
+// The stand-in: what runs in place of a program with a prohibited form. Every program here is a fake
+// that reports how it was started, the environment is built from nothing, and the agent hosts are
+// processes that carry a host's name, so no test depends on the session it runs in.
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+const TOOLS = join(import.meta.dirname, "..", "..");
+let base: string; // everything below
+let ws: string; // the workspace the copied guard protects
+let standIns: string;
+let bin: string; // the fake programs
+let config: string;
+let policyText: string;
+let tiersText: string;
+
+const inWs = (...p: string[]): string => join(ws, ...p);
+const writeExecutable = (file: string, text: string): void => {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  chmodSync(file, 0o755);
+};
+const setRefuse = (refuse: unknown): void => writeFileSync(inWs("tools/guard/policy.json"), JSON.stringify({ ...JSON.parse(policyText), standIns: { refuse } }));
+const recordPaths = (paths: Record<string, string>): void =>
+  writeFileSync(join(standIns, ".paths"), Object.entries(paths).map(([k, v]) => `${k}=${v}\n`).join(""));
+
+beforeAll(() => {
+  base = realpathSync(mkdtempSync(join(tmpdir(), "stand-in-")));
+  ws = join(base, "ws");
+  bin = join(base, "bin");
+  standIns = inWs("tools/stand-ins");
+  config = join(base, "config");
+  for (const d of [bin, standIns, inWs("repos/x"), join(base, "elsewhere"), join(config, "devenv")]) mkdirSync(d, { recursive: true });
+  cpSync(join(TOOLS, "guard"), inWs("tools/guard"), { recursive: true });
+  for (const f of ["guard-lock-set.ts", "tier-resolve.ts"]) cpSync(join(TOOLS, "lib/domain", f), inWs("tools/lib/domain", f));
+  writeFileSync(inWs("package.json"), JSON.stringify({ type: "module" }));
+  policyText = readFileSync(inWs("tools/guard/policy.json"), "utf8");
+  tiersText = readFileSync(inWs("tools/guard/tiers.json"), "utf8");
+
+  const fake = `#!/bin/sh\nprintf 'REAL %s' "\${0##*/}"\nfor a; do printf ' [%s]' "$a"; done\necho\nexit "\${FAKE_EXIT:-0}"\n`;
+  for (const name of ["git", "gh", "kubectl", "devenv-stand-in-canary"]) {
+    writeExecutable(join(bin, name), fake);
+    symlinkSync("../guard/stand-in.sh", join(standIns, name));
+  }
+  writeExecutable(join(bin, "script.sh"), "#!/bin/bash\ngit commit -m x\n");
+  writeExecutable(join(bin, "tool.cjs"), "#!/usr/bin/env node\nrequire('node:child_process').execFileSync('git', ['commit', '-m', 'x'], { stdio: 'inherit' });\n");
+  writeExecutable(join(bin, "tool-shell.cjs"), "#!/usr/bin/env node\nrequire('node:child_process').execSync('git commit -m x; true', { stdio: 'inherit' });\n");
+  writeFileSync(join(base, "shellIntegration-bash.sh"), "");
+  symlinkSync(process.execPath, join(bin, "node"));
+});
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+beforeEach(() => {
+  setRefuse("all");
+  writeFileSync(inWs("tools/guard/tiers.json"), tiersText);
+  recordPaths({ node: process.execPath, git: join(bin, "git"), gh: join(bin, "gh"), kubectl: join(bin, "kubectl"), "devenv-stand-in-canary": join(bin, "devenv-stand-in-canary") });
+  rmSync(join(config, "devenv/guard-disabled"), { force: true });
+  rmSync(join(base, "state"), { recursive: true, force: true });
+});
+
+interface Result { status: number | null; stdout: string; stderr: string }
+interface Options { env?: Record<string, string>; cwd?: string; host?: string; input?: string }
+
+/** Run a command line the way an agent's host does: from a process named after the host. */
+function typed(line: string, { env = {}, cwd = inWs("repos/x"), host = "claude", input = "" }: Options = {}): Result {
+  const r = spawnSync("/bin/bash", ["-c", `${line}\nexit $?`], {
+    argv0: host,
+    cwd,
+    input,
+    encoding: "utf8",
+    env: { PATH: `${standIns}:${bin}:/usr/bin:/bin`, HOME: join(base, "home"), XDG_CONFIG_HOME: config, XDG_STATE_HOME: join(base, "state"), CLAUDECODE: "1", ...env },
+  });
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+}
+const REFUSED = { status: 126, stdout: "" };
+const ran = (out: string): Partial<Result> => ({ status: 0, stdout: `${out}\n`, stderr: "" });
+const COMMIT = "git commit -m x";
+const COMMIT_RAN = ran("REAL git [commit] [-m] [x]");
+
+describe("stand-in: what is refused", () => {
+  it("refuses a prohibited form, with the guard's own reason on stderr", () => {
+    const r = typed(COMMIT);
+    expect(r).toMatchObject(REFUSED);
+    expect(r.stderr).toContain("is not available to agents in this workspace");
+    expect(r.stderr.trimEnd()).toMatch(/\(Refused by the command stand-in\.\)$/);
+  });
+
+  it("runs an allowed form of the same program with its arguments, input and exit code", () => {
+    expect(typed(`git log '--format=%h %s' '' '*'`)).toEqual(ran("REAL git [log] [--format=%h %s] [] [*]"));
+    expect(typed("git log", { env: { FAKE_EXIT: "42" } }).status).toBe(42);
+    writeExecutable(join(bin, "reads"), "#!/bin/sh\ncat\n");
+    recordPaths({ node: process.execPath, git: join(bin, "reads") });
+    expect(typed("git log", { input: "a\nb" }).stdout).toBe("a\nb");
+  });
+
+  it("passes the environment on unchanged and does not run BASH_ENV", () => {
+    writeExecutable(join(bin, "prints-env"), "#!/usr/bin/env node\nconst { _, ...env } = process.env;\nconsole.log(JSON.stringify(env));\n");
+    writeFileSync(join(base, "bash-env"), "echo BASH_ENV ran >&2\n");
+    recordPaths({ node: process.execPath, git: join(bin, "prints-env") });
+    const env = { NODE_OPTIONS: "--no-warnings", FOO: "a\nb" };
+    const direct = JSON.parse(typed(`${join(bin, "prints-env")} log`, { env }).stdout);
+    expect(JSON.parse(typed("git log", { env }).stdout)).toEqual(direct);
+    expect(typed(`BASH_ENV=${join(base, "bash-env")} git log`).stderr).toBe("");
+  });
+
+  it("checks a command whatever Node options the session has set", () => {
+    expect(typed(COMMIT, { env: { NODE_OPTIONS: "--require /missing.cjs" } })).toMatchObject(REFUSED);
+  });
+
+  it("refuses only the programs the policy names, and the canary always", () => {
+    const canary = "devenv-stand-in-canary";
+    setRefuse([]);
+    expect(typed(COMMIT)).toEqual(COMMIT_RAN);
+    expect(typed(canary)).toMatchObject(REFUSED);
+    setRefuse(["git"]);
+    expect(typed(COMMIT)).toMatchObject(REFUSED);
+    expect(typed("gh pr merge 1")).toEqual(ran("REAL gh [pr] [merge] [1]"));
+    setRefuse("all");
+    expect(typed("gh pr merge 1")).toMatchObject(REFUSED);
+    expect(typed(canary, { env: { CLAUDECODE: "" } })).toEqual(ran(`REAL ${canary}`));
+  });
+
+  it("runs a commit in a repository outside the workspace, and follows -C back in", () => {
+    const cwd = join(base, "elsewhere");
+    expect(typed(COMMIT, { cwd })).toEqual(COMMIT_RAN);
+    expect(typed(`git -C ${inWs("repos/x")} commit -m x`, { cwd })).toMatchObject(REFUSED);
+    expect(typed(`GIT_DIR=${inWs(".git")} ${COMMIT}`, { cwd })).toMatchObject(REFUSED);
+  });
+});
+
+describe("stand-in: changes that apply at once", () => {
+  it("a grant opens the command, and its removal closes it", () => {
+    const merge = "gh pr merge 1";
+    expect(typed(merge)).toMatchObject(REFUSED);
+    mkdirSync(join(base, "state/devenv"), { recursive: true });
+    const file = join(base, "state/devenv/guard-grants.json");
+    writeFileSync(file, JSON.stringify({ schema: 1, grants: [{ unit: "gh", expiresAt: Date.now() + 600_000 }] }));
+    expect(typed(merge)).toEqual(ran("REAL gh [pr] [merge] [1]"));
+    rmSync(file);
+    expect(typed(merge)).toMatchObject(REFUSED);
+  });
+
+  it("a changed table changes the answer", () => {
+    const table = JSON.parse(tiersText);
+    table.commands.git = { tier: "mutating", layer: "curated" };
+    writeFileSync(inWs("tools/guard/tiers.json"), JSON.stringify(table));
+    expect(typed(COMMIT)).toEqual(COMMIT_RAN);
+  });
+
+  it("the guard switched off runs everything", () => {
+    writeFileSync(join(config, "devenv/guard-disabled"), "");
+    expect(typed(COMMIT)).toEqual(COMMIT_RAN);
+    mkdirSync(join(base, "home/.config/devenv"), { recursive: true });
+    expect(typed(COMMIT, { env: { XDG_CONFIG_HOME: "" } })).toMatchObject(REFUSED);
+    writeFileSync(join(base, "home/.config/devenv/guard-disabled"), "");
+    expect(typed(COMMIT, { env: { XDG_CONFIG_HOME: "" } })).toEqual(COMMIT_RAN);
+  });
+});
+
+describe("stand-in: whose command it is", () => {
+  it.each(["CLAUDECODE", "COPILOT_AGENT", "COPILOT_AGENT_SESSION_ID"])("%s marks an agent session", (name) => {
+    expect(typed(COMMIT, { env: { CLAUDECODE: "", [name]: "1" } })).toMatchObject(REFUSED);
+  });
+
+  it("runs without an agent session, for a host's own calls, and inside a devenv tool", () => {
+    expect(typed(COMMIT, { env: { CLAUDECODE: "" } })).toEqual(COMMIT_RAN);
+    expect(typed(COMMIT, { env: { CLAUDECODE: "", AI_AGENT: "1" } })).toEqual(COMMIT_RAN);
+    expect(typed(COMMIT, { env: { DEVENV_IN_TOOL: "1" } })).toEqual(COMMIT_RAN);
+  });
+
+  const HOSTS = [
+    "claude",
+    "/home/vscode/.vscode-server/extensions/anthropic.claude-code-2.1.357-linux-x64/resources/native-binary/claude",
+    "/usr/local/share/nvm/versions/node/v24.18.0/lib/node_modules/@github/copilot/node_modules/@github/copilot-linux-x64/copilot",
+    "/vscode/vscode-server/bin/linux-x64/0/node_modules/@microsoft/copilot-sdk-linux-x64/prebuilds/linux-x64/copilot-runtime",
+  ];
+  // Commands as the hosts were recorded to start them; `; true` keeps a shell from replacing itself.
+  const TYPED: [string, string][] = [
+    ["directly", COMMIT],
+    ["in the host's shell", `/bin/bash -c 'source /dev/null 2>/dev/null || true && eval "${COMMIT}"; exit $?'`],
+    ["in the host's shell without start files", `/bin/bash --norc --noprofile -c '${COMMIT}; exit $?'`],
+    ["in a second shell", `/bin/bash -c "bash -c '${COMMIT}; exit \\$?'; exit \\$?"`],
+    ["from a here-document", `/bin/bash -c "bash <<'EOT'\n${COMMIT}\nexit \\$?\nEOT\nexit \\$?"`],
+    ["through timeout", `timeout 20 ${COMMIT}`],
+    ["through env, nice and nohup", `env A=1 nice nohup ${COMMIT}`],
+    ["in a shell with options", `bash -e -o pipefail -c '${COMMIT}; exit $?'`],
+    ["in a shell that reads standard input", `echo '${COMMIT}; exit $?' | bash -eo pipefail -s arg`],
+  ];
+  for (const host of HOSTS) {
+    it.each(TYPED)(`refuses a command typed under ${host.replace(/.*\//, "…/")} %s`, (_, line) => {
+      expect(typed(line, { host })).toMatchObject(REFUSED);
+    });
+  }
+
+  it("refuses through xargs, which reports a failure of its own", () => {
+    const r = typed(`echo x | xargs ${COMMIT}`);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toContain("is not available to agents");
+  });
+
+  it("refuses in the shell of a VS Code terminal, whatever started it", () => {
+    const line = `/usr/bin/bash --init-file ${join(base, "shellIntegration-bash.sh")}`;
+    expect(typed(line, { host: "node", input: `${COMMIT}\nexit $?\n` })).toMatchObject(REFUSED);
+    expect(typed(line, { host: "node", input: `bash -c '${COMMIT}; exit $?'\nexit $?\n` })).toMatchObject(REFUSED);
+  });
+
+  it.each([
+    ["a script", () => join(bin, "script.sh")],
+    ["bash and a script", () => `bash ${join(bin, "script.sh")}`],
+    ["bash -e and a script", () => `bash -e ${join(bin, "script.sh")}`],
+    ["bash, an option with a value and a script", () => `bash -eo pipefail +x ${join(bin, "script.sh")}`],
+    ["bash -- and a script", () => `bash -- ${join(bin, "script.sh")}`],
+    ["a script in a second shell", () => `bash -c '${join(bin, "script.sh")}; exit $?'`],
+    ["a Node program", () => join(bin, "tool.cjs")],
+    ["a Node program that uses a shell", () => join(bin, "tool-shell.cjs")],
+  ])("runs a command that %s starts", (_, line) => {
+    expect(typed(line())).toEqual(COMMIT_RAN);
+  });
+
+  it("runs a command whose starter is no known host, or is gone", () => {
+    expect(typed(COMMIT, { host: "node" })).toEqual(COMMIT_RAN);
+    const out = join(base, "orphan");
+    typed(`(setsid bash -c 'sleep 0.3; ${COMMIT} >${out}; exit' >/dev/null 2>&1 &)`);
+    const text = (): string => (existsSync(out) ? readFileSync(out, "utf8") : "");
+    for (let i = 0; i < 100 && text() === ""; i++) spawnSync("sleep", ["0.1"]);
+    expect(text()).toBe("REAL git [commit] [-m] [x]\n");
+  });
+});
+
+describe("stand-in: the log", () => {
+  const log = (): Record<string, unknown>[] => {
+    const file = join(base, "state/devenv/guard-observe.jsonl");
+    return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
+  };
+
+  it("records the program, its form, the host and the mode, and none of the arguments", () => {
+    setRefuse([]);
+    expect(typed("kubectl delete pod secret-pod --token=hunter2").status).toBe(0);
+    setRefuse("all");
+    expect(typed(COMMIT, { env: { CLAUDECODE: "", COPILOT_AGENT_SESSION_ID: "1" } })).toMatchObject(REFUSED);
+    expect(typed(COMMIT, { env: { CLAUDECODE: "", COPILOT_AGENT: "1" } })).toMatchObject(REFUSED);
+    const t = expect.stringMatching(/^\d{4}-.*Z$/);
+    expect(log()).toEqual([
+      { t, kind: "stand-in", program: "kubectl delete pod", host: "claude", mode: "log", command: null },
+      { t, kind: "stand-in", program: "git commit", host: "copilot", mode: "refuse", command: null },
+      { t, kind: "stand-in", program: "git commit", host: "copilot-chat", mode: "refuse", command: null },
+    ]);
+  });
+
+  it("names git's subcommand only when it is a plain word", () => {
+    typed(`git -C ${inWs("repos/x")} -c a.b=secret push origin my-branch`);
+    typed("git --secret=x");
+    typed("git ./Secret");
+    expect(log().map((r) => r["program"])).toEqual(["git push", "git", "git"]);
+  });
+
+  it("holds nothing for an allowed command, the canary, or a command that is not the agent's own", () => {
+    typed("git log");
+    typed("devenv-stand-in-canary");
+    typed(join(bin, "script.sh"));
+    typed(COMMIT, { env: { DEVENV_IN_TOOL: "1" } });
+    expect(log()).toEqual([]);
+  });
+
+  it("does not change the outcome when it cannot be written", () => {
+    const env = { DEVENV_GUARD_OBSERVE_LOG: join(bin, "git", "log") };
+    expect(typed(COMMIT, { env })).toMatchObject(REFUSED);
+    setRefuse([]);
+    expect(typed(COMMIT, { env })).toEqual(COMMIT_RAN);
+  });
+});
+
+describe("stand-in: a failure runs the real program", () => {
+  it.each([
+    ["the table is missing", () => rmSync(inWs("tools/guard/tiers.json"))],
+    ["the table is damaged", () => writeFileSync(inWs("tools/guard/tiers.json"), "{")],
+    ["the policy is damaged", () => writeFileSync(inWs("tools/guard/policy.json"), "{")],
+    ["the policy is invalid", () => setRefuse("some")],
+    ["Node cannot run", () => recordPaths({ node: "/bin/false", git: join(bin, "git") })],
+  ])("when %s", (_, breakIt) => {
+    breakIt();
+    expect(typed(COMMIT)).toEqual(COMMIT_RAN);
+  });
+
+  it("finds a program on PATH when its recorded path is gone or the list is missing", () => {
+    recordPaths({ node: process.execPath, git: join(bin, "gone") });
+    expect(typed("git log")).toEqual(ran("REAL git [log]"));
+    rmSync(join(standIns, ".paths"));
+    expect(typed("git log")).toEqual(ran("REAL git [log]"));
+    expect(typed(COMMIT)).toMatchObject(REFUSED);
+  });
+
+  it("never takes a stand-in for the real program, its own or another workspace's", () => {
+    const other = join(base, "other/tools/stand-ins");
+    writeExecutable(join(other, "git"), "#!/bin/sh\necho OTHER\n");
+    recordPaths({ git: join(standIns, "git") });
+    const PATH = `${standIns}:${other}:${bin}:/usr/bin:/bin`;
+    expect(typed("git log", { env: { PATH } })).toEqual(ran("REAL git [log]"));
+  });
+
+  it("answers like a shell when the program is not installed", () => {
+    recordPaths({ node: process.execPath });
+    symlinkSync("../guard/stand-in.sh", join(standIns, "not-installed"));
+    expect(typed("not-installed x")).toEqual({ status: 127, stdout: "", stderr: "not-installed: command not found\n" });
+  });
+});

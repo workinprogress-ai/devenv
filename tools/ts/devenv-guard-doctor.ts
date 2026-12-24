@@ -6,7 +6,7 @@ import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { EXIT_GENERAL_ERROR, EXIT_MISUSE, EXIT_SUCCESS } from "../lib/core/exit-codes.ts";
-import { LANES, diagnose, report } from "../lib/domain/guard-doctor.ts";
+import { LANES, diagnose, report, startEnvOf } from "../lib/domain/guard-doctor.ts";
 import type { Lane } from "../lib/domain/guard-canary.ts";
 import { guardRoot, home } from "./setup-steps/lib.ts";
 
@@ -27,9 +27,11 @@ lane and the Copilot CLI lane are checked alike.
               regenerates it), the grants in force with their expiry, and any project
               settings file under the workspace that sets disableAllHooks; then, as warnings
               that never fail the run, whether the toolbox's read-only trees are locked and
-              whether any locked file differs from its git HEAD
+              whether any locked file differs from its git HEAD, and whether the command
+              stand-ins are there, found first on PATH, not switched off by a DEVENV_IN_TOOL
+              left in the session, and refusing their canary command
   3. live     with --live: one real host call per lane that tries a prohibited command and must
-              be refused. It starts the host and needs your login; run it yourself. A lane whose
+              be refused, and one that tries the stand-ins' canary. It starts the host and needs your login; run it yourself. A lane whose
               host is not installed is reported as skipped; with --lane it is a failure.
 
 Exit codes: 0 every check passed; 1 a check failed; 2 usage.
@@ -65,7 +67,7 @@ try {
 }
 
 try {
-  const checks = diagnose({ home: home(), root: guardRoot(), env: process.env, now: Date.now() }, live);
+  const checks = diagnose({ home: home(), root: guardRoot(), env: process.env, now: Date.now(), callerEnv: startEnvOf(process.ppid) }, live);
   console.log(report(checks));
   process.exit(checks.every((c) => c.ok) ? EXIT_SUCCESS : EXIT_GENERAL_ERROR);
 } catch (err) {

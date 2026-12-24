@@ -15,6 +15,9 @@ export interface Observation {
   kind: string;
   program?: string;
   command?: string;
+  /** A stand-in's observations only: the agent host the command came from, and whether the command was refused or only logged. */
+  host?: string;
+  mode?: "log" | "refuse";
 }
 
 /** What a rule gets to judge: the policy, the command text, and the list it appends observations to. */

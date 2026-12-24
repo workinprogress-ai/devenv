@@ -55,6 +55,8 @@ export interface ObservationRecord {
   t: string;
   kind: string;
   program?: string;
+  host?: string;
+  mode?: string;
   command: string | null;
 }
 
@@ -100,7 +102,8 @@ export function redact(observation: Observation, now: Date, cache?: Map<string, 
     }
   }
   const program = typeof observation.program === "string" ? { program: observation.program } : {};
-  return { t: now.toISOString(), kind: String(observation.kind), ...program, command: snippet };
+  const { host, mode } = observation;
+  return { t: now.toISOString(), kind: String(observation.kind), ...program, ...(host !== undefined ? { host } : {}), ...(mode !== undefined ? { mode } : {}), command: snippet };
 }
 
 /**
