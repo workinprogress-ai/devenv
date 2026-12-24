@@ -41,6 +41,9 @@ export interface ScopePolicy {
   unresolvableTarget: string;
 }
 
+/** What decides where a git command lands: its arguments, its environment and the directory it runs in. */
+export type GitCommand = Pick<Invocation, "args" | "env" | "cwd">;
+
 export type RealPath = (path: string) => string;
 
 export interface ScopeContext {
@@ -79,7 +82,7 @@ export function resolvePath(value: string | undefined, base: Resolved | null): R
 }
 
 /** The directory an invocation runs in: the starting directory moved by the parser's cd tracking. */
-function runDirectory(inv: Invocation, startDir: unknown): Resolved {
+function runDirectory(inv: GitCommand, startDir: unknown): Resolved {
   const start = typeof startDir === "string" && posix.isAbsolute(startDir) ? posix.normalize(startDir) : null;
   const cwd: Cwd | null | undefined = inv.cwd;
   if (cwd === null || cwd === undefined) return start === null ? UNRESOLVABLE : start;
@@ -133,7 +136,7 @@ function positionals(words: readonly string[], withValue: ReadonlySet<string>): 
  * Returns { paths, unresolvable }: unresolvable is true when any directory the command
  * can act on could not be worked out from the text.
  */
-export function gitTargets(inv: Invocation, startDir: unknown): { paths: string[]; unresolvable: boolean } {
+export function gitTargets(inv: GitCommand, startDir: unknown): { paths: string[]; unresolvable: boolean } {
   const paths: string[] = [];
   let unresolvable = false;
   const add = (p: Resolved): void => {
@@ -224,7 +227,7 @@ export function deriveWorkspaceRoot(guardDir: string, realpath: RealPath): Works
  *   policy      the policy's scope section
  *   realpath    (path) => real path; throws when the path does not exist
  */
-export function classify(inv: Invocation, ctx: ScopeContext): { inside: boolean; why: string } {
+export function classify(inv: GitCommand, ctx: ScopeContext): { inside: boolean; why: string } {
   const policy = ctx.policy;
   const workspace = ctx.workspace;
   if (workspace === null || workspace === undefined) return { inside: true, why: "the workspace root could not be determined" };

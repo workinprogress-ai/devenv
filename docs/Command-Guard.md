@@ -153,6 +153,7 @@ cannot drift apart:
 | `tiers.ts`, `tiers.json` | the snapshot loader and the generated, local snapshot it reads |
 | `rule.ts` | the shared rule types |
 | `rules-tiers.ts` | the tier rule: a prohibited command is denied with its route |
+| `command-check.ts` | whether one program with its arguments is prohibited now: the table, the grants, and where a git command lands; needs no parser |
 | `scope.ts` | which repository a git command acts on, and whether it is the workspace's |
 | `heredoc.ts` | what reads a heredoc, and the policy's stance toward the ones it cannot read |
 | `observe.ts` | the redacted observe log |

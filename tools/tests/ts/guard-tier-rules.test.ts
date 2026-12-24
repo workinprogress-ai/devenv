@@ -20,8 +20,8 @@ interface RunResult {
 const engine = require(join(GUARD_DIR, "engine.ts")) as {
   run: (input: string, options?: { tiers?: unknown; tiersFile?: string }) => RunResult;
 };
-const rule = require(join(GUARD_DIR, "rules-tiers.ts")) as {
-  name: string;
+const rule = require(join(GUARD_DIR, "rules-tiers.ts")) as { name: string };
+const check = require(join(GUARD_DIR, "command-check.ts")) as {
   denyReason: (policy: unknown, program: string, route?: string) => string;
 };
 const tiers = require(join(GUARD_DIR, "tiers.ts")) as {
@@ -429,8 +429,8 @@ describe("guard/rules-tiers: the deny text", () => {
 
   it("pours the route into the template literally", () => {
     const policy = { tiers: { denyText: "`{program}`: {route}", denyTextNoRoute: "`{program}`." } };
-    expect(rule.denyReason(policy, "git", "a $& {program} b")).toBe("`git`: a $& {program} b");
-    expect(rule.denyReason(policy, "git", undefined)).toBe("`git`.");
+    expect(check.denyReason(policy, "git", "a $& {program} b")).toBe("`git`: a $& {program} b");
+    expect(check.denyReason(policy, "git", undefined)).toBe("`git`.");
     expect(rule.name).toBe("tiers");
   });
 });

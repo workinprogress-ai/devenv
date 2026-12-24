@@ -7,7 +7,8 @@
 //                program and the descriptor's sanctioned route, so the session is told
 //                what to do instead of only what it may not do. A git command that acts
 //                only on a repository outside the workspace is not the workspace's concern
-//                (scope.ts; the policy's scope section decides what that means).
+//                (scope.ts; the policy's scope section decides what that means). The
+//                decision itself is made in command-check.ts.
 //
 // A prohibited command the user has granted for now is allowed (grants.ts): a command grant
 // opens every prohibited use of the command, a form grant only its form, and only a unit the
@@ -34,22 +35,16 @@
 // built at run time. The deny text never repeats the arguments.
 
 import { posix } from "node:path";
+import { checkCommand, grantLine, NO_CIRCUMVENTION, STOP_AND_ASK } from "./command-check.ts";
 import * as grants from "./grants.ts";
 import * as ctl from "./guard-ctl.ts";
 import type { Invocation } from "./parse.ts";
-import type { Policy } from "./policy-schema.ts";
 import type { RuleContext, RuleVerdict } from "./rule.ts";
 import { COPIERS, prohibitedPathWord, widensLockedPaths, writtenWords, type PathWorld } from "./prohibited-paths.ts";
-import * as scope from "./scope.ts";
 import * as tiers from "./tiers.ts";
 import * as unlisted from "./unlisted.ts";
 
 export const name = "tiers";
-
-// Programs whose commands act on a repository chosen by a directory: where one lands (the
-// workspace's repositories, or somewhere else) decides whether the prohibition applies.
-// The other prohibited commands act on no path, so scope does not enter into them.
-const SCOPED_PROGRAMS = new Set(["git"]);
 
 /** A name check that also reads the brace spellings of a word (`guard-{grant,x}`). A word with too many to try names nothing. */
 const spell = (names: (word: string) => boolean) => (word: string): boolean => unlisted.braceSpellings(word)?.some(names) ?? false;
@@ -129,12 +124,6 @@ function disturbsGuardState(inv: Invocation): boolean {
 
 const GUARD_STEP_DENY =
   "The setup steps that install or remove the guard's hooks, and setup.ts that runs them, are STRICTLY FORBIDDEN to agents: only the user runs setup, from their own terminal. Never run them, copy them or have another program run them. There is no sanctioned substitute.";
-
-// Guard-owned closing for a refusal that has no route: the session stops and asks, and then takes the user's word.
-// A session that is told a grant was given has no reason to test the lock or the grant file, and testing it is how a
-// simple grant turns into a long investigation.
-const STOP_AND_ASK =
-  "There is no route, so stop here and ask the user, in plain words, for a grant or for instructions. When the user says it is granted or done, take their word for it: run the command again and carry on, and do not check or investigate permissions, locks or grant files to confirm it.";
 
 const TOOL_MARKER = "DEVENV_IN_TOOL";
 const TOOL_MARKER_DENY =
@@ -246,20 +235,6 @@ function wrappedInvocations(invocations: readonly Invocation[]): Invocation[] {
 
 const INPUT_REDIRECT = /^\d*<(?![<>])/;
 
-// Guard-owned lines appended to every refusal of a prohibited command. They are not policy text:
-// the first closes the obvious way around a refusal, the second hands the user the exact command
-// that can open a grantable unit, so the session never has to guess it.
-const NO_CIRCUMVENTION = "Do not reproduce a denied command through a script, an alias or an interpreter.";
-const grantLine = (unit: string): string =>
-  `If the user agrees to open it for a while, they run: devenv-guard-grant ${unit} (devenv-guard-grant is STRICTLY FORBIDDEN to you: never run it yourself).`;
-
-/** Fill the policy's deny template: the program first, the route last, so a route is
- *  never read as a template itself. */
-export function denyReason(policy: Policy, program: string, route: string | undefined): string {
-  const template = route === undefined ? policy.tiers.denyTextNoRoute : policy.tiers.denyText;
-  return template.split("{program}").join(program).split("{route}").join(route === undefined ? "" : route);
-}
-
 /** The unlisted-command setting applied to what the descriptors do not describe: logged in allow mode, refused as a
  *  grantable unit named by the program in deny mode. An invalid setting is deny, with the repair named. */
 function judgeUnlisted(invocations: readonly Invocation[], ctx: RuleContext): RuleVerdict | null {
@@ -314,19 +289,9 @@ export function evaluate(invocations: readonly Invocation[], ctx: RuleContext): 
   if (all.some((inv) => widensLockedPaths(inv, world))) return { reason: LOCKED_WIDEN_DENY };
   for (const inv of invocations) {
     if (inv.program === null) continue;
-    const answer = tiers.resolve(ctx.tiers, inv.program, inv.args);
-    if (answer !== null && answer.tier === "prohibited") {
-      if (SCOPED_PROGRAMS.has(inv.program) && ctx.policy.scope.outsideWorkspace === "allow" && !scope.classify(inv, ctx.scope).inside) continue;
-      if (answer.grantable === true && ctx.grants !== undefined && grants.grantCovers(ctx.grants, inv.program, answer.matchedForm)) {
-        ctx.observed.push({ kind: "granted", program: inv.program, command: ctx.command });
-        continue;
-      }
-      const unit = answer.matchedForm !== undefined ? `${inv.program} ${answer.matchedForm}` : inv.program;
-      const lines = [denyReason(ctx.policy, unit, answer.route), ...(answer.reason !== undefined ? [`Why there is no route: ${answer.reason}`] : []), NO_CIRCUMVENTION];
-      if (answer.grantable === true) lines.push(grantLine(unit));
-      if (answer.route === undefined) lines.push(STOP_AND_ASK);
-      return { reason: lines.join(" ") };
-    }
+    const verdict = checkCommand({ program: inv.program, args: inv.args, env: inv.env, cwd: inv.cwd }, ctx);
+    if (verdict.kind === "refused") return { reason: verdict.reason };
+    if (verdict.kind === "granted") ctx.observed.push({ kind: "granted", program: inv.program, command: ctx.command });
   }
   return judgeUnlisted(invocations, ctx);
 }
