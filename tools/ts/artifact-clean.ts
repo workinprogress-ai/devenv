@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // artifact-clean.ts - Clean up `.local-artifacts/` folders by artifact family
-// Version: 1.4.0
+// Version: 1.5.0
 // Description: Interactive (default when a TTY is present) or flag-driven
 //              cleanup of local artifact folders. Files are grouped into the
 //              convention families (ephemeral tmpN.md, session memory,
@@ -22,6 +22,9 @@ import { errorMessage } from "../lib/core/logging.ts";
 import { toolCli } from "../lib/core/cli.ts";
 import { confirm, isInteractive, multiSelect } from "../lib/ui/prompts.ts";
 
+import { selfRoot } from "../lib/core/self-root.ts";
+import { agentsDir, canonicalRepo, listAllRecords } from "../lib/domain/agents/records.ts";
+
 import { basename, dirname, join } from "node:path";
 import { readdirSync, existsSync, rmSync, statSync } from "node:fs";
 import { cwd as getCwd } from "node:process";
@@ -29,14 +32,35 @@ import { cwd as getCwd } from "node:process";
 assertNodeFloor();
 
 const FOLDER_NAME = ".local-artifacts";
-const SCRIPT_VERSION = "1.4.0";
+const SCRIPT_VERSION = "1.5.0";
 const SCRIPT_NAME = "artifact-clean";
 
 type Family = "ephemeral" | "session" | "working" | "tour" | "other" | "deliverable";
 
+/** Temporary notes of an orchestrated worker: tmp-<ticket number>-N.md. */
+const WORKER_NOTE = /^tmp-(\d+)-\d+\.md$/;
+
+/**
+ * Which worker notes must stay, because their ticket is in work in this repo?
+ * The temporary family is deleted without asking, and its worker may need them.
+ * When the worker records cannot be read, every note stays.
+ */
+function noteInUse(root: string): (fileName: string) => boolean {
+  let tickets: Set<string>;
+  try {
+    const repo = canonicalRepo(root);
+    const held = listAllRecords(agentsDir(selfRoot(import.meta.url))).filter((r) => !r.released && r.repo === repo);
+    tickets = new Set(held.map((r) => /#(\d+)$/.exec(r.ticket)?.[1] ?? ""));
+  } catch (err) {
+    logWarn(`worker notes are kept, because the worker records cannot be read: ${errorMessage(err)}`);
+    return (name) => WORKER_NOTE.test(name);
+  }
+  return (name) => tickets.has(WORKER_NOTE.exec(name)?.[1] ?? "none");
+}
+
 /** classify FILENAME -> family name (mirror of the _conventions.md families) */
 export function classify(fileName: string): Family {
-  if (/^tmp\d+\.md$/.test(fileName)) return "ephemeral";
+  if (/^tmp\d+\.md$/.test(fileName) || WORKER_NOTE.test(fileName)) return "ephemeral";
   // session-state-* is the canonical coordination-registry name; pairing-
   // state-* kept for orphaned files from before the rename — they retire as
   // their plans close.
@@ -88,6 +112,13 @@ async function sweepRoot(root: string, opts: SweepOptions): Promise<number> {
   let deleted = 0;
   let ephemeralDeleted = 0;
 
+  const inUse = noteInUse(root);
+  const collect = (family: Family): string[] => collectFamily(folder, family).filter((f) => !inUse(basename(f)));
+  const notes = collectFamily(folder, "ephemeral").map((f) => basename(f)).filter(inUse);
+  if (opts.families.some((f) => f === "ephemeral" || (f as string) === "interactive") && notes.length > 0) {
+    logInfo(`[ephemeral] kept ${notes.join(", ")}: notes of tickets that are in work (agent-list shows the workers)`);
+  }
+
   const kept = collectFamily(folder, "deliverable");
   if (!opts.families.includes("deliverable") && kept.length > 0) {
     logInfo(`[deliverable] kept ${kept.length} protected file(s) (retained work product, never swept; pass --include-deliverables to include them)`);
@@ -100,7 +131,7 @@ async function sweepRoot(root: string, opts: SweepOptions): Promise<number> {
     if (opts.families.includes("deliverable")) sweepFamilies.push("deliverable");
 
     let deletable: string[] = [];
-    for (const family of sweepFamilies) deletable = deletable.concat(collectFamily(folder, family));
+    for (const family of sweepFamilies) deletable = deletable.concat(collect(family));
 
     if (deletable.length === 0) {
       logInfo(`Nothing to clean in ${folder}`);
@@ -122,7 +153,7 @@ async function sweepRoot(root: string, opts: SweepOptions): Promise<number> {
       return deleted;
     }
     if (ephemeralDeleted > 0) {
-      logInfo(`[ephemeral] auto-cleaned ${ephemeralDeleted} scratch file(s) (tmpN.md — no confirmation needed by convention)`);
+      logInfo(`[ephemeral] auto-cleaned ${ephemeralDeleted} scratch file(s) (no confirmation needed by convention)`);
     }
     if (opts.keepTmp) {
       logInfo("--keep-tmp: ephemeral tmpN.md files included in the selection (nothing auto-deleted)");
@@ -145,7 +176,7 @@ async function sweepRoot(root: string, opts: SweepOptions): Promise<number> {
   }
 
   for (const family of opts.families) {
-    const files = collectFamily(folder, family);
+    const files = collect(family);
     if (files.length === 0) continue;
 
     if (opts.listOnly) {
@@ -206,8 +237,10 @@ Clean up ${FOLDER_NAME}/ folders by artifact family. With no PATH, operates on
 the nearest directory (walking up from cwd) that contains a ${FOLDER_NAME}.
 
 Families (per the .local-artifacts convention):
-    ephemeral   tmpN.md scratch files (always cleaned automatically, even in
-                interactive mode — the convention needs no confirmation)
+    ephemeral   tmpN.md scratch files and tmp-<ticket number>-N.md notes of
+                orchestrated workers (always cleaned automatically, even in
+                interactive mode — the convention needs no confirmation).
+                Notes stay while their ticket is in work in this repo
     session     session_memory-*.md planning-skill memory (confirm or -y)
     working     Plan-issue-*.md / Grooming-*.md / Specifications-*.md /
                 Blueprint-*.md / Roadmap-*.md — local working copies of

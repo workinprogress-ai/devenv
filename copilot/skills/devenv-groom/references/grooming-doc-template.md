@@ -32,6 +32,14 @@ If any row cannot state `yes` for independent production target, split that row 
 
 Type follows placement: a row under a **Feature or Bug** parent is a **Task** (Features and Bugs are user-visible deliverables; Tasks are required work users don't see). Feature/Fix rows are legitimate only as top-level rows or rows under an Epic — name the parent's type when proposing row types.
 
+### Waves
+
+The order of the issues. A ticket may start once everything it depends on is cleared. Omit this section when there is only one issue; reasons for a dependency belong in the design notes.
+
+| Wave | Ticket | Depends on |
+| ---- | ------ | ---------- |
+| 1    |        |            |
+
 ## Design decisions
 
 ### Confirmed

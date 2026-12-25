@@ -80,6 +80,7 @@ Skills for implementing work from a plan.
 | --- | --- | --- | --- |
 | `/devenv-pair` | Collaborative implementation with bounded autonomy span — one task or small chunk per human touchpoint; the engineer stays in control, and the AI keeps the plan aligned to actual work while raised decision gates block all mutating actions until explicitly resolved. High-impact work goes here at any size | "pair program", "let's pair on this", "pair with me", "work on this issue with me", "implement this together", "let's tackle this plan together", "work through this plan", "just do it", plus any build work the user wants to stay close to, task by task | long autonomous runs of mechanical work → `/devenv-delegate` (explicit invocation required; its `unattended` agenda mode commissions the user's absence); pure exploration → `/devenv-research`; "do this for me" with mechanical scope → `/devenv-delegate` (delegate is the commissioned autonomous lane) |
 | `/devenv-delegate` | Commissioned autonomous run for phase-scale mechanical work — entered only by explicit `/devenv-delegate` invocation; assistant-led execution with user review, phase task-list refresh as the execution ledger, and raised decision gates blocking further mutation until explicitly resolved. Per-phase execution agenda (delegate / gate / supervised / pair / unattended — unattended commissions the user as absent for a declared stretch with reversible pre-merge decisions self-made and surfaced for veto at the hand-back). Hand-back review can park for a `/devenv-chat` walk-through whose ledger the run consumes on wake. Accepts ad-hoc task lists (viability audit + materialization into a plan file) and bare issues (issue intake gate materializes a small plan first) — never in-context lists | "delegate this to you", "you take this", "run with this", "implement this plan", "do this for me", "work through this plan", "stop and discuss", "take issue #N", "run it unattended", "I'm stepping away — run phases 2-4" | high-impact phases (public API, data shape, security, novel architecture) → `/devenv-pair`; work without a plan → create one first; granular task-by-task collaboration → `/devenv-pair` |
+| `/devenv-orchestrate` | **Preview.** One session that runs many: checks that a set of tickets is ready, agrees a run-sheet, starts one background worker per ticket up to a limit, relays questions and answers, and starts the next ticket when one finishes. Starts with a preview notice and does nothing before the user's yes; never does a ticket's work, decides for the user, commits or opens a PR | "orchestrate this", "orchestrate these tickets", "groom/plan these tickets in parallel", "run this wave", "start workers for", "resume the run-sheet", "take over the run", "what are my workers doing" | one ticket the user works on directly → that skill; executing one plan → `/devenv-delegate`; splitting work into tickets → `/devenv-groom`; board status → `/devenv-board` |
 
 ---
 
@@ -123,6 +124,49 @@ Skills for closing out a session or shipping work.
 | --- | --- | --- | --- |
 | `/devenv-help` | Front door for the devenv: answers factual questions about skills, tooling, wrapper commands, docs, configuration, and the engineering/knowledge repos directly with live-source citations; recommends the right skill or chain for workflow intents (1–4 questions when intent is unclear); advises on working style — session management, execution modes, review setup, issue-pipeline next step — grounded in the canonical docs after asking for specifics when the situation is vague; accepts an issue number for read-only which-skill-handles-this; offers to start but never starts unprompted; routes out instead of doing another skill's work, offering to switch here or in a new session | "help", "how do I", "what tool", "where is", "which skill should I use", "help me pick a skill", "I'm not sure what to use", "which skill handles issue #42", "why does the devenv do X", "how should I manage my sessions?", "am I doing this right?", "help me set up for this work", "why does X behave that way" | starting any skill without explicit permission; code-behavior questions about project repos → `/devenv-chat`; general coding → default agent; issue metadata triage (labels, type, priority, size, duplicates) → `/devenv-triage` |
 | `/devenv-skill-maintenance` | Maintain and correct the custom skill system while keeping docs, registry, and routing artifacts in sync | "fix this skill", "update SKILL.md", "repair the skills catalog", "sync skill docs", "correct skill routing", "here is diagnostic output from another skill", "act on this IMPROVEMENT_REPORT", "file this finding as an issue", "fix devenv issue N" | general coding tasks unrelated to customization; feature implementation in product code; runtime bug diagnosis unrelated to skill docs |
+
+---
+
+## Worker kinds
+
+How each skill runs when an orchestrating session starts it as a worker (see the [worker contract](../../common/references/worker-contract.md)). `agent-start` reads this table to decide which launch rules apply, and `lint-skills` fails when a skill is missing from it. A skill that is not listed counts as attended and code-changing.
+
+- **User**: `attended` means the user works in the session; `unattended` means the worker runs alone.
+- **Changes**: `code` means the skill may change files tracked in the repo, so only one such worker runs per repo; `documents` means it writes ticket artifacts and `.local-artifacts/` files only.
+- **Bulk**: `no` marks a skill that is not meant to be commissioned for many tickets; the orchestrator starts it only when the user explicitly chooses it.
+- A skill with modes is listed with the most careful of them. The user can override the kind per ticket on the run-sheet.
+
+| Skill | User | Changes | Bulk | Result and where it goes |
+| --- | --- | --- | --- | --- |
+| `/devenv-address-pr-comments` | attended | code | yes | Changes in the repo, uncommitted, and replies on the PR's review threads |
+| `/devenv-audit` | unattended | documents | yes | `TECH_DEBT_AUDIT.md` in the repo's `.local-artifacts/`; posting to an issue waits for the user |
+| `/devenv-board` | attended | documents | no | Answers in chat; board and issue changes only on request |
+| `/devenv-chat` | attended | documents | no | Answers in chat; a tour ledger when a tour runs |
+| `/devenv-commit` | attended | code | yes | A commit in the repo, made by the user at the editor |
+| `/devenv-create-blueprint` | attended | documents | yes | Blueprint in the planning repo |
+| `/devenv-create-roadmap` | attended | documents | yes | Roadmap artifact on the parent epic |
+| `/devenv-delegate` | unattended | code | yes | Changes in the repo, uncommitted, and the plan kept current; the approved agenda decides per phase where it stops |
+| `/devenv-design` | attended | documents | yes | Solution proposal on the ticket, when one is asked for |
+| `/devenv-document` | attended | code | yes | Documentation files in the repo, uncommitted |
+| `/devenv-groom` | attended | documents | yes | Grooming document on the ticket |
+| `/devenv-help` | attended | documents | no | Answers in chat |
+| `/devenv-hunt` | attended | code | yes | Findings report in `.local-artifacts/`; in fix mode, changes in the repo, uncommitted |
+| `/devenv-load` | attended | documents | no | Context in the session; nothing written |
+| `/devenv-open-pr` | attended | code | yes | A pull request, after the user approved its draft |
+| `/devenv-operate` | attended | code | no | Changes to live environments under its own rules; run ledger |
+| `/devenv-orchestrate` | attended | code | no | Never runs as a worker: a worker cannot start workers |
+| `/devenv-pair` | attended | code | yes | Changes in the repo, uncommitted, and the plan kept current |
+| `/devenv-plan` | attended | documents | yes | Plan on the ticket; or only the recorded approval of an existing plan's agenda |
+| `/devenv-refine-blueprint` | attended | documents | yes | Revised blueprint in the planning repo |
+| `/devenv-refine-plan` | attended | documents | yes | Revised plan on the ticket |
+| `/devenv-refine-roadmap` | attended | documents | yes | Revised roadmap artifact on the parent epic |
+| `/devenv-refine-specifications` | attended | documents | yes | Revised specifications document |
+| `/devenv-research` | attended | code | yes | Findings document in `.local-artifacts/`; a throwaway prototype under `tmp/` |
+| `/devenv-review` | unattended | documents | yes | Findings file in `.local-artifacts/`; posting to a PR waits for the user |
+| `/devenv-skill-maintenance` | attended | code | no | Changes to skill files, uncommitted |
+| `/devenv-triage` | attended | documents | no | Routing advice; issue changes only on request |
+| `/devenv-update-roadmap` | attended | documents | yes | Synced roadmap artifact on the parent epic |
+| `/devenv-write-specifications` | attended | documents | yes | Specifications document |
 
 ---
 

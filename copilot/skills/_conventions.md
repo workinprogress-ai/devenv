@@ -106,7 +106,7 @@ All local markdown that is NOT a shipped repo file lives in `.local-artifacts/` 
 | **Working copies of issue-published artifacts** | `Plan-issue-<N>-*.md`, `Grooming-*.md`, roadmap/spec scratch copies pulled via `issue-artifact-get` | The GitHub issue artifact — the local file is disposable once published |
 | **Session memory** | `session_memory-*.md` (all planning-skill suffixes) | None — never published; retired when the skill's work completes |
 | **Tour ledgers** | `tour-ledger-<topic>.md` written by `/devenv-chat` tours | None — never published; other skills read the findings, so check they are used before retiring it (`artifact-clean --tour`, confirmed per file) |
-| **Ephemeral markdown** | `tmpN.md` scratch files | None — consume-and-forget |
+| **Ephemeral markdown** | `tmpN.md` scratch files, `tmp-<ticket number>-N.md` notes of orchestrated workers | None — consume-and-forget; `artifact-clean` keeps a worker's notes while its ticket is in work |
 
 Rules:
 
@@ -288,6 +288,15 @@ updated_at_utc: <ISO-8601>
     - Issue-backed artifacts whose `doc_id` already targets the planning repo (`dv1:<owner>/<planning-repo>:issue-<N>:...`) are self-locating — the key is for the **cross-repo** case: an artifact living in (or targeting) a component repo whose epic/grooming/roadmap lives elsewhere.
     - The key is a routing hint, never an override: it tells issue/artifact calls where the parent hierarchy lives; it does not change the artifact's own repo (which `doc_id` already encodes).
     - `planning_repo: none` is the sanctioned value for standalone ungoverned work: `plan-parse --lint --require-header` accepts it, and `plan-parse --summary` normalizes it to JSON `null` (same as absence). Equivalent to omitting the key; use whichever reads better in the artifact.
+9. **Target-repos key (plans).** A plan states the repositories its execution may write to in its header:
+
+    ```
+    target_repos: <owner>/<repo>[, <owner>/<repo>…]
+    ```
+
+    - `/devenv-plan` writes it in every new plan, from the same answer that fills the readable **Target repo** line. The readable line stays for people; tools read only the header key.
+    - `plan-parse --approval` includes it in the fingerprint of an approved agenda, so a plan without the key cannot be started as an orchestrated delegate run until the key is added (`artifact-header <file> --set target_repos=<owner>/<repo>`).
+    - It is a comma-separated list of `owner/repo`, in any order; the fingerprint sorts it.
 
 Skills should keep only artifact-specific mapping details locally (artifact type, slug source, source file) and reference this convention for common behavior.
 
@@ -295,7 +304,8 @@ Skills should keep only artifact-specific mapping details locally (artifact type
 
 Not every markdown a skill writes is a persisted artifact. When the user asks for a temporary markdown file, or the use case is clearly ephemeral — content that exists only to convey information for immediate use (a bug description to paste into an issue, a feature request for a backing library, a scratch summary) — write it to `.local-artifacts/tmpN.md` in the active repository (see the [standard local markdown folder](#standard-local-markdown-folder-local-artifacts)), where `N` is an incrementing number.
 
-- Check existing `tmp*.md` files in `.local-artifacts/` first and use the next free number. Do not overwrite an existing tmp markdown unless it is clearly safe to do so.
+- **Orchestrated work.** The formats that sessions started by `/devenv-orchestrate` share are in [worker-contract.md](./common/references/worker-contract.md), [wave-format.md](./common/references/wave-format.md) and [run-sheet-format.md](./common/references/run-sheet-format.md). A worker names its temporary markdown `tmp-<ticket number>-N.md`.
+- Check existing `tmp*.md` files in `.local-artifacts/` first and use the next free number; `next-id --reserve` also creates the file, so that two sessions in one repo never get the same name. Do not overwrite an existing tmp markdown unless it is clearly safe to do so.
 - These files are routinely deleted or modified by the user between sessions — never assume you know what a `tmpN.md` contains; re-read it before any overwrite or reuse.
 - Ephemeral files are not persisted artifacts: no `DEVENV_ARTIFACT_V1` header, no `doc_id`, and they are not republished via `issue-artifact-upsert`.
 - Boundary with the Artifact Identity Convention: if the content will outlive the immediate exchange (plans, grooming documents, research findings, roadmaps, session coordination registry files), it is a persisted artifact and follows that convention instead. When classification is ambiguous, ask the user one direct question.

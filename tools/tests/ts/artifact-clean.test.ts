@@ -4,7 +4,7 @@
 // deterministically. Interactive-picker behavior itself is covered by the ui/
 // library's own PTY-driven tests.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runTool as runHarness } from "./harness/index.ts";
@@ -33,6 +33,52 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(workDir, { recursive: true, force: true });
+});
+
+describe("notes of orchestrated workers", () => {
+  const repo = (): string => join(workDir, "repo");
+  const agents = (): string => join(workDir, "agents");
+  const clean = (args: string[]): { status: number; output: string } => runHarness(TOOL, [repo(), ...args], { env: { ...process.env, DEVENV_AGENTS_DIR: agents() } });
+  const worker = (over: Record<string, unknown> = {}): void => {
+    mkdirSync(join(agents(), "run-a", "workers"), { recursive: true });
+    writeFileSync(join(agents(), "run-a", "workers", "w.json"), JSON.stringify({
+      run: "run-a", worker: "w", orchestrator: "", ticket: "acme/app#110", skill: "devenv-plan", attended: true, changesCode: false, repo: realpathSync(repo()), cli: "claude", cliVersion: "1", model: "", effort: "", sessionId: "s", name: "n",
+      startedAt: "2026-01-01T00:00:00Z", ended: false, released: false, handledReports: 0, reportsAtSend: 0, shownReports: 0, shownSilence: "", handledSilence: "", heldSince: "", ...over,
+    }));
+  };
+  beforeEach(() => {
+    for (const n of ["tmp-110-1.md", "tmp-111-2.md", "tmp-110-review-r1.md"]) writeFileSync(join(folder, n), "x");
+  });
+
+  it("are temporary, other names with a ticket number are not", () => {
+    expect(clean(["--tmp"]).status).toBe(0);
+    expect(readdirSync(folder).filter((n) => n.startsWith("tmp")).sort()).toEqual(["tmp-110-review-r1.md"]);
+  });
+
+  it("stay while their ticket is in work in this repo, also with --all -y", () => {
+    worker();
+    expect(clean(["--list"]).output).not.toMatch(/- tmp-110-1\.md/);
+    expect(clean(["--all", "-y"]).output).toMatch(/kept tmp-110-1\.md: .*in work/);
+    expect(existsSync(join(folder, "tmp-110-1.md"))).toBe(true);
+    expect(existsSync(join(folder, "tmp-111-2.md"))).toBe(false);
+    worker({ ended: true, released: true });
+    clean(["--tmp"]);
+    expect(existsSync(join(folder, "tmp-110-1.md"))).toBe(false);
+  });
+
+  it("do not count a worker of another repo", () => {
+    worker({ repo: "/somewhere/else" });
+    clean(["--tmp"]);
+    expect(existsSync(join(folder, "tmp-110-1.md"))).toBe(false);
+  });
+
+  it("all stay when the worker records cannot be read", () => {
+    worker();
+    writeFileSync(join(agents(), "run-a", "workers", "w.json"), "{");
+    expect(clean(["--tmp"]).status).toBe(0);
+    for (const n of ["tmp-110-1.md", "tmp-111-2.md"]) expect(existsSync(join(folder, n)), n).toBe(true);
+    expect(existsSync(join(folder, "tmp1.md"))).toBe(false);
+  });
 });
 
 describe("artifact-clean (TS pilot port)", () => {

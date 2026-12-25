@@ -2,7 +2,8 @@
 // Filename mode (--pattern with {N}) and in-document
 // mode (--file + --prefix scanning PREFIX-NNN tokens).
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { invalidArgs } from "../lib/core/args.ts";
@@ -12,7 +13,7 @@ import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 
 assertNodeFloor();
 
-const SCRIPT_VERSION = "1.0.0";
+const SCRIPT_VERSION = "1.1.0";
 
 function usage(): never {
   console.log(`Usage: next-id [OPTIONS]
@@ -20,7 +21,7 @@ function usage(): never {
 Resolve the next free numeric identifier deterministically. Two modes:
 
 Filename mode (one of --pattern):
-    next-id --pattern 'Plan-issue-42-{N}.md' [--dir DIR] [--width W] [--filename]
+    next-id --pattern 'Plan-issue-42-{N}.md' [--dir DIR] [--width W] [--filename] [--reserve]
     Scans DIR for files matching the pattern with {N} as a digit run,
     finds the highest existing number, prints the next one.
 
@@ -34,6 +35,9 @@ Options:
     --dir DIR                    Directory to scan (default: current directory)
     --width W                    Zero-pad width override (default: widest existing, min 1)
     --filename                   Print the full next filename instead of just the number
+    --reserve                    Filename mode: create the file (empty) before printing it, so
+                                 that sessions asking at the same moment get different files.
+                                 Without it nothing is created and two callers can get the same answer.
     --file FILE                  Document to scan (in-doc mode)
     --prefix PREFIX              ID prefix to scan for, e.g. 'SPEC-', 'Q-', 'ADR-', 'AC-'
     --full                       In-doc mode: print 'PREFIX<NNN>' instead of the bare number
@@ -44,6 +48,7 @@ filename / PREFIX-NNN with --filename / --full.
 
 Exit Codes:
     0 success
+    1 the file could not be reserved
     2 invalid arguments`);
   process.exit(0);
 }
@@ -55,6 +60,7 @@ let prefix = "";
 let width = "";
 let printFilename = false;
 let full = false;
+let reserve = false;
 
 try {
   const cli = toolCli({
@@ -70,6 +76,7 @@ try {
       file: { type: "string" },
       prefix: { type: "string" },
       full: { type: "boolean", default: false },
+      reserve: { type: "boolean", default: false },
     },
   });
   if (cli.common.help) usage();
@@ -80,6 +87,7 @@ try {
   file = (cli.values["file"] as string | undefined) ?? "";
   prefix = (cli.values["prefix"] as string | undefined) ?? "";
   full = cli.values["full"] === true;
+  reserve = cli.values["reserve"] === true;
 } catch (err) {
   logError(errorMessage(err));
   console.error("Use --help for usage information");
@@ -90,6 +98,8 @@ if (pattern !== "" && (file !== "" || prefix !== "")) {
   invalidArgs("--pattern cannot be combined with --file/--prefix");
 }
 if (file !== "" && prefix === "") invalidArgs("--prefix is required with --file");
+if (reserve && pattern === "") invalidArgs("--reserve needs --pattern (filename mode)");
+if (reserve && pattern.includes("*")) invalidArgs("--reserve needs a pattern without *, because it creates the file it names");
 if (pattern === "" && file === "") {
   invalidArgs("Provide --pattern (filename mode) or --file + --prefix (in-doc mode)");
 }
@@ -139,9 +149,27 @@ if (pattern !== "") {
   }
 }
 
-const next = maxNum + 1;
+let next = maxNum + 1;
 const padWidth = width !== "" ? Number(width) : maxWidth > 0 ? maxWidth : 1;
-const padded = String(next).padStart(padWidth, "0");
+let padded = String(next).padStart(padWidth, "0");
+
+if (reserve) {
+  // Exclusive create is the reservation: of several callers that computed the
+  // same number, exactly one creates the file and the others move on to the next.
+  for (;;) {
+    try {
+      closeSync(openSync(join(dir, pattern.replace("{N}", padded)), "wx"));
+      break;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") {
+        logError(`Could not reserve ${pattern.replace("{N}", padded)}: ${errorMessage(e)}`);
+        process.exit(1);
+      }
+      next += 1;
+      padded = String(next).padStart(padWidth, "0");
+    }
+  }
+}
 
 if (pattern !== "") {
   console.log(printFilename ? pattern.replace("{N}", padded) : padded);

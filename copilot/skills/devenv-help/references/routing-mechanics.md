@@ -121,6 +121,10 @@ apply guardrails before finalizing:
 - **Build** — no high-impact phases to `/devenv-delegate`; delegation needs an
   explicit commission — actively collaborating means `/devenv-pair`
   even for mechanical work.
+- **Several tickets at once** — the same kind of work for a set of tickets, or
+  one ticket through several skills in background sessions →
+  `/devenv-orchestrate` (a preview; say so). One ticket or one plan → the
+  skill for that work.
 - **Escalation mid-execution** — small local plan adjustment → stay in the
   execution skill; broader plan surgery → `/devenv-refine-plan`; one large
   blocker → `/devenv-design`; accumulated architecture issues →
@@ -204,6 +208,7 @@ Exits for the lanes help trips on most. The [skills registry](./skills-registry.
 | Behavior of project code, codebase walk-throughs | `/devenv-chat` |
 | Planning a story or task | `/devenv-plan` |
 | Implementing a plan together, or as a commissioned unattended run | `/devenv-pair`, `/devenv-delegate` |
+| Running several tickets in parallel sessions | `/devenv-orchestrate` |
 | Reviewing a diff or PR | `/devenv-review` |
 | Responding to PR feedback | `/devenv-address-pr-comments` |
 | Committing, opening a PR | `/devenv-commit`, `/devenv-open-pr` |

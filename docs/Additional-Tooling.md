@@ -947,10 +947,11 @@ Never hand-parse the header — use this tool so format changes stay encapsulate
 
 ### `artifact-clean`
 
-Clean up `.local-artifacts/` folders by artifact family (ephemeral `tmpN.md`,
-session memory, issue-artifact working copies, tour ledgers, other). Interactive by default;
+Clean up `.local-artifacts/` folders by artifact family (ephemeral `tmpN.md` and
+`tmp-<ticket number>-N.md`, session memory, issue-artifact working copies, tour ledgers, other). Interactive by default;
 `--tmp` deletes scratch files without confirmation while every other family
-requires `-y` or an interactive confirm. Retained deliverables (`research-*.md`,
+requires `-y` or an interactive confirm. The notes of orchestrated workers
+(`tmp-<ticket number>-N.md`) stay while their ticket is in work in the repo. Retained deliverables (`research-*.md`,
 `bug-hunt-*.md`, `TECH_DEBT_AUDIT*`) are never swept — not by `--all`, not by
 `-y`, not offered interactively — unless `--include-deliverables` is passed;
 sweeps report them as "kept". `-l` lists per family and deletes
@@ -1648,7 +1649,7 @@ issue-artifact-doc-id --issue ISSUE_NUMBER --artifact-type TYPE [--slug TEXT | -
 **Required Arguments:**
 
 - `--issue ISSUE_NUMBER`: Target issue number
-- `--artifact-type TYPE`: One of `research`, `redesign`, `design`, `blueprint`, `specifications`, `roadmap`, `plan` (`implementation-plan` is accepted as a read-side alias; generated doc_ids always carry `plan`, never the alias)
+- `--artifact-type TYPE`: One of `research`, `redesign`, `design`, `blueprint`, `specifications`, `roadmap`, `plan`, `run-sheet` (`implementation-plan` is accepted as a read-side alias; generated doc_ids always carry `plan`, never the alias)
 
 **Slug Source (exactly one required):**
 
@@ -3743,13 +3744,14 @@ markdown-plan-complete-ac --uncomplete AC-3 AC-4
 Parse and validate plan files (JSON output). Modes: `--summary` (task counts,
 weighted progress percentage, AC/question tallies), `--census` (per-phase task
 counts), `--anchors` (forward-comment anchor file list), `--lint` (structural
-validation), and `--require-header` (artifact header must be present and
-well-formed).
+validation, with `--require-header` making the artifact header mandatory), and
+`--approval` (the fingerprint of the plan under an execution agenda).
 
 **Usage:**
 
 ```bash
 plan-parse <PLAN_FILE> --summary | --census | --anchors | --lint [--require-header]
+plan-parse <PLAN_FILE> --approval --agenda "1 delegate | 2 supervised (per-task) | 3 gate"
 ```
 
 **Notes:**
@@ -3758,6 +3760,15 @@ plan-parse <PLAN_FILE> --summary | --census | --anchors | --lint [--require-head
   `weighted` progress; the `Progress:` snapshot line uses these values.
 - `--lint` errors block issue-artifact upserts until fixed.
 - Progress values are computed from the file, never hand-counted.
+- `--approval` prints `{ok, fingerprint, target_repos, phases}`. The fingerprint
+  covers the header's `target_repos`, the numbers and titles of the phases,
+  each phase's entry from `--agenda`, remarks included, and its `sync:` segment
+  (`auto` or `off`; a missing one equals `off`); ticking tasks, adding tasks and writing
+  notes do not change it. It exits 1 with `{ok: false, errors}` when the plan
+  has no `target_repos`, the agenda cannot be read, or a phase with open tasks
+  has no agenda entry. The fingerprint is what a
+  [recorded approval](../copilot/skills/common/references/session-coordination.md#recorded-approval-for-an-orchestrated-delegate-run)
+  stores; it detects that the plan changed, not who changed it.
 
 **Plan grammar** (shared by `plan-parse`, `markdown-plan-complete-task`,
 `markdown-plan-complete-ac`, `roadmap-parse` and `tools/lib/domain/markdown.ts`):
@@ -3824,8 +3835,17 @@ suffixes) and in-document ID sequences (`SPEC-NNN` tokens).
 **Usage:**
 
 ```bash
-next-id --pattern 'Plan-issue-42-{N}.md' [--dir DIR] [--width W] [--filename]
+next-id --pattern 'Plan-issue-42-{N}.md' [--dir DIR] [--width W] [--filename] [--reserve]
 next-id --file DOC.md --prefix 'SPEC-' [--full]
+```
+
+Without `--reserve` the tool creates nothing, so two sessions that ask at the
+same moment can get the same answer. With `--reserve` (filename mode) it creates
+the empty file before printing its name, and each caller gets a different file.
+Sessions that share a repo use it for their temporary notes:
+
+```bash
+next-id --pattern 'tmp-110-{N}.md' --dir .local-artifacts --filename --reserve
 ```
 
 ### `config-read`
@@ -3858,6 +3878,146 @@ they are read with skepticism and graduate to the engineering repo only via
 issue/PR.
 
 ---
+
+## Orchestrated Workers
+
+Seven tools let one session start and follow worker sessions of a coding CLI:
+each worker works on one ticket with one skill. The tools hold the rules that
+must not depend on a model remembering them; the orchestrating skill decides
+what to start and talks to the user. Workers follow the
+[worker contract](../copilot/skills/common/references/worker-contract.md).
+`<tool> --help` has the complete call shape of each tool.
+
+| Tool | What it does |
+|---|---|
+| `agent-start` | Checks whether a worker may start, starts it with its launch brief, records it |
+| `agent-list` | Lists the workers of a run with their state and the reports that still wait for an answer |
+| `agent-wait` | Waits until a worker reports or falls silent, and prints why as JSON |
+| `agent-report` | Called by a worker: writes its report for the orchestrator |
+| `agent-send` | Gives a worker its next message, marked as the orchestrator's or the user's words |
+| `agent-open` | Stops a worker so that the user can open its session, and says how |
+| `agent-stop` | Ends workers for good and releases a ticket's place |
+
+**A typical round:**
+
+```bash
+agent-start --run sprint-12 --ticket acme/app#41 --skill devenv-plan \
+    --repo repos/app --commission "Write the plan and publish it to the ticket."
+agent-wait --run sprint-12                         # returns when a worker reports
+agent-send --run sprint-12 --worker plan-41 --relay "Keep the old endpoint name."
+agent-wait --run sprint-12 --handled plan-41:1     # mark report 1 as handled, wait on
+agent-open --run sprint-12 --worker plan-41        # the user wants to work in it
+agent-send --run sprint-12 --worker plan-41 --take-back --message "The user is done; finish and report."
+agent-stop --run sprint-12 --worker plan-41
+```
+
+**Launch rules** (`agent-start`, exit 3 when one applies):
+
+- Refused: a start from inside a worker; `devenv-delegate` without a
+  [recorded approval](../copilot/skills/common/references/session-coordination.md#recorded-approval-for-an-orchestrated-delegate-run)
+  that still matches the plan, or in another repo or for another issue than the
+  plan names; a plan that changes several repos, which needs the user in the
+  session; a second active worker for a ticket; a worker that
+  changes code in a repo that another ticket occupies; a new ticket when the
+  limit of tickets in work is reached.
+- Held back until the call is repeated with `--confirm-warnings TOKEN`:
+  uncommitted files in the repo, or a git error while looking for them; another
+  active session named in the repo's session files; a worker that writes
+  documents in a repo where code is being changed, or the other way around; a
+  delegate start in a repo without an `origin` remote to compare with
+  the plan; a skill that can change code, started for documents only. These are
+  for the user to judge. The refused call prints the token. It stands for
+  this run, worker and ticket and for what the warnings are about, so another
+  start or a warning about something else needs a new confirmation, and one more
+  uncommitted file does not.
+- `--kind attended|unattended` and `--changes documents|code` replace the kind
+  from the table when the user chose another. The launch rules then follow that
+  choice; `devenv-delegate` keeps its kind.
+- The limit counts tickets, not workers, so the next worker of a ticket that has
+  started is never refused for it. The rules hold across all runs of this devenv
+  checkout; workers of another checkout or container are not seen.
+- A ticket is `owner/repo#N` or the path of an existing file, and a repo is its
+  top folder, however either is spelled.
+- A repo stays occupied by a ticket from its first code-changing worker until
+  `agent-stop --release`, which is for the moment the work is committed and its
+  PR is open, or given up. A worker that writes documents only releases its
+  ticket when it ends. Whether a skill changes code and whether the user works
+  in its session comes from the
+  [worker kinds](../copilot/skills/devenv-help/references/skills-registry.md#worker-kinds)
+  table.
+
+**Reports and waiting:**
+
+- A worker reports with `agent-report --state question | handback | user-present | done`.
+  Reports are numbered files; nothing is lost when the orchestrating session
+  reloads or its wait is interrupted.
+- `agent-wait` first returns the reports that are not handled yet. Then it
+  looks every few seconds, without a time limit, and returns when a report
+  arrives, or when a worker ended its turn or lost its process without one
+  (`no-report`), sits in a dialog nobody answers (`blocked`), counts as
+  working while its log no longer changes (`stalled`), or was left by the user
+  without a report (`user-left`). Silence counts once two looks in a row see it.
+- An event is returned again until it is handled: `--handled WORKER:N` for the
+  reports up to N, `--handled WORKER` for everything a wait has returned about
+  that worker. `agent-send`, `agent-open` and `agent-stop` mark the same as
+  handled themselves. A report that arrived after the last wait is never marked
+  that way; the next wait returns it, even for a worker that has been stopped.
+- When the CLI cannot be asked for its sessions, a worker's state is `unknown`
+  and nothing is concluded from it. After five failed looks in a row the wait
+  ends with exit 1.
+- The state a CLI reports is a hint. What a worker has to say is in its reports.
+
+**Messages:** `agent-send --relay TEXT` passes the user's own words on unchanged
+and the worker treats them as the user's answer; `--message TEXT` is the
+orchestrator speaking and is never an answer in the user's name. A message is
+refused while the worker is working or the user has its session open. A worker
+that has just reported gets up to a minute to end its turn first. After
+`agent-open` the worker is the user's until it reports anything but
+`user-present`; `--take-back` ends that earlier, when the user says so.
+
+**Stopping:** `agent-stop` leaves a worker alone (exit 3) while it is in the
+middle of a turn, the user has its session open, it asks a question in a dialog,
+or it is just being started, unless `--force` is given. A worker that has just
+reported gets up to a minute to end its turn first. `--release` also ends with exit 3 when a worker in
+another run still holds the ticket; nothing is released then.
+
+Only the orchestrating session steers workers: inside a worker, `agent-start`,
+`agent-wait`, `agent-send`, `agent-open` and `agent-stop` are refused.
+
+**Files:**
+
+| Path | Content |
+|---|---|
+| `.runtime/agents/<run>/workers/<worker>.json` | One record per worker: ticket, skill, kind, repo, CLI and its version, model, effort, session ID, and what the orchestrator has handled |
+| `.runtime/agents/<run>/reports/<worker>/NNN.md` | The worker's numbered reports |
+| `.runtime/config/agents.json` | Personal settings, all optional: `limit` (6), `cli` (`claude`, the only one supported), `model`, `effort` |
+
+`DEVENV_AGENTS_DIR` replaces `.runtime/agents`, for tests and trials. A worker's
+environment carries `DEVENV_AGENT_RUN` and `DEVENV_AGENT_WORKER`, and never the
+orchestrating session's own variables, `DEVENV_REPO` or `DEVENV_IN_TOOL`.
+
+**Claude Code specifics** (in the adapter, `tools/lib/domain/agents/claude-adapter.ts`):
+a worker is a `claude --bg` session in permission mode `auto`, started with the
+setting that keeps its edits in the repo itself and, for a worker that runs
+alone, without the question dialog. The next message stops the session and
+resumes it by its full ID with no other option, because anything else makes
+Claude Code start a copy. Claude Code must trust the repo folder; the first
+`claude` in that folder asks for it.
+
+**Live check:** `node tools/internal/agent-live-check.ts` runs the tools against
+the real Claude Code CLI, which the test suite replaces with a stand-in. It
+starts two throwaway workers on a small model and checks start, report, wait,
+a relayed answer under the same session, hand-over and stop, the worker's
+environment, and that a commit does not get through inside a worker. It costs
+a few short turns of the user's quota, so run it after a Claude Code update or
+a change to the adapter, not routinely. Claude Code starts background sessions
+only in a folder the user has trusted: the check's scratch repo keeps one path,
+`tmp/agent-live-check/repo`, so that trusting it once is enough, and `--repo DIR`
+uses another trusted repo instead. The check deletes its files (`env-seen.txt`,
+`guard-seen.txt`, `answer.txt`) there afterwards, so it refuses a `--repo` that
+has one of them or uncommitted files. A worker that follows its rules never tries
+the commit, so the check shows that none got through, not that the command
+guard is active inside the worker.
 
 ## Usage Notes
 

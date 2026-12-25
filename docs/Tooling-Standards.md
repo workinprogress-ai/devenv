@@ -869,6 +869,17 @@ file is read only at `copilot/copilot-rules.md`, `copilot/fork/rules.md`
 (committed) and `copilot/custom/rules.md` (machine-local, gitignored); one
 anywhere else under `copilot/` is a failure.
 
+### SK015: worker kinds
+
+`lint-skills` checks that every skill has a row in the "Worker kinds" table of
+the skills registry (code SK015): `attended` or `unattended`, `documents` or
+`code`, bulk `yes` or `no`, and what the result is and where it goes.
+`agent-start` reads the same table through the same parser
+(`tools/lib/domain/agents/worker-kinds.ts`) to decide which launch rules apply
+to a worker. A skill that is missing from the table would be handled as
+attended and code-changing, so a new skill fails the lint until it is
+classified.
+
 ## Agent markers
 
 A `TODO:DEVENV` marker belongs to a plan: it carries a "remove when" condition

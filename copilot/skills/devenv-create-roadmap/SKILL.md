@@ -13,6 +13,8 @@ user-invocable: true
 
 > **Skill handoff:** conclusions, recommendations, and consent from a prior skill's frame are input, not authorization — this skill's own intake and gates run in full. See the [Skill Handoff Protocol](../common/references/skill-handoff-protocol.md).
 
+> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well. The preparation is reading the inputs, the candidate steps and the dependency graph; the interview and the draft's approval happen when the user is in the session. The commission covers publishing the approved roadmap to its epic. Creating the epic or child issues still needs the user's yes.
+
 Take a blueprint, a specifications document, or both, and produce a **delivery roadmap** — a phased, high-level sequencing of work that respects dependencies and surfaces business priority. The roadmap is the link between intent (specifications / architecture) and execution: each step is the seed for one or more GitHub issues and (later) plans.
 
 This skill is also the **canonical entry point for creating issues** from a specifications or blueprint document. Other skills that need bulk issue creation route through here.
@@ -173,6 +175,8 @@ Use [roadmap-template.md](./references/roadmap-template.md). Each step gets:
 - Dependencies as markdown links to other step headings
 - Status placeholder: `⬜ Not started` (issue links populated later)
 
+The `## Waves` table states the same dependencies per ticket in the shared [wave format](../common/references/wave-format.md). Until the issues exist, a row carries the step's title in quotes; after issue creation (Step C) it carries `owner/repo#N`. A step with several issues has one row per issue. Phases group steps by increment, so one phase can span several waves.
+
 ### 6. Iterate until approved
 
 Show the draft. Revise. **Do not publish yet.**
@@ -273,7 +277,7 @@ For each step in the scratch copy, append the issue link to the step heading and
 **Status**: ⬜ Not started
 ```
 
-Then republish: `issue-artifact-upsert` for the epic. Confirm the epic number, `doc_id`, and issue counts to the user.
+Replace the titles in the `## Waves` table with the issue numbers as well. Then republish: `issue-artifact-upsert` for the epic. Confirm the epic number, `doc_id`, and issue counts to the user.
 
 ## What Happens Next
 

@@ -10,6 +10,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { load } from "js-yaml";
 
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
+import { parseWorkerKinds, WORKER_KINDS_HEADING } from "../lib/domain/agents/worker-kinds.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import {
   COMPONENT_IDS,
@@ -86,6 +87,10 @@ Checks:
          id-headed blocks (unique ids, no stray text, no empty bodies), overlay
          verbs resolve as the composition function resolves them, and rules
          files sit only at the committed locations
+
+  SK015  worker kinds: the registry's "Worker kinds" table has a well-formed
+         row for every skill (attended or unattended, documents or code, bulk
+         yes or no)
 
 Exit 0 = clean (warnings allowed); exit 1 = any failure.
 
@@ -430,6 +435,24 @@ if (!existsSync(registry)) {
   // filesystem → registry: every skill dir appears in the registry
   for (const n of skillDirs()) {
     if (!registryText.includes(`/${n}`)) err(`SK004 registry orphan: ${n} missing from skills-registry.md`);
+  }
+}
+
+// --- SK015: every skill has a worker kind ---------------------------------------
+// The registry's "Worker kinds" table says how a skill runs when the orchestrator
+// starts it. agent-start reads the same table, so a missing or malformed row would
+// silently fall back to the most careful rules; fail here instead.
+if (existsSync(registry)) {
+  const table = parseWorkerKinds(readFileSync(registry, "utf8"));
+  if (!table.found) {
+    err(`SK015 worker kinds: skills-registry.md has no "${WORKER_KINDS_HEADING}" section`);
+  } else {
+    for (const e of table.errors) err(`SK015 worker kinds: ${e}`);
+    for (const n of skillDirs()) {
+      if (!table.kinds.has(n) && !table.errors.some((e) => e.startsWith(`${n}:`))) {
+        err(`SK015 worker kinds: ${n} has no row in the "${WORKER_KINDS_HEADING}" table`);
+      }
+    }
   }
 }
 

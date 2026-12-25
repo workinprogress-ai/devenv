@@ -1,11 +1,13 @@
-# Session Coordination Registry (pair + delegate)
+# Session Coordination Registry
 
-Shared contract for the coordination file used by the two executor skills to stay aware of each other across concurrent sessions. One definition, two consumers:
+Shared contract for the coordination file used by the two executor skills to stay aware of each other across concurrent sessions, and for the recorded approval that lets an orchestrator start a delegate run. One definition:
 
 | Consumer | Reads at | Writes at |
 |---|---|---|
 | `/devenv-pair` | 0b resumption (every session start/compaction recovery), before check-before-touch | phase boundaries, AI handbacks, wrap-up, explicit "save state" |
 | `/devenv-delegate` | commissioning, phase boundaries (registry check), before check-before-touch | commissioning, phase boundaries, handbacks, mid-phase stops, final exit |
+| `/devenv-plan` | never | end of a planning session, or a session opened only for this, when the user approved an agenda: the [recorded approval](#recorded-approval-for-an-orchestrated-delegate-run) |
+| `/devenv-orchestrate` and `agent-start` | before a delegate worker starts: the recorded approval | only `/devenv-orchestrate`, and only the heading that withdraws an approval, when the user takes it back |
 
 Nothing else reads or writes this file. Bug-hunt, research, and every other skill are outside this contract by design.
 
@@ -107,12 +109,38 @@ Both executor skills cite this section for their foreign-writer triggers:
 - **The single-writer core is unchanged:** two commissioned *delegate* runs on one plan remain prohibited — colliding as-built ledgers are the collision the rule was built for. The registry softens delegate-vs-pair only, where pair's plan stewardship is sanctioned work, and pair-vs-pair via the same logic.
 - **No shadow ledger:** the registry records presence and local awareness. It never records progress. A delegate run's state remains entirely in the plan file; this file records only that the run exists, where it works, and what it wants a colleague to know.
 
+## Recorded approval for an orchestrated delegate run
+
+`/devenv-delegate` runs only an agenda the user approved. Normally the user approves it in the delegate session itself. An orchestrator starts delegate workers without the user in the session, so the approval is given earlier, at the end of the planning session, and recorded here.
+
+`/devenv-plan` writes its own section, with two lines and nothing else. An orchestrated `/devenv-delegate` run writes the same section when the user changes the agenda in its session.
+
+```markdown
+## plan — approved 2026-01-31T14:05Z
+
+agenda: 1 delegate | 2 supervised (per-task) | 3-4 unattended | 5 gate | sync: auto
+approval: <fingerprint> (plan-parse --approval)
+```
+
+- **The heading** is written exactly like this, with the current UTC time in this form. The two lines carry plain text without backticks. A section in another form is not an approval.
+- **`agenda:`** is the per-phase agenda in the form `/devenv-delegate` records, shown to the user in full and approved in the planning session. It covers every open phase of the plan. `sync: auto` or `sync: off` at the end says whether the run keeps the plan synced to its issue; without it, the sync is off.
+- **`approval:`** is the fingerprint that `plan-parse <plan> --approval --agenda '<line>'` prints. It covers the plan's `target_repos`, the numbers and titles of its phases, each phase's agenda entry, including what stands in parentheses, and the `sync:` segment. The planning session copies it; no model calculates it.
+
+Rules:
+
+- **Who reads it.** `agent-start` reads the last `plan — approved` section of the file, calculates the fingerprint again from the plan as it is now, and refuses to start a delegate worker when the two differ or no approval is in force. Only the last section counts: if it is incomplete or its heading is written differently, no approval is in force, whatever stands above it.
+- **Where it applies.** The worker's repo must be the plan's one target repo, and its ticket the plan's issue, in the same repo as the plan's `doc_id` names. A plan for several repos needs the user in a `/devenv-delegate` session. The delegate worker then records the agenda in its own section as usual, citing this approval.
+- **What ends it.** Another repo in `target_repos`; a phase added, removed, renamed or reordered; a different agenda entry for a phase, such as another mode, cadence or budget; another plan sync. The user then approves again: in a `/devenv-plan` session, which can do only that for a plan that exists, or in the session of the orchestrated delegate run. Ticks, notes and task edits do not end it. The user can also withdraw it: the session they tell, also the orchestrator, adds the heading `## plan — approval withdrawn 2026-01-31T15:20Z` below it.
+- **What it covers.** Exactly the delegate run of this plan under this agenda. It is not consent for any other skill, plan or action, and the exception to the [skill handoff protocol](./skill-handoff-protocol.md#recorded-approval-the-one-exception) is limited to it.
+- **Local and disposable.** The file never leaves the machine. If it is lost, or the run moves to another machine, the user approves again.
+- **What it does not prove.** The check shows that the approved scope is still the scope. It does not prove who wrote the line: a model could write it. It protects against mistakes, like the command guard, not against deliberate bypassing. A task rewritten inside an unchanged phase is not noticed; `/devenv-delegate`'s stop rules cover that.
+
 ## Migration rule
 
 The registry name is `session-state-*`. There is **no legacy scanning**: sessions never look for old `pairing-state-*` files, and no tool maps between the names. Existing files are orphans of the rename — they retire through `artifact-clean` when their plans close, exactly like any other finished-plan artifact. Do not add compatibility shims for the old name.
 
 ## Boundaries
 
-- **Scope fence:** pair + delegate only. No other skill reads, writes, or is described by this contract.
+- **Scope fence:** pair and delegate are the only sessions with a status and a history here. `/devenv-plan` writes one thing, the recorded approval, and the orchestrator and its tools read only that and the names of active sessions. The orchestrator writes only the heading that withdraws an approval. No other skill reads, writes, or is described by this contract.
 - **Local only:** the file lives in `.local-artifacts/`, is gitignored by convention, and is never upserted to issues or included in PRs.
 - **Relationship to the plan artifact:** independent. The plan may be published and synced; the coordination file never leaves the machine.

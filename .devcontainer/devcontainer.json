@@ -165,6 +165,13 @@
                     "${containerWorkspaceFolder}/.debug/**": true
                 },
                 "chat.tools.terminal.autoApprove": {
+                    "/^agent-list --help$/": true,
+                    "/^agent-open --help$/": true,
+                    "/^agent-report --help$/": true,
+                    "/^agent-send --help$/": true,
+                    "/^agent-start --help$/": true,
+                    "/^agent-stop --help$/": true,
+                    "/^agent-wait --help$/": true,
                     "/^artifact-clean --help$/": true,
                     "/^artifact-header --help$/": true,
                     "/^artifacts-list --help$/": true,
@@ -326,6 +333,8 @@
                     "/^tooling-create-script --help$/": true,
                     "/^tunnel-ports --help$/": true,
                     "/^workflow-signal --help$/": true,
+                    "agent-list": true,
+                    "agent-wait": true,
                     "artifacts-list": true,
                     "base64": true,
                     "basename": true,

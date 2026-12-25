@@ -525,7 +525,7 @@ commands:
   - name: next-id
     tier: read-only
     summary: "Resolve the next free numeric identifier."
-    note: resolve the next free numeric identifier (no file creation)
+    note: resolve the next free numeric identifier; with --reserve it creates the empty file it names, otherwise it writes nothing
   - name: markdown-plan-complete-ac
     tier: mutating
     summary: "Tick or untick acceptance-criteria checkboxes in a plan."
@@ -579,6 +579,39 @@ commands:
     summary: "Fire a workflow event for one or more issues."
     bare-call: mutating
     note: fire workflow event signals (project state writes)
+  # --- orchestrated workers (sessions of a coding CLI that one session starts and follows) ---
+  - name: agent-start
+    tier: mutating
+    summary: "Start a worker session for a ticket, after checking that it may start."
+    note: starts a background session of a coding CLI, which uses the user's quota; refuses a start that breaks the launch rules
+    read-only-forms: ["--dry-run"]
+  - name: agent-list
+    tier: read-only
+    summary: "List the workers of a run with their state."
+    note: worker records plus the live state their CLI reports
+  - name: agent-wait
+    tier: read-only
+    summary: "Wait until a worker of a run reports or falls silent."
+    note: long-running; returns unhandled reports and silent workers as JSON; --handled only marks them in the run folder
+  - name: agent-report
+    tier: mutating
+    summary: "Write a worker's report for its orchestrator."
+    note: called by a worker; writes a numbered report into the run folder
+  - name: agent-send
+    tier: mutating
+    summary: "Give a worker its next message."
+    note: continues the worker's session with a message that says who is speaking
+    read-only-forms: ["--dry-run"]
+  - name: agent-open
+    tier: mutating
+    summary: "Hand a worker's session to the user."
+    note: stops the worker's background process so that the user can open its session
+    read-only-forms: ["--dry-run"]
+  - name: agent-stop
+    tier: mutating
+    summary: "End workers of a run and release their tickets."
+    note: stops only sessions that the run's records name; the sessions stay on disk
+    read-only-forms: ["--dry-run"]
   # --- config / provider / policy / releases ---
   - name: config-read
     tier: read-only

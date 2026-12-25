@@ -9,6 +9,7 @@ artifact_type: plan
 artifact_scope: local-file
 issue_number: <N | none>
 planning_repo: <owner>/<planning-repo | none>
+target_repos: <owner>/<repo>[, <owner>/<repo>…]
 source_file: <workspace-relative file path>
 updated_at_utc: <ISO-8601>
 commit_alignment: <commit-aligned | commit-free>
@@ -377,6 +378,7 @@ phase as `[QUESTION] ...` bullets.
 - **Reference table** — prefer a "key files" table with a relevance column over a flat link list. Add a separate **Related links** sub-list for issues/docs/PRs.
 - **Upstream artifacts** — when a grooming/design/research/blueprint/roadmap artifact exists, include explicit links in the `Upstream artifacts` block.
 - **Planning-repo header key** — set `planning_repo: <owner>/<planning-repo>` in the `DEVENV_ARTIFACT_V1` header whenever this plan descends from a governed hierarchy (roadmap step, grooming attack-plan row, epic child): the planning repo is project-dependent and the header key is the durable back-link (see the [Artifact Identity Convention](../../_conventions.md#artifact-identity-convention)). Set `none` (or omit) for ungoverned standalone work.
+- **Target-repos header key** — set `target_repos:` to the repositories execution may write to, as a comma-separated list of `owner/repo`. It repeats the **Target repo** line in a form tools can read (see the [Artifact Identity Convention](../../_conventions.md#artifact-identity-convention)).
 - **Coordination context** — when this plan is one slice of a larger groomed issue attack plan, fill the coordination fields (parent grooming artifact, slice type, independent target statement).
 - **No Revision History section, no dated provenance annotations** — plans are living documents describing current state; revision history is never created. Superseded tasks and criteria are deleted clean (git holds what was there; a significant why is stated as current-state rationale in phase decisions or `## Appendix` — plans never produce ADRs). Never write "(revised <date>)", "(resolved <date>)", "(user direction, <date>)", or similar into decision/question/AC text — decisions are stated as what is now true; the grooming artifact holds decision lineage and the conversation holds who decided and when.
 - **Section heading case** — Title Case for `## Phase TOC`, `## Phases`, `## Reference Information`, etc.

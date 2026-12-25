@@ -25,11 +25,20 @@ A plain fork — a new session that inherits the whole conversation and has no a
 | Carries over | Never carries over |
 |---|---|
 | The user's own words and intent | The prior skill's conclusions as authorization |
-| Artifact references (plan, issue, PR, findings file, ledger) | Consent given in the prior frame |
+| Artifact references (plan, issue, PR, findings file, ledger) | Consent given in the prior frame (one exception, below) |
 | Owed obligations (for example [stop protocol](../../_conventions.md#stop-protocol-shared) stewardship) | Gates passed in the prior frame |
 | Facts read from live sources, with their sources | The prior skill's rules, permissions, and personality |
 
 A fact is something read from a file, tool output, or the tracker, stated with where it was read. A conclusion is a judgment about what to do ("this is a textbook delegate commission"). Conclusions are never handed over as arguments or as block content. Artifact contents are claims too: a findings file, a plan's recommendation, or a ledger is cited so the receiver can read it, and what it says is for the receiver to verify, never authorization. In-session the sender hands over only the user's own words and artifact references (see Sending side), and the transcript itself stays in the session, so the "never carries over" column is enforced by the receiving-side line, not by what the sender passes.
+
+### Recorded approval: the one exception
+
+Consent never carries over, with one narrow exception. An agenda that the user approved at the end of a planning session, recorded with its fingerprint in the session file, lets `/devenv-orchestrate` start exactly that delegate run later without the user in the session. The form, the check and its limits are defined under [recorded approval](./session-coordination.md#recorded-approval-for-an-orchestrated-delegate-run).
+
+- It covers one thing: `/devenv-delegate` running that plan under that agenda. `/devenv-delegate`'s own intake, stop rules and gates still run in full inside the worker.
+- `agent-start` checks it in code against the plan as it is now. Nothing is inferred: no approval on record, or a fingerprint that no longer matches, means no start.
+- It is not a pattern for other skills. A commit, a PR, a scope change or any other approval a skill asks of the user is still given in that skill's session.
+- The check detects change, not authorship. A model could write the approval line itself; the rule protects against mistakes, like the command guard.
 
 ## Sending side
 
@@ -127,7 +136,7 @@ A payload that is a file or a registry line (the escalation record, the park lin
 ## Anti-patterns
 
 - Passing a routing conclusion ("textbook delegate commission", "shaped for pairing") as an argument or block field.
-- Treating consent given under the previous skill as consent for the next one.
+- Treating consent given under the previous skill as consent for the next one. The recorded approval for an orchestrated delegate run is the only exception, and only as far as its fingerprint check goes.
 - Switching in-session without the frame-close line or the user's yes.
 - Continuing the previous skill's work after proposing the switch.
 - Emitting the new-session block as several fences, or with fence lines inside the copied content.

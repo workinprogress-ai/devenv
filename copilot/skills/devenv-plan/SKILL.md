@@ -13,6 +13,8 @@ user-invocable: true
 
 > **Skill handoff:** conclusions, recommendations, and consent from a prior skill's frame are input, not authorization — this skill's own intake and gates run in full. See the [Skill Handoff Protocol](../common/references/skill-handoff-protocol.md).
 
+> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well. The preparation is steps 1 to 3 and the first interview questions; the interview, the outline and every approval happen when the user is in the session. The commission covers posting the approved plan to its ticket (step 9), so do not ask for that again; the lint gate still applies. Make the offer of step 11 before you report `done`, even when the user seems finished: without a recorded approval the orchestrator cannot start the plan. Put the outcome (approved, declined, or not asked and why) in the report's result. Do not offer to delete the local file: the delegate run needs it.
+
 Produce a phased, committable plan that gives a human or another AI enough context to execute a user story or task collaboratively. The plan is human-first: goals and orientation first, phase guidance second, detailed task tracking third.
 
 ## When to Use
@@ -32,7 +34,7 @@ Do **not** use for:
 - Quick coding tasks where no plan file is desired
 - Small work to execute immediately under delegation — `/devenv-delegate`'s micro commission materializes the minimal ledger in one step; this lane's micro plan is for when the plan itself is the deliverable (persistence, later refinement, issue attachment)
 - Pure research / Q&A
-- Editing an existing plan (edit the file in place)
+- Editing an existing plan (edit the file in place). One exception: "approve the agenda of this plan" runs only [step 11](#11-offer-to-approve-the-agenda-now-when-phases-are-for-delegation) on the existing file and writes no new plan
 - Epic-scale work spanning multiple components — use [`/devenv-create-blueprint`](../devenv-create-blueprint/SKILL.md) + [`/devenv-create-roadmap`](../devenv-create-roadmap/SKILL.md) first; each roadmap step then gets its own plan
 
 If the primary upstream artifact is a design artifact (see [`/devenv-design`](../devenv-design/SKILL.md)) or research output and there is no grooming artifact yet, route through [`/devenv-groom`](../devenv-groom/SKILL.md) first (unless the user explicitly asks to bypass grooming).
@@ -387,6 +389,8 @@ Write the approved plan to `<target-repo>/.local-artifacts/<resolved-filename>.m
 
 Header stamping at write time: set `commit_alignment:` per the interview answer — `commit-aligned` (code default) or `commit-free`. A `commit-free` declaration records the user's explicit opt-out, the same pattern as `artifact_sync: off`; under `commit-free`, no `commit:` bullets appear anywhere in the plan.
 
+Stamp the header's `target_repos:` in every new plan: the same repositories as the **Target repo** line, as `owner/repo`, separated by commas. Tools read it, for example to check that an approved agenda still fits the plan.
+
 Stamp the **Target repo** line (template) from the interview answer: the single repo for a one-repo coding plan, or the declared repo set for a multi-repo plan that passed the cross-repo deviation gate or a mechanical objective — so the write surface is visible at the top of the plan, not buried in phase bodies.
 
 Revision policy: do not create, append, or normalize `## Revision History` in the plan. If an existing plan already contains that section, leave it unchanged unless the user explicitly asks to edit it.
@@ -414,7 +418,7 @@ issue-artifact-upsert --issue <N> --body-file <path-to-plan>
 The tool automatically extracts `doc_id` from the file header and creates or updates the comment accordingly.
 
 4. If upsert reports duplicate `doc_id` conflict, stop and ask the user which comment ID is canonical before continuing.
-5. **Offer to retire the local file** (y/n) — after publication the issue artifact is the sole source of truth; see the [issue-backed artifact edit protocol](../common/references/issue-backed-artifact-edit-protocol.md). Never auto-delete; if the user keeps it, note that `/devenv-open-pr` may offer cleanup at PR time but never requires it.
+5. **Offer to retire the local file** (y/n), after step 11, and not at all when an agenda was approved there, because the run needs the file — after publication the issue artifact is the sole source of truth; see the [issue-backed artifact edit protocol](../common/references/issue-backed-artifact-edit-protocol.md). Never auto-delete; if the user keeps it, note that `/devenv-open-pr` may offer cleanup at PR time but never requires it.
 
 Execution posture for this step:
 
@@ -446,6 +450,19 @@ Format:
 One passive line follows the table, with no offer: when a plan ends up executed in a different mode than the table recommends, a `/devenv-chat` guided tour of the result is available. Recommend, don't decide: state that the user picks the invocation (`/devenv-pair` for collaborative execution, `/devenv-delegate` for a commissioned run, `/devenv-operate` for live-environment phases) and may mix modes per phase. If every phase rates pair-worthy, say so and recommend starting with `/devenv-pair` rather than a mixed commission.
 
 If step 9's publish offer was never answered (the user moved straight to execution), re-surface it here in one line: an unpublished plan loses issue-artifact sync during execution; the offer is cheapest to settle now, before the run starts.
+
+### 11. Offer to approve the agenda now (when phases are for delegation)
+
+A delegate run needs an agenda the user approved. `/devenv-delegate` asks for it in its own session; an orchestrator starts that session without the user, so the approval has to exist before. Offer it once, when at least one phase is recommended for Delegation or Supervised: *"Approve the execution agenda now, so that an orchestrated run can start without asking you?"* (yes / no, decide when the run starts). On no, nothing changes. When the session was opened only for this approval, start here: read the plan (if there is no local copy, fetch it from its issue with `issue-artifact-get` into `.local-artifacts/` first), run `plan-parse --lint` on it, and skip the offer.
+
+On yes:
+
+1. Build the agenda per `/devenv-delegate`'s [agenda construction rules](../devenv-delegate/SKILL.md#6-confirm-and-start) and show the full table: phase, the plan's recommendation, mode, what happens at the boundary, and whether the plan stays synced to its issue. The user changes or approves it; an agenda that was not shown is not approved.
+2. Look for what would stop the run while nobody is there: open `[QUESTION]`s, `decision:` tasks, `owner: User` tasks and `guard:` marks. Settle the ones that can be settled now, and name the rest with the phase where the run will stop.
+3. Put the sync answer at the end of the agenda line as `sync: auto` or `sync: off`; it is part of the approval. Get the fingerprint with `plan-parse <plan> --approval --agenda '<agenda line>'`, and write the section `## plan — approved YYYY-MM-DDTHH:MMZ` (UTC, no spaces in the time) with its two lines, without backticks, at the end of the plan's session file, exactly as described under [recorded approval](../common/references/session-coordination.md#recorded-approval-for-an-orchestrated-delegate-run). Copy the fingerprint; never work it out yourself.
+4. Say what ends the approval: other target repos, a changed phase list, a changed agenda entry, or another plan sync. A plan that writes to several repos cannot run this way; say so instead of offering it.
+
+If the plan changes later in this session in one of those ways, ask again and write a new section. If the user takes the approval back, add the heading `## plan — approval withdrawn YYYY-MM-DDTHH:MMZ` below it.
 
 ## Phase Rules (summary)
 
@@ -546,6 +563,7 @@ Every phase in `## Phases` should include both human-facing guidance and a conde
 - Vague tasks ("Implement the feature") with no acceptance signal
 - Splitting task context into a separate catch-all section that forces readers to jump around
 - Skipping the repo-conventions scan
+- Recording an approved agenda the user was not shown in full, or did not approve in this session
 - Overwriting an existing `Plan-*.md` (always use a numbered suffix)
 - Auto-running `issue-update` without explicit user confirmation
 - Replacing a significant existing issue description without first preserving it in a comment titled `# Original Issue Description`

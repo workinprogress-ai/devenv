@@ -28,7 +28,7 @@ const SCRIPT_NAME = basename(process.argv[1] ?? "issue-artifact-doc-id.ts", ".ts
 const ARTIFACT_TYPES = [
   "spike", "research", "redesign", "design", "blueprint", "requirements",
   "specifications", "grooming", "roadmap", "plan", "implementation-plan",
-  "solution-proposal",
+  "solution-proposal", "run-sheet",
 ] as const;
 
 function showUsage(): never {

@@ -30,6 +30,12 @@ describe("issue-artifact-doc-id", () => {
     expect(r.stdout.trim()).toBe("dv1:org/repo:issue-91:plan:plan-issue-91-001");
   });
 
+  it("accepts run-sheet, the published schedule of an orchestrated run", () => {
+    const r = runTool(["--issue", "110", "--artifact-type", "run-sheet", "--slug", "Run sheet first wave", "--repo", "org/repo"]);
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim()).toBe("dv1:org/repo:issue-110:run-sheet:run-sheet-first-wave");
+  });
+
   it("output matches the plan-parse lint regex shape", () => {
     const r = runTool(["--issue", "91", "--artifact-type", "plan", "--slug", "Plan-issue-91-001", "--repo", "workinprogress-ai/lib.cs.backing.document-data"]);
     expect(r.status).toBe(0);

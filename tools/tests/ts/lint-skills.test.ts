@@ -26,6 +26,11 @@ function withHandoff(content: string): string {
   return `${content.slice(0, at)}${FEEDBACK_LINE}\n\n${HANDOFF_LINE}\n\n${content.slice(at)}`;
 }
 
+const REGISTRY_ROWS = "| `/devenv-alpha` | x | x | x |\n| `/devenv-beta` | x | x | x |\n| `/devenv-help` | x | x | x |\n";
+const WORKER_KINDS =
+  "\n## Worker kinds\n\n| Skill | User | Changes | Bulk | Result |\n| --- | --- | --- | --- | --- |\n" +
+  "| `/devenv-alpha` | attended | documents | yes | x |\n| `/devenv-beta` | unattended | code | yes | x |\n| `/devenv-help` | attended | documents | no | x |\n";
+
 function runLint(env: Record<string, string> = {}): { status: number; out: string } {
   const r = spawnSync("node", [SCRIPT, workDir], {
     encoding: "utf8",
@@ -83,7 +88,7 @@ beforeEach(() => {
   );
   write(
     "devenv-help/references/skills-registry.md",
-    "| `/devenv-alpha` | x | x | x |\n| `/devenv-beta` | x | x | x |\n| `/devenv-help` | x | x | x |\n",
+    REGISTRY_ROWS + WORKER_KINDS,
   );
   // The catalog is a pointer (no skill names); docs/Skills.md (reached through
   // the shared symlink) is the canonical full listing the lint checks.
@@ -98,6 +103,35 @@ afterEach(() => rmSync(workDir, { recursive: true, force: true }));
 describe("lint-skills", () => {
   it("golden tree passes", () => {
     expect(runLint().status).toBe(0);
+  });
+
+  it("SK015: a registry without the Worker kinds section fails", () => {
+    write("devenv-help/references/skills-registry.md", REGISTRY_ROWS);
+    const r = runLint();
+    expect(r.status).toBe(1);
+    expect(r.out).toContain('SK015 worker kinds: skills-registry.md has no "## Worker kinds" section');
+  });
+
+  it("SK015: a skill without a worker-kind row fails", () => {
+    write("devenv-help/references/skills-registry.md", REGISTRY_ROWS + WORKER_KINDS.replace(/\| `\/devenv-beta` \| unattended[^\n]*\n/, ""));
+    const r = runLint();
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("SK015 worker kinds: devenv-beta has no row");
+  });
+
+  it("SK015: an unknown value fails once, naming the skill and the value", () => {
+    write("devenv-help/references/skills-registry.md", REGISTRY_ROWS + WORKER_KINDS.replace("| unattended | code |", "| alone | code |"));
+    const r = runLint();
+    expect(r.status).toBe(1);
+    expect(r.out).toContain('SK015 worker kinds: devenv-beta: user is "alone"');
+    expect(r.out).not.toContain("devenv-beta has no row");
+  });
+
+  it("SK015: a worker-kind row for a skill that does not exist fails", () => {
+    write("devenv-help/references/skills-registry.md", REGISTRY_ROWS + WORKER_KINDS + "| `/devenv-gone` | attended | code | yes | x |\n");
+    const r = runLint();
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("/devenv-gone has no copilot/skills/devenv-gone directory");
   });
 
   it("SK004: a skill missing from docs/Skills.md fails", () => {
@@ -184,7 +218,7 @@ describe("lint-skills", () => {
     );
     write(
       "devenv-help/references/skills-registry.md",
-      '| `/devenv-alpha` | x | "let\'s alpha" | y |\n| `/devenv-beta` | x | x | x |\n| `/devenv-help` | x | x | x |\n',
+      '| `/devenv-alpha` | x | "let\'s alpha" | y |\n| `/devenv-beta` | x | x | x |\n| `/devenv-help` | x | x | x |\n' + WORKER_KINDS,
     );
     write(
       "_shared/docs/Skills.md",
@@ -544,7 +578,7 @@ describe("lint-skills", () => {
   it("devenv-load is exempt from the receiving-side handoff line", () => {
     write(
       "devenv-help/references/skills-registry.md",
-      "| `/devenv-alpha` | x | x | x |\n| `/devenv-beta` | x | x | x |\n| `/devenv-help` | x | x | x |\n| `/devenv-load` | x | x | x |\n",
+      "| `/devenv-alpha` | x | x | x |\n| `/devenv-beta` | x | x | x |\n| `/devenv-help` | x | x | x |\n| `/devenv-load` | x | x | x |\n" + WORKER_KINDS + "| `/devenv-load` | attended | documents | no | x |\n",
     );
     write("_shared/docs/Skills.md", "devenv-alpha devenv-beta devenv-help devenv-load\n");
     write(
@@ -558,7 +592,7 @@ describe("lint-skills", () => {
   it("the load exemption is by name only: another skill without the line still fails", () => {
     write(
       "devenv-help/references/skills-registry.md",
-      "| `/devenv-alpha` | x | x | x |\n| `/devenv-beta` | x | x | x |\n| `/devenv-help` | x | x | x |\n| `/devenv-load` | x | x | x |\n",
+      "| `/devenv-alpha` | x | x | x |\n| `/devenv-beta` | x | x | x |\n| `/devenv-help` | x | x | x |\n| `/devenv-load` | x | x | x |\n" + WORKER_KINDS + "| `/devenv-load` | attended | documents | no | x |\n",
     );
     write("_shared/docs/Skills.md", "devenv-alpha devenv-beta devenv-help devenv-load\n");
     write(

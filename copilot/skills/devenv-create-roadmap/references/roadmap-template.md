@@ -46,6 +46,18 @@ capability-slice, or hybrid. Include the rationale.>
 
 ---
 
+## Waves
+
+The order of the tickets. A ticket may start once everything it depends on is cleared.
+
+| Wave | Ticket | Depends on |
+|---|---|---|
+| 1 | "Extend inventory with reservation API" | |
+| 2 | "Add reservation events" | "Extend inventory with reservation API" |
+| 3 | "Build fulfillment orchestrator" | "Extend inventory with reservation API", "Add reservation events" |
+
+---
+
 ## Phases
 
 ### PHASE-01: <Phase Name>

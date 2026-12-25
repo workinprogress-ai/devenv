@@ -51,7 +51,8 @@ What are you trying to do?
 │   ├─ High-impact work (any size)      →  /devenv-pair
 │   ├─ Mechanical, task-by-task collaboration →  /devenv-pair
 │   ├─ Long supervised run while pairing in another chat →  /devenv-delegate
-│   └─ Long mechanical run, commissioned autonomous execution →  /devenv-delegate
+│   ├─ Long mechanical run, commissioned autonomous execution →  /devenv-delegate
+│   └─ Several tickets in parallel sessions, run from one place (preview) →  /devenv-orchestrate
 │
 ├─ ⚙️ Operate live environments
 │   ├─ Diagnose an environment failure ("why is X not responding")  →  /devenv-operate
@@ -117,7 +118,7 @@ Conducts a three-phase architectural interview (context → architecture → con
 
 > **Before any significant work begins.**
 
-Interviews the user, scans repo conventions, drafts phased atomic tasks, and writes a `Plan-*.md` under the repo's `.local-artifacts/` folder (the gitignored home for local working markdown). Works for any multi-step objective — code (the default), docs overhauls, mechanical file work, runbooks, mixed work — via a **plan-declared verification approach** (code plans keep the full test/coverage gates verbatim; non-code plans declare deterministic, observable checks). The plan is a current-state execution artifact that follows the engineer's real work rather than a contract the engineer must obey. Offers to push the plan into the associated issue. For significantly complex code work, offers a plan-encoded **Review** phase — a dedicated phase before Cleanup where `/devenv-review` folds approved findings back into the plan, cycling to convergence. A **micro-plan lane** covers standalone small deliverables: one phase, ≤1 atomic AC, condensed steps — for when the plan itself is the deliverable; small work to execute immediately goes to `/devenv-delegate`'s one-step micro commission instead. Accepts a **recipe** document (pasted, file path, or prose pointer) as plan input — the recipe determines the objective and supplies or informs most steps, the interview runs only where the recipe leaves ambiguity, and the planner's gates are unchanged. The gateway to all build-phase skills.
+Interviews the user, scans repo conventions, drafts phased atomic tasks, and writes a `Plan-*.md` under the repo's `.local-artifacts/` folder (the gitignored home for local working markdown). Works for any multi-step objective — code (the default), docs overhauls, mechanical file work, runbooks, mixed work — via a **plan-declared verification approach** (code plans keep the full test/coverage gates verbatim; non-code plans declare deterministic, observable checks). The plan is a current-state execution artifact that follows the engineer's real work rather than a contract the engineer must obey. Offers to push the plan into the associated issue. For significantly complex code work, offers a plan-encoded **Review** phase — a dedicated phase before Cleanup where `/devenv-review` folds approved findings back into the plan, cycling to convergence. A **micro-plan lane** covers standalone small deliverables: one phase, ≤1 atomic AC, condensed steps — for when the plan itself is the deliverable; small work to execute immediately goes to `/devenv-delegate`'s one-step micro commission instead. Accepts a **recipe** document (pasted, file path, or prose pointer) as plan input — the recipe determines the objective and supplies or informs most steps, the interview runs only where the recipe leaves ambiguity, and the planner's gates are unchanged. When phases are meant for delegation, it offers to approve the execution agenda at the end, so that an orchestrated run can start without you. The gateway to all build-phase skills.
 
 **Use for:** planning a user story, breaking down an issue, writing up work before starting — coding or non-coding multi-step objectives alike — plus "micro plan" / "simple plan" for small standalone deliverables  
 **Don't use for:** pure research (→ `/devenv-research`), editing an existing plan (→ `/devenv-refine-plan`)  
@@ -143,7 +144,7 @@ Question-shaped prompts default to discussion/analysis mode; implementation star
 
 > **Commissioned autonomous run for mechanical work, with user review and ownership.**
 
-Analyzes a plan, proposes work-session groupings, implements phase-by-phase, keeps the user engaged with brief pings and inline concern surfacing, and stops on explicit decision gates before any mutating action resumes. Commissioning builds a **per-phase execution agenda** (delegate / gate / supervised / pair / unattended per phase) from the plan's recommendations or your direction, shown for approval before the run; hand-backs offer agenda-adaptive interview options, always including "stop and discuss". Ends each session with a summary including review hotspots, and every handback carries a **Not checked:** line; implementation follows the same change-discipline rules as `/devenv-pair`. Entered only by explicit `/devenv-delegate` invocation — the explicit act of commissioning an autonomous run — never by drifting out of a pair-programming session. Accepts a bare issue by materializing a small plan first (issue intake gate). Supervised mode composes with pairing: the run parks at each hand-back while you drive `/devenv-pair` in another session, and the session coordination registry keeps the two sessions out of each other's way (see [Workflow](Workflow.md#running-a-supervised-delegation-alongside-a-pair-session)).
+Analyzes a plan, proposes work-session groupings, implements phase-by-phase, keeps the user engaged with brief pings and inline concern surfacing, and stops on explicit decision gates before any mutating action resumes. Commissioning builds a **per-phase execution agenda** (delegate / gate / supervised / pair / unattended per phase) from the plan's recommendations or your direction, shown for approval before the run; hand-backs offer agenda-adaptive interview options, always including "stop and discuss". Ends each session with a summary including review hotspots, and every handback carries a **Not checked:** line; implementation follows the same change-discipline rules as `/devenv-pair`. Entered only by explicit `/devenv-delegate` invocation — the explicit act of commissioning an autonomous run — never by drifting out of a pair-programming session. Accepts a bare issue by materializing a small plan first (issue intake gate). Supervised mode composes with pairing: the run parks at each hand-back while you drive `/devenv-pair` in another session, and the session coordination registry keeps the two sessions out of each other's way (see [Workflow](Workflow.md#running-a-supervised-delegation-alongside-a-pair-session)). A session that an orchestrator starts takes its agenda from the approval recorded at the end of `/devenv-plan`, and reports its stops instead of asking.
 
 **Unattended mode** commissions you as absent for a declared stretch (a phase, a range, or the whole plan): the run self-makes reversible pre-merge decisions — including review-finding fixes — records each one, and surfaces them all at a mandatory hand-back for veto; hard stops (plan-intent ambiguity, hack code, user-owned tasks, true blockers) still fire. The stretch may carry a time budget — the run hands back at the first checkpoint after the budget is spent. The supervision ladder runs supervised → delegate → unattended: present per task, present at boundaries, absent for the declared stretch.
 
@@ -236,6 +237,19 @@ The inverse of `/devenv-delegate` — this skill provides review assistance for 
 
 ---
 
+### `/devenv-orchestrate`
+
+> **Preview: run several agent sessions in parallel from one session.**
+
+Checks that a set of tickets is ready, agrees a schedule (the run-sheet) with you, and starts one background session per ticket, up to a limit. Each session, called a worker, follows one skill: groom, create, refine or update a roadmap, plan, delegate, pair, commit, or open a PR. Other skills cannot run as workers in the preview. The orchestrator shows what needs you, passes your answers on word for word, checks results, and starts the next ticket when one finishes. You can open any worker and continue in it yourself. Every use starts with a preview notice and waits for your yes. Only Claude Code workers are supported at present.
+
+**Use for:** grooming or planning a wave of tickets, executing several approved plans, taking a ticket from plan to PR in background sessions, resuming or taking over a run.  
+**Don't use for:** one ticket you work on directly (use that skill), executing one plan (→ `/devenv-delegate`), splitting work into tickets (→ `/devenv-groom`), board status (→ `/devenv-board`)  
+**Tool deps:** the seven [`agent-*` tools](Additional-Tooling.md#orchestrated-workers), `issue-artifact-*`, `plan-parse`, `pr-get`, `release-list`  
+**How a run goes:** see [Workflow](Workflow.md#running-several-tickets-from-one-session-preview)
+
+---
+
 ### `/devenv-board`
 
 > **On-demand project management for the issue landscape — project members and unprojected tickets alike.**
@@ -272,6 +286,7 @@ Answers status/composition/progress questions (board status, epic rollups via th
 |---|---|---|
 | `/devenv-pair` | Collaborative build with bounded autonomy span — the engineer stays in control and reviews every task or small chunk; the AI keeps the plan aligned to actual work as scope/questions emerge; question-shaped prompts default to analysis until explicit implementation direction. Triggers: "pair program", "let's pair on this", "pair with me", "work on this issue with me", "implement this together", "let's tackle this plan together", "work through this plan", "just do it"; NOT-FOR: "do this for me" (mechanical scope → `/devenv-delegate`) | Issue # or plan path |
 | `/devenv-delegate` | Commissioned autonomous build run — entered only by explicit invocation; assistant-led execution with user review and ownership, phase by phase, while keeping the plan aligned to actual work. Per-phase agenda includes `unattended` (user absent for a declared stretch; reversible pre-merge decisions self-made, surfaced at the mandatory hand-back). Triggers: "delegate this to you", "you take this", "run with this", "implement this plan", "work through this plan", "do this for me", "stop and discuss", "run it unattended" | Issue # or plan path |
+| `/devenv-orchestrate` | Preview: one session that runs many — readiness check, run-sheet, one background worker per ticket up to a limit, questions and answers relayed; never does a ticket's work itself. Triggers: "orchestrate this", "orchestrate these tickets", "groom/plan these tickets in parallel", "run this wave", "start workers for", "resume the run-sheet", "take over the run", "what are my workers doing" | Tickets, a wave, or a run-sheet to resume |
 | `/devenv-document` | Bootstrap or refresh the repo docs family (Architecture_and_implementation + Usage_guide) and the thin AGENTS.md dispatcher; deep investigations keep the Q-NNN machinery. Triggers: "document this repo", "bootstrap docs for", "create the docs family", "add an AGENTS.md", "refresh the docs", "write up how this works" | Repo path, component name, or description |
 | `/devenv-load` | Read-only session warm-up — `skill-orient` census, marker discovery, conventions and a bounded layout skim so the next skill starts warm; nothing is written. Triggers: "load this repo", "load context", "orient on this codebase", "warm up for work on X" | Optional area or path to target |
 | `/devenv-chat` | Conversational fact-finding with source code, markdown-first repos, or a GitHub issue — the repo talks back; also guided tours — a diff, plan, PR, commits, findings, delegated work, or a use case walked stop by stop with a coverage ledger. Triggers: "chat with this code", "explain this repo", "how does X work", "walk me through the architecture", "what does this codebase do", "help me think through how to…", "what about issue #123", "tour", "guide me through", "show me around", "help me review this carefully" | Repo path(s), issue #, or nothing for current workspace |
@@ -467,6 +482,7 @@ Component design changed
 | `/devenv-design` vs `/devenv-research` | /devenv-design narrows options by reasoning. Research answers feasibility questions that require running code. |
 | `/devenv-design` vs `/devenv-create-blueprint` | /devenv-design is exploratory and focused — picks between approaches. Blueprint is formal and broad — decomposes a chosen approach into domains, services, events, components. /devenv-design typically *precedes* a blueprint, or is invoked *after* one to settle a specific question. |
 | `/devenv-design` vs `/devenv-plan` | Use /devenv-design when the approach is still unclear or one bounded blocker needs deeper option-weighing. Use /devenv-plan when the approach is already chosen and you need executable tasks. |
+| `/devenv-orchestrate` vs `/devenv-delegate` | Many sessions vs one run. /devenv-orchestrate starts and follows workers for several tickets and does none of the work; /devenv-delegate executes one plan, in your session or as one of those workers. |
 | `/devenv-board` vs `/devenv-update-roadmap` | Board truth vs roadmap sync. /devenv-board **answers and corrects** issue/board state (writes only on explicit instruction or consented batch); update-roadmap **syncs** roadmap step status from issues and republishes the artifact. |
 | `/devenv-board` vs `/devenv-refine-plan` | Board vs plan. /devenv-board surfaces drift with both readings (and can correct board state on instruction); refine-plan is where the plan gets fixed. |
 
@@ -579,6 +595,7 @@ what you want, and the skill's interview will fill in the gaps.
 /devenv-delegate .local-artifacts/Plan-issue-42-001.md
 /devenv-delegate 42
 /devenv-delegate .local-artifacts/Plan-issue-42-001.md phases 3-5
+/devenv-orchestrate plan the first wave of epic 7     (preview; several sessions in parallel)
 ```
 
 ### 5. Keep artifacts current while building

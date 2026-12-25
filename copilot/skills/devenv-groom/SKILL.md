@@ -13,6 +13,8 @@ user-invocable: true
 
 > **Skill handoff:** conclusions, recommendations, and consent from a prior skill's frame are input, not authorization — this skill's own intake and gates run in full. See the [Skill Handoff Protocol](../common/references/skill-handoff-protocol.md).
 
+> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well. The preparation is Phase 0, the reading of the ticket, and the classification with its first questions; the interviews start when the user is in the session. The commission covers posting the grooming document to its ticket once the user has approved it, so do not ask for that again. Creating tickets still needs the user's yes.
+
 Use this as the default intake for **component-level architecture and design direction** when the right next step is not obvious.
 
 `/devenv-groom` standardizes how we choose among the remaining design paths.
@@ -181,6 +183,8 @@ When grooming is active, propose a deliverable issue attack plan in issue-sized 
 - **Type follows placement.** A row placed under an existing **Feature or Bug** parent is a **Task** — Features and Bugs are user-visible deliverables; Tasks are required work users don't see, and a nested Feature under a Feature claims deliverable status the parent already carries. Feature/Fix rows are legitimate only as top-level rows or rows under an Epic. When proposing types, name the parent's type first; if the parent's type is unknown, resolve it before proposing types rather than drafting per-row and reconciling later.
 - Split by repo/component and independent production deliverability.
 - Avoid bundles that require multiple repos to be completed before anything can ship.
+
+**Waves.** When the attack plan has more than one row, add the order of the issues as a table in the shared [wave format](../common/references/wave-format.md): which issues can go first and which wait for others. Use titles in quotes until the issues exist, and replace them with the numbers afterwards. Aim for one issue, one repo, one plan and one release per row.
 
 Placement guidance:
 
@@ -478,6 +482,13 @@ Suggested issue attack plan:
  Size: <S|M|L>
  Independent production target: yes/no
  Planned plan issue/artifact: TBD (or #<issue-number> after creation)
+
+Waves:
+
+| Wave | Ticket | Depends on |
+| --- | --- | --- |
+| 1 | "<title 1>" | |
+| 2 | "<title 2>" | "<title 1>" |
 ```
 
 **Per-decision facilitation** (one at a time):

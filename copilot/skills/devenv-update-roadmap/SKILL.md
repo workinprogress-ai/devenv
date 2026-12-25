@@ -13,6 +13,8 @@ user-invocable: true
 
 > **Skill handoff:** conclusions, recommendations, and consent from a prior skill's frame are input, not authorization — this skill's own intake and gates run in full. See the [Skill Handoff Protocol](../common/references/skill-handoff-protocol.md).
 
+> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well. The preparation is reading the roadmap and the state of its issues, and computing the changes; they are applied when the user has approved them in the session. The commission covers republishing the approved roadmap. The epic's body and new issues still need the user's yes.
+
 Reconcile a roadmap artifact with reality: read every linked issue and PR, recompute each step's status, update the epic task list, and republish the artifact. Optionally create issues for steps that don't have them yet.
 
 This skill keeps the roadmap a *current state of the work* document, not just a planning artifact. Roadmaps are issue artifacts (doc_id-addressed comments on their parent epic) — no local file is kept. Pull/edit/republish mechanics follow the shared [issue-backed artifact edit protocol](../common/references/issue-backed-artifact-edit-protocol.md).
@@ -137,7 +139,7 @@ After computing both diffs (status changes + missing issues), surface them to th
 
 On approval, update the **Status** line of each affected step in the scratch copy — no revision-history entry; the issue comment's edit history records when the sync happened.
 
-Also update the parent epic body: re-run `issue-update` on the epic with the regenerated task list, where `[ ]` becomes `[x]` for completed steps. Show the diff before applying. Then republish the roadmap artifact: `issue-artifact-upsert` for the epic. Before each republish, verify the working copy: all `### STEP-NN` headers present, step count unchanged from the published version, and anchor links resolve. When the roadmap uses a single tracking issue with an embedded checkbox ticker instead of an epic + child issues, the ticker body is the surface this step updates — artifact and ticker change in one pass.
+Also update the parent epic body: re-run `issue-update` on the epic with the regenerated task list, where `[ ]` becomes `[x]` for completed steps. Show the diff before applying. Then republish the roadmap artifact: `issue-artifact-upsert` for the epic. If the roadmap has a `## Waves` table, replace a step's title in it with the issue number once the issue exists; add the table only when the user asks for it. Before each republish, verify the working copy: all `### STEP-NN` headers present, step count unchanged from the published version, and anchor links resolve. When the roadmap uses a single tracking issue with an embedded checkbox ticker instead of an epic + child issues, the ticker body is the surface this step updates — artifact and ticker change in one pass.
 
 ### 6. (Optional) Create missing issues
 

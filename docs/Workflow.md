@@ -279,6 +279,19 @@ What keeps it safe:
 - **Same plan, related territories.** The sanctioned shape is both sessions relating to the same plan with clear territory separation — the delegate executes its phase list while the pair session works a deferred or later task. Two *delegate* runs on one plan are prohibited outright; pair + delegate on one plan is the sanctioned mixed shape, and the registry is what makes it legible to both sides.
 - **Follow each handback through.** The attention advice above applies doubly here: drain the delegate's hand-back before diving deep into pair work, or you accumulate half-answered parks.
 
+### Running several tickets from one session (preview)
+
+`/devenv-orchestrate` takes the opening of sessions and the watching of them off you. The decisions stay with you.
+
+1. **Prepare.** `/devenv-groom` and `/devenv-create-roadmap` write a wave table: which tickets can go at the same time, and what each one waits for. Without one, the orchestrator proposes it.
+2. **Agree the run-sheet.** You see every ticket with its skill, kind, model and effort, change what you like, and say yes. It is kept on the root ticket.
+3. **Answer.** Workers run in the background and report. Quick questions are answered in the orchestrating session. For discussions, and for approving a plan, a commit or a PR draft, you open the worker's own session.
+4. **Land the work.** Only one worker at a time changes code in a repo, and the repo stays with its ticket until the PR is open. Commit finished work early: it lets the next ticket start. Branches and pushing stay with you: push before the PR, and switch to a new branch before the next ticket's code.
+
+An unattended worker executes only a plan whose agenda you approved, at the end of `/devenv-plan` or in a later session on that plan. The approval ends when the plan's repos, its list of phases or the agenda change. Editing a task does not end it, so ask for a new approval, or withdraw the old one, if you rewrite what a phase does.
+
+**One session, one concern still holds:** each worker has one ticket, and the orchestrating session does no ticket work itself. More workers do not give you more attention. If questions pile up, lower the limit rather than answering faster.
+
 ### Unattended runs and walk-through reviews
 
 **Unattended mode** is the clock-shaped background option: when you will genuinely be away — overnight, a long stretch of focused other work — commission the delegated run `unattended` for a declared stretch (phases 2–4, the whole plan). The run makes reversible pre-merge decisions itself (including review-finding fixes), records each one, and stops only for the hard triggers (plan-intent ambiguity, hack code, user-owned tasks, true blockers). The stretch's end is a mandatory hand-back that surfaces every self-made decision for your veto — and the stretch may carry a **time budget** ("give it two hours"), in which case the run hands back at the first checkpoint after the budget is spent. It is commissioned exactly like any other agenda mode — never inferred from your silence — and it never softens the gates of the run's other phases.
@@ -845,7 +858,7 @@ Grooming documents and plans are not in this tier — grooming keeps its own rev
 
 **Roadmaps are optional coordination documents, hosted as issue artifacts.** A roadmap is added only when a larger effort needs delivery coordination across multiple components — usually associated with an epic — and lives as a doc_id-addressed artifact comment on that parent epic in the planning repo (same pattern as plan artifacts); no long-lived local copy is kept and nothing is committed. When one exists it is a **change-bound artifact**: maintained while the change is in flight (structural edits via `/devenv-refine-roadmap`, status sync via `/devenv-update-roadmap`), and done when the change ships and the parent epic closes — unlike specifications, which are perpetual living documents. The roadmap is downstream of the specifications and blueprint, and upstream of grooming: it receives changes arriving from upstream (spec/blueprint refinement) or pushed back from downstream (execution discoveries), but it is never itself an entry point for changes — changes enter through the refine skills and the upstream-impact queue.
 
-Ephemeral markdown (bug descriptions to paste into an issue, feature requests for a backing library, scratch summaries that exist only for immediate use) is **not** a workflow artifact. Write it to `.local-artifacts/tmpN.md` in the active repo (incrementing `N`, next free number; never assume an existing tmp file's contents). `.local-artifacts/` is the gitignored standard folder for all local, never-committed markdown — ephemeral scratch, session memory, and working copies of issue-published artifacts. These files are expected to be deleted quickly and carry no artifact metadata.
+Ephemeral markdown (bug descriptions to paste into an issue, feature requests for a backing library, scratch summaries that exist only for immediate use) is **not** a workflow artifact. Write it to `.local-artifacts/tmpN.md` in the active repo (incrementing `N`, next free number; never assume an existing tmp file's contents). A session that works on one ticket next to others in the same repo names it `tmp-<ticket number>-N.md`, so the files stay apart. `.local-artifacts/` is the gitignored standard folder for all local, never-committed markdown — ephemeral scratch, session memory, and working copies of issue-published artifacts. These files are expected to be deleted quickly and carry no artifact metadata.
 
 ## How to use this guide with the tooling
 

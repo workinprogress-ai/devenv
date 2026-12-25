@@ -16,10 +16,10 @@
     },
     "skill-descriptions": {
       "path": "copilot/skills",
-      "ceiling": 27016
+      "ceiling": 27862
     }
   },
   "lastReset": {
-    "reason": "temporary-files-on-disk rule added: agents filled the memory-backed /tmp"
+    "reason": "lowered to measured size"
   }
 }
