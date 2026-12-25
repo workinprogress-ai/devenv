@@ -15,7 +15,8 @@
 # Steps 1 to 4 use bash alone and start no process, because every call of a common program pays for them.
 #
 # -p keeps bash from running BASH_ENV or taking functions from the environment, and passes the
-# environment to the real program as it came in.
+# environment to the real program as it came in, with one addition, DEVENV_STAND_IN (see find_program). The
+# exception is an exported variable that bash itself manages, such as SHELLOPTS, IFS or RANDOM.
 
 # Every global here starts with stand_in_. A plain name such as "name" may be an exported variable of the
 # caller, and assigning to it would change what the real program receives.
@@ -23,25 +24,42 @@ readonly stand_in_check_refused=77 # stand-in-check.ts exits with this, and only
 readonly stand_in_refused=126      # what the caller sees: the program was found and not run
 readonly stand_in_not_found=127
 
-stand_in_name=${0##*/}
-stand_in_folder=.
-[[ $0 == */* ]] && stand_in_folder=${0%/*}
+# The link this was started as. A link to it in some other folder, which may have another name, is followed
+# back to tools/stand-ins/, where the name says which program is meant.
+stand_in_link=$0
+[[ $0 == */* ]] || stand_in_link=./$0
+if [[ ${stand_in_link%/*} != */stand-ins ]]; then
+  while stand_in_next=$(command -p readlink "$stand_in_link") && [[ $stand_in_next != */guard/stand-in.sh ]]; do
+    [[ $stand_in_next == /* ]] || stand_in_next=${stand_in_link%/*}/$stand_in_next
+    stand_in_link=$stand_in_next
+  done
+fi
+stand_in_name=${stand_in_link##*/}
+stand_in_folder=${stand_in_link%/*}
 
 # A program that can be started and is not itself a stand-in, of this workspace or of another one.
 is_real() { [[ -f $1 && -x $1 && ! $1 -ef $0 && $1 != */stand-ins/* ]]; }
 
-# These set `stand_in_found` to the real program, or fail.
+# These set `stand_in_found` to a real program, or fail.
 
 # The first one on PATH after this stand-in's folder, which is the one the shell would have started
-# without it. Never one before the folder: that is a wrapper which has just started this stand-in, and the
-# two would call each other forever.
+# without it; with a second argument, the first one after the last place of that program's folder. Never one
+# before the folder: that is a wrapper which has just started this stand-in, and the two would call each
+# other forever.
 find_on_path() {
-  local dir passed='' IFS=:
+  local dir after='' last=${2%/*} IFS=:
   stand_in_found=
   set -f
   for dir in $PATH; do
-    [[ -z $passed ]] && { [[ ${dir:-.} -ef $stand_in_folder ]] && passed=1; continue; }
-    is_real "${dir:-.}/$1" && stand_in_found=${dir:-.}/$1 && break
+    dir=${dir:-.}
+    if [[ -z $after ]]; then
+      [[ $dir -ef $stand_in_folder ]] && after=1
+    elif [[ -n $last && $dir -ef $last ]]; then
+      stand_in_found=
+    elif [[ -z $stand_in_found ]] && is_real "$dir/$1"; then
+      stand_in_found=$dir/$1
+      [[ -n $last ]] || break
+    fi
   done
   set +f
   [[ -n $stand_in_found ]]
@@ -49,19 +67,33 @@ find_on_path() {
 
 # The path recorded beside the links when they were made.
 find_recorded() {
-  local key path paths=$stand_in_folder/.paths
-  # Started through a link in some other folder: the record is beside the script this link leads to.
-  if [[ ! -r $paths ]]; then
-    paths=$(command -p readlink -f "$0")
-    paths=${paths%/guard/*}/stand-ins/.paths
-  fi
-  [[ -r $paths ]] || return 1
+  local key path
+  [[ -r $stand_in_folder/.paths ]] || return 1
   while IFS='=' read -r key path; do
     [[ $key == "$1" ]] || continue
     is_real "$path" && stand_in_found=$path
     return
-  done <"$paths"
+  done <"$stand_in_folder/.paths"
   return 1
+}
+
+# The program to start. A wrapper that comes after the stand-ins on PATH may look for the next program that
+# is not itself, and finds this stand-in. DEVENV_STAND_IN tells: it holds the process, a count and the path
+# of the program a stand-in last started. When that process or its child comes back, the search goes on after
+# that program. If nothing follows, the program may be one that calls itself by name, so it runs again, but
+# not without end. The two cases look alike, so a program that calls itself gets a second copy that is
+# installed later on PATH, if there is one.
+find_program() {
+  if [[ $DEVENV_STAND_IN =~ ^($$|$PPID)\ ([0-9])\ (/.*)$ && ${BASH_REMATCH[3]##*/} == "$stand_in_name" ]]; then
+    stand_in_again=${BASH_REMATCH[2]}
+    local last=${BASH_REMATCH[3]}
+    find_on_path "$stand_in_name" "$last" && return
+    stand_in_found=$last
+    ((++stand_in_again <= 9))
+  else
+    stand_in_again=0
+    find_on_path "$stand_in_name" || find_recorded "$stand_in_name"
+  fi
 }
 
 guard_is_off() {
@@ -119,15 +151,18 @@ typed_by_agent() {
     pid=${line%% *}
     [[ $pid == +([0-9]) ]] || return 1
   done
-  ((pid > 1)) && [[ -z $text || $text == *"$stand_in_name"* ]]
+  # The whole name, or that of the link that was used: "gitops" and ".gitignore" do not name git.
+  ((pid > 1)) && [[ -z $text || $text =~ (^|[^[:alnum:]_.-])("$stand_in_name"|"${0##*/}")($|[^[:alnum:]_.-]) ]]
 }
 
 # Refuse and exit, or return to let the command run.
 check() {
-  local reason
+  local reason folder
   # The recorded Node first: it is the one that runs the devenv tools.
   find_recorded node || find_on_path node || return
-  reason=$(NODE_OPTIONS='' "$stand_in_found" "$stand_in_folder/../guard/stand-in-check.ts" "$stand_in_name" "$@" </dev/null 2>/dev/null)
+  # Without links in it, because Node takes "folder/.." by its text.
+  folder=$(cd -P -- "$stand_in_folder/../guard" && pwd) || return
+  reason=$(NODE_OPTIONS='' "$stand_in_found" "$folder/stand-in-check.ts" "$stand_in_name" "$@" </dev/null 2>/dev/null)
   [[ $? -eq $stand_in_check_refused && -n $reason ]] || return
   printf '%s\n' "$reason" >&2
   exit "$stand_in_refused"
@@ -137,8 +172,9 @@ if ! guard_is_off && in_agent_session && [[ -z $DEVENV_IN_TOOL ]] && typed_by_ag
   check "$@"
 fi
 
-if ! find_on_path "$stand_in_name" && ! find_recorded "$stand_in_name"; then
+if ! find_program; then
   printf '%s: command not found\n' "$stand_in_name" >&2
   exit "$stand_in_not_found"
 fi
+export DEVENV_STAND_IN="$$ $stand_in_again $stand_in_found"
 exec "$stand_in_found" "$@"

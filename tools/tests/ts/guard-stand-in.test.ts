@@ -98,7 +98,9 @@ describe("stand-in: what is refused", () => {
     writeFileSync(join(base, "bash-env"), "echo BASH_ENV ran >&2\n");
     const env = { PATH: `${standIns}:${join(base, "prints-env")}:${bin}:/usr/bin:/bin`, NODE_OPTIONS: "--no-warnings", FOO: "a\nb", name: "web", folder: "infra", found: "yes", path: "p", dir: "d", REFUSED: "r" };
     const direct = JSON.parse(typed(`${join(base, "prints-env/git")} log`, { env }).stdout);
-    expect(JSON.parse(typed("git log", { env }).stdout)).toEqual(direct);
+    const { DEVENV_STAND_IN, ...received } = JSON.parse(typed("git log", { env }).stdout);
+    expect(received).toEqual(direct);
+    expect(DEVENV_STAND_IN).toMatch(/^\d+ 0 \/.*\/prints-env\/git$/);
     expect(typed(`BASH_ENV=${join(base, "bash-env")} git log`).stderr).toBe("");
   });
 
@@ -239,6 +241,15 @@ describe("stand-in: whose command it is", () => {
       expect(typed(script)).toMatchObject(REFUSED);
     });
 
+    it("does not take a longer word in the text for the program's name", () => {
+      const dir = join(base, "gitops");
+      writeExecutable(join(dir, "deploy"), `#!/bin/bash\nexec ${COMMIT}\n`);
+      expect(typed(inShell(`cat .gitignore 2>/dev/null; ${dir}/deploy`))).toEqual(COMMIT_RAN);
+      for (const line of ["(git commit -m x)", "true;git commit -m x", "command git commit -m x"]) {
+        expect(typed(inShell(line)), line).toMatchObject(REFUSED);
+      }
+    });
+
     it("still refuses a program name that a variable in the text holds", () => {
       expect(typed(`/bin/bash -c 'g=git; $g commit -m x; exit $?'`)).toMatchObject(REFUSED);
     });
@@ -312,6 +323,8 @@ describe("stand-in: a failure runs the real program", () => {
   it("finds a program on PATH when its recorded path is gone or the list is missing", () => {
     recordPaths({ node: process.execPath, git: join(bin, "gone") });
     expect(typed("git log")).toEqual(ran("REAL git [log]"));
+    const nowhere = { env: { PATH: standIns } };
+    expect(typed("git log", nowhere)).toEqual({ status: 127, stdout: "", stderr: "git: command not found\n" });
     rmSync(join(standIns, ".paths"));
     expect(typed("git log")).toEqual(ran("REAL git [log]"));
     expect(typed(COMMIT)).toMatchObject(REFUSED);
@@ -326,7 +339,61 @@ describe("stand-in: a failure runs the real program", () => {
     const linked = join(base, "linked");
     mkdirSync(linked);
     symlinkSync(join(standIns, "git"), join(linked, "git"));
-    for (const dir of [standIns, linked]) expect(typed("git log", { env: { PATH: dir } }), dir).toEqual(ran("REAL git [log]"));
+    for (const dir of [standIns, linked]) {
+      expect(typed("git log", { env: { PATH: dir } }), dir).toEqual(ran("REAL git [log]"));
+      expect(typed(COMMIT, { env: { PATH: dir } }), dir).toMatchObject(REFUSED);
+    }
+  });
+
+  it("follows a link of another name, or a linked folder, to the program that is meant", () => {
+    const aliases = join(base, "aliases");
+    mkdirSync(aliases);
+    symlinkSync(join(standIns, "kubectl"), join(aliases, "k"));
+    symlinkSync("k", join(aliases, "kk"));
+    symlinkSync(standIns, join(aliases, "folder"));
+    for (const PATH of [`${aliases}:${standIns}:${bin}:/usr/bin:/bin`, `${aliases}:/usr/bin:/bin`]) {
+      for (const k of ["k", "kk", `${aliases}/k`, `cd ${aliases}; ./kk`, `${aliases}/folder/kubectl`]) {
+        expect(typed(`${k} get pods`, { env: { PATH } }), k).toEqual(ran("REAL kubectl [get] [pods]"));
+        expect(typed(`${k} delete pod x`, { env: { PATH } }), k).toMatchObject(REFUSED);
+        const shell = `/bin/bash -c '${k} delete pod x; exit $?'`;
+        expect(typed(shell, { env: { PATH } }), shell).toMatchObject(REFUSED);
+      }
+    }
+  });
+
+  // It looks for the first program of its name that is not itself, and so finds the stand-in again.
+  const firstOther = (start: string): string =>
+    `#!/bin/bash\n((\${CALLS:=0} < 20)) || { echo LOOP; exit 1; }\nexport CALLS=$((CALLS + 1))\nfor p in $(type -ap git); do [ "$p" -ef "$0" ] || ${start}; done\n`;
+  it.each([
+    ["takes its place", 'exec "$p" "$@"'],
+    ["waits for it", '{ "$p" "$@"; exit; }'],
+  ])("goes on after a wrapper that comes later on PATH, comes back and %s", (_, start) => {
+    const [one, two] = [join(base, "later-1"), join(base, "later-2")];
+    for (const dir of [one, two]) writeExecutable(join(dir, "git"), firstOther(start));
+    for (const dirs of [[one], [one, two], [one, one]]) {
+      const PATH = [standIns, ...dirs, bin, "/usr/bin", "/bin"].join(":");
+      expect(typed("git log", { env: { PATH } }), PATH).toEqual(ran("REAL git [log]"));
+    }
+  });
+
+  it("goes on after a later wrapper when another one comes before the folder", () => {
+    const [before, after] = [join(base, "side-1"), join(base, "side-2")];
+    // Each takes its own folder off PATH and starts the program by name.
+    const strip = `#!/bin/bash\n((\${CALLS:=0} < 20)) || { echo LOOP; exit 1; }\nexport CALLS=$((CALLS + 1))\nPATH=:$PATH: PATH=\${PATH//:\${0%/*}:/:} PATH=\${PATH#:}\nexport PATH=\${PATH%:}\nexec git "$@"\n`;
+    for (const dir of [before, after]) writeExecutable(join(dir, "git"), strip);
+    expect(typed("git log", { env: { PATH: `${before}:${standIns}:${after}:${bin}:/usr/bin:/bin` } })).toEqual(ran("REAL git [log]"));
+  });
+
+  it("lets a program start itself by name, but not without end", () => {
+    // The canary, because no real program has its name; without an agent session, because it is always refused.
+    const name = "devenv-stand-in-canary";
+    const calls = (limit: number): Result => {
+      const dir = join(base, `self-${limit}`);
+      writeExecutable(join(dir, name), `#!/bin/bash\n((\${CALLS:=0} < ${limit})) || { echo DONE; exit; }\nexport CALLS=$((CALLS + 1))\n${name} "$@"\n`);
+      return typed(name, { env: { CLAUDECODE: "", PATH: `${standIns}:${dir}:/usr/bin:/bin` } });
+    };
+    expect(calls(3)).toEqual(ran("DONE"));
+    expect(calls(50)).toEqual({ status: 127, stdout: "", stderr: `${name}: command not found\n` });
   });
 
   it("does not call back a wrapper that comes earlier on PATH and has started the stand-in", () => {
@@ -343,6 +410,11 @@ describe("stand-in: a failure runs the real program", () => {
     recordPaths({ git: join(standIns, "git") });
     const PATH = `${standIns}:${other}:${bin}:/usr/bin:/bin`;
     expect(typed("git log", { env: { PATH } })).toEqual(ran("REAL git [log]"));
+    // With no real program on PATH, the recorded path is read, and leads back here or to the other workspace.
+    for (const recorded of [join(standIns, "git"), join(other, "git")]) {
+      recordPaths({ git: recorded });
+      expect(typed("git log", { env: { PATH: `${standIns}:${other}` } }), recorded).toEqual({ status: 127, stdout: "", stderr: "git: command not found\n" });
+    }
   });
 
   it("answers like a shell when the program is not installed", () => {
@@ -353,18 +425,21 @@ describe("stand-in: a failure runs the real program", () => {
 });
 
 describe("the devenv shell prompt", () => {
-  it("marks every git call as a tool's own, and leaves the shell itself unmarked", () => {
-    const calls = join(base, "prompt-calls");
+  it.each([
+    ["bash", "/bin/bash", [], ': "${PS1@P}"', 4],
+    ["zsh", "/usr/bin/zsh", ["-f"], "__devenv_precmd", 2],
+  ] as const)("marks every git call as a tool's own, and leaves the shell itself unmarked, in %s", (name, shell, options, draw, least) => {
+    const calls = join(base, `prompt-calls-${name}`);
     writeExecutable(join(base, "prompt-bin/git"), `#!/bin/sh\necho "\${DEVENV_IN_TOOL:-unmarked} $*" >> '${calls}'\necho main\n`);
-    const prompt = join(TOOLS, "../.devcontainer/bash-prompt.sh");
-    const r = spawnSync("/bin/bash", ["-c", `. '${prompt}'; : "\${PS1@P}"; echo "\${DEVENV_IN_TOOL-unset}"`], {
+    const prompt = join(TOOLS, "../.devcontainer", `${name}-prompt.sh`);
+    const r = spawnSync(shell, [...options, "-c", `. '${prompt}'; ${draw}; echo "\${DEVENV_IN_TOOL-unset}"`], {
       cwd: inWs("repos/x"),
       encoding: "utf8",
       env: { PATH: `${join(base, "prompt-bin")}:/usr/bin:/bin`, HOME: join(base, "home"), DEVENV_ROOT: ws },
     });
     expect(r.stdout.trim()).toBe("unset");
     const lines = readFileSync(calls, "utf8").trim().split("\n");
-    expect(lines.length).toBeGreaterThan(4);
+    expect(lines.length).toBeGreaterThan(least);
     expect(lines.filter((l) => !l.startsWith("1 "))).toEqual([]);
   });
 });

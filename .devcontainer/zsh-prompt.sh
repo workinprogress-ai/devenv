@@ -18,7 +18,7 @@ fi
 # back to DEVENV_ROOT so colour logic stays meaningful for the whole session rather than
 # being locked to a wrong root or going completely unanchored.
 if [[ ! "$PWD" =~ '^/vscode(/|$)' && -z "${DEVENV_START_DIR:-}" ]]; then
-    _gsd=$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null)
+    _gsd=$(DEVENV_IN_TOOL=1 git -C "$PWD" rev-parse --show-toplevel 2>/dev/null)
     _gsdc="${_gsd:-$PWD}"
     _gsdr="${DEVENV_ROOT:-$_DEVENV_SELF_ROOT}"
     if [[ "$_gsdc" == "$_gsdr" || "$_gsdc" == "$_gsdr/"* ]]; then
@@ -51,6 +51,8 @@ __devenv_precmd() {
     if [[ "$(basename "$PWD")" == "repos" ]]; then
         vcs_info_msg_0_='%F{cyan}(<>)%f '
     else
+        # As in bash-prompt.sh: the prompt's own git calls pass the command stand-ins unchecked.
+        local -x DEVENV_IN_TOOL=1
         vcs_info
     fi
 }

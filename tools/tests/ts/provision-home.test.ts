@@ -109,7 +109,11 @@ describe("devenvrc seed check", () => {
     expect(rc).toContain(`DEVENV_ROOT:-${join(scratch, "toolbox")}`);
   });
 
-  it("writes an rc that marks its own git calls as a devenv tool's, and leaves the shell unmarked", () => {
+  // nonomatch: the rc looks for sockets by wildcard, and zsh stops a function at a wildcard without a match.
+  it.each([
+    ["bash", "/bin/bash", []],
+    ["zsh", "/usr/bin/zsh", ["-f", "-o", "nonomatch"]],
+  ])("writes an rc that marks its own git calls as a devenv tool's, and leaves the shell unmarked, in %s", (_, shell, options) => {
     mkdirSync(join(scratch, "toolbox", ".setup"), { recursive: true });
     writeFileSync(join(scratch, "toolbox", ".setup", "name.txt"), "Test User\n");
     runDevenvrc();
@@ -119,7 +123,7 @@ describe("devenvrc seed check", () => {
     // Listing a stale credential helper makes the rc clean it up, which is a second and a third git call.
     writeFileSync(join(bin, "git"), `#!/bin/sh\necho "\${DEVENV_IN_TOOL:-unmarked} $*" >> '${calls}'\necho helper=/tmp/vscode-remote-containers-x.js\n`, { mode: 0o755 });
     writeFileSync(join(bin, "sudo"), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
-    const r = spawnSync("/bin/bash", ["-c", '. "$HOME/.devenvrc"; echo "marker=${DEVENV_IN_TOOL-unset}"'], {
+    const r = spawnSync(shell, [...options, "-c", '. "$HOME/.devenvrc"; echo "marker=${DEVENV_IN_TOOL-unset}"'], {
       encoding: "utf8",
       cwd: scratch,
       env: { HOME: join(scratch, "home"), PATH: `${bin}:/usr/bin:/bin` },

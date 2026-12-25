@@ -895,7 +895,10 @@ the real arguments and either refuses or runs the real program in its place.
 - **A refusal** prints the hook's text on stderr, ends it with "(Refused by the command stand-in.)" and exits
   with 126. Only that program is stopped; the rest of the command line carries on as the shell decides.
 - **The real program** is the first one on `PATH` after the stand-in folder, so a newly installed version counts at
-  once. The path recorded in `.paths` is used when `PATH` does not lead to one.
+  once. The path recorded in `.paths` is used when `PATH` does not lead to one. A wrapper of your own may look
+  for the next program that is not itself and so come back to the stand-in. `DEVENV_STAND_IN`, which a stand-in
+  sets for the program it starts, shows that, and the search goes on after the wrapper. A link of another name,
+  such as `k` to the `kubectl` stand-in, works and is checked as the program it leads to.
 - **Any failure runs the program.** A missing table, an invalid policy or a broken Node lets the command
   through. That is the opposite of the hook, which fails closed.
 - **The mode** is `standIns.refuse` in the policy.
@@ -904,7 +907,7 @@ the real arguments and either refuses or runs the real program in its place.
 - **The guard's own tools** (`devenv-guard-*`) have no stand-in, so a fault here cannot block the repair.
 - **What it costs.** Steps 1 to 4 add about 2 ms to a call, because they use bash alone. Step 5 starts Node and
   adds about 70 ms, which only a command that an agent typed pays. The devenv shell prompt makes several git
-  calls each time it is drawn, so `.devcontainer/bash-prompt.sh` sets `DEVENV_IN_TOOL` for them; without that,
+  calls each time it is drawn, so the prompt scripts in `.devcontainer/` set `DEVENV_IN_TOOL` for them; without that,
   every prompt in Copilot chat's own terminal would take about half a second. The shell startup file marks its
   own git calls in the same way.
 
