@@ -544,9 +544,9 @@ commands:
   - name: shellcheck
     tier: read-only
     note: lints shell scripts
-  - name: commit-action-check
+  - name: commit-message-check
     tier: read-only
-    note: the commit-time action check; it only reads
+    note: the commit message check; it only reads
   # --- DNS lookups (dnsutils, from the dns-hijack extra): read-only, egress-marked, never auto-allowed ---
   - name: dig
     tier: read-only

@@ -151,6 +151,7 @@ run_bootstrap() {
     fi
 
     echo "Bootstrap script executed"
+    bootstrap_ran=1
 
     # The lock file is left in place: removing it while another process still
     # holds its descriptor would let a second process lock a new file.
@@ -214,6 +215,28 @@ function warn_missing_cpuset() {
 
 warn_missing_cpuset
 
+# Setup ends with a restart, which only the host can do. DEVENV_HOST_ROOT is the
+# checkout's folder on the host (devcontainer.json); a container created before
+# that setting existed gets the path relative to the checkout.
+restart_notice() {
+    echo ""
+    echo "##############################################################"
+    echo "  SETUP IS COMPLETE: NOW RESTART THE DEV CONTAINER"
+    echo ""
+    if [ -n "${DEVENV_HOST_ROOT:-}" ]; then
+        echo "  Copy this line into a terminal ON THE HOST, not in VS Code's:"
+        echo ""
+        echo "\"$DEVENV_HOST_ROOT/.host/host-dev-container-restart.sh\""
+    else
+        echo "  In a terminal ON THE HOST, in your devenv folder, run:"
+        echo ""
+        echo ".host/host-dev-container-restart.sh"
+    fi
+    echo ""
+    echo "##############################################################"
+}
+
+bootstrap_ran=""
 if [ ! -f "$container_bootstrap_run_file" ] && [ ! -f "$repo_bootstrap_run_file" ]; then
     echo "Bootstrap has not yet been run, running now"
     run_bootstrap
@@ -221,7 +244,6 @@ elif ! bootstrap_completed; then
     echo "WARNING!!!!!  The container bootstrap run time does not match the repo bootstrap run time."
     echo "Bootstrap running NOW!!!!!!!!!"
     run_bootstrap
-    echo "Please restart the container"
 else
     "$toolbox_root/.devcontainer/startup.sh" 200>&- 201>&-
     echo "Startup script executed"
@@ -247,4 +269,9 @@ if [ -f "$toolbox_root/.devcontainer/tool-versions.bash" ]; then
     if ! ensure_tool_versions; then
         echo "WARNING: tool version enforcement failed - run 'ensure_tool_versions' manually to see details" >&2
     fi
+fi
+
+# Last, so that nothing scrolls it away.
+if [ -n "$bootstrap_ran" ] && bootstrap_completed; then
+    restart_notice
 fi

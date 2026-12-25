@@ -29,7 +29,7 @@ export interface DroppedCommit extends CommitInfo {
 }
 
 /** Why a source commit stops the whole promotion. */
-export type RefusalReason = "duplicate-change-id" | "action-lost" | "merge-commit";
+export type RefusalReason = "duplicate-change-id" | "merge-commit";
 
 export interface RefusedCommit extends CommitInfo {
   reason: RefusalReason;
@@ -170,15 +170,14 @@ interface LogEntry extends CommitInfo {
   /** Author date, in seconds; a replay or a pick keeps it. */
   authored: number;
   changeIds: string[];
-  actions: string[];
 }
 
 function log(repo: string | null, args: string[]): LogEntry[] {
-  const format = "%m%x00%H%x00%P%x00%s%x00%B%x00%(trailers:key=Change-Id,valueonly,separator=%x2C)%x00%(trailers:key=Devenv-Action,valueonly,separator=%x2C)%x00%ct%x00%at%x00";
+  const format = "%m%x00%H%x00%P%x00%s%x00%B%x00%(trailers:key=Change-Id,valueonly,separator=%x2C)%x00%ct%x00%at%x00";
   const fields = read(repo, ["log", "--no-show-signature", "--reverse", "--topo-order", `--format=${format}`, ...args]).split("\0");
   const entries: LogEntry[] = [];
   const list = (value: string): string[] => value.split(",").map((v) => v.trim()).filter((v) => v !== "");
-  for (let i = 0; i + 8 < fields.length; i += 9) {
+  for (let i = 0; i + 7 < fields.length; i += 8) {
     entries.push({
       mark: (fields[i] ?? "").trim(),
       sha: fields[i + 1] ?? "",
@@ -186,9 +185,8 @@ function log(repo: string | null, args: string[]): LogEntry[] {
       subject: fields[i + 3] ?? "",
       body: fields[i + 4] ?? "",
       changeIds: list(fields[i + 5] ?? ""),
-      actions: list((fields[i + 6] ?? "").toLowerCase()),
-      date: Number(fields[i + 7]),
-      authored: Number(fields[i + 8]),
+      date: Number(fields[i + 6]),
+      authored: Number(fields[i + 7]),
     });
   }
   return entries;
@@ -347,8 +345,7 @@ export function pairCommits(repo: string | null, sourceRef: string, destinationR
       if (d !== undefined) pair(c, "same-change-id", d);
     }
   }
-  // Git matches every empty commit to every other one, so an empty commit (it
-  // may carry only a trailer) is never paired by its patch.
+  // Git matches every empty commit to every other one, so an empty commit is never paired by its patch.
   const isEmpty = (sha: string): boolean => run(repo, ["diff-tree", "--quiet", "-r", `${sha}^`, sha]).status === 0;
   for (const c of unpaired()) {
     if (c.mark !== "=" || isEmpty(c.sha)) continue;
@@ -365,10 +362,7 @@ export function pairCommits(repo: string | null, sourceRef: string, destinationR
     if (c.merge) result.refused.push({ ...info, reason: "merge-commit" });
     else if (found !== undefined) {
       const [reason, d] = found;
-      // Dropping a commit must not lose an action its destination copy lacks.
-      if (c.actions.some((a) => !d.actions.includes(a))) {
-        result.refused.push({ ...info, reason: "action-lost", counterpart: { sha: d.sha, subject: d.subject } });
-      } else result.dropped.push({ ...info, reason, counterpartSha: d.sha });
+      result.dropped.push({ ...info, reason, counterpartSha: d.sha });
     } else if (other !== undefined) result.refused.push({ ...info, reason: "duplicate-change-id", counterpart: other });
     else result.replay.push(info);
   }
@@ -536,8 +530,8 @@ export async function replayCommits(request: ReplayRequest): Promise<ReplayResul
         if (!settled) return { ok: false, conflictSha: sha };
       }
       // A commit that became empty here would be released as one that says it
-      // changes something; one written empty, or carrying an action, is kept.
-      if (isEmpty("HEAD", "HEAD") && !isEmpty(sha, sha) && read(dir, ["log", "-1", "--no-show-signature", "--format=%(trailers:key=Devenv-Action,valueonly)", sha]).trim() === "") {
+      // changes something; one written empty is kept.
+      if (isEmpty("HEAD", "HEAD") && !isEmpty(sha, sha)) {
         read(dir, ["reset", "--quiet", "--hard", "HEAD^"]);
         emptied.push(sha);
       }

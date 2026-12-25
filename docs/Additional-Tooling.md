@@ -30,9 +30,8 @@ Shared classifier for the devenv self-update flow, now in
 whether its divergence from `origin/<branch>` is a rewritten remote (a fork
 sync force-push) and, if so, whether the clone can be safely reset (`clean`
 — local HEAD is a past remote tip from the reflog) or needs a rebase
-(`diverged` — unique local work). Returns the pre-rewrite tip so the
-`Devenv-Action` trailer scan can be bounded to genuinely new upstream
-commits. Consumers: `git-update`, `check-update-devenv-repo.sh`,
+(`diverged` — unique local work). Returns the pre-rewrite tip, from which
+`git-update` replays the local work. Consumers: `git-update`, `check-update-devenv-repo.sh`,
 `devenv-update` (the historical `rewrite-detect.bash` retired with the bash
 verb layer).
 
@@ -475,7 +474,7 @@ Groups follow plan task order (subjects from `commit:` bullets when present); re
 Work-in-progress commit management:
 
 - `git-wip`: Stages all changes, creates a `WIP: <message>` commit (message optional — via positional words or `--file <path>`; with none the subject is a bare `WIP:`), pushes it with `git push origin HEAD:refs/heads/<current-branch>`, and records the commit in `refs/wip/last` for later recovery. Flags are parsed strictly (an unknown flag exits 2 before anything is staged); a message word that looks like a flag, such as `-n`, needs `--` first: `git-wip -- -n flag notes`.
-  - Push-path scratchpad refusal: blocked (exit 3) while a scratchpad is active in the repo, or on any `scratchpad/*` branch — scratch commits bypass hooks and carry no `Devenv-Action`/`Change-Id` trailers; they must never reach shared history.
+  - Push-path scratchpad refusal: blocked (exit 3) while a scratchpad is active in the repo, or on any `scratchpad/*` branch — scratch commits bypass hooks and carry no `Change-Id` trailer; they must never reach shared history.
   - Protected-branch refusal: blocked (exit 3) on a protected branch — the remote's default branch, `master`, `main`, `develop`, `trunk`, `release/*` — and on a branch whose configured upstream or push target is protected. Nothing is staged, committed or pushed; there is no override. The advice follows why the target is protected: the branch name itself (switch to a feature branch); its upstream, `branch.<b>.merge` (`git branch --unset-upstream`); or its push target resolved through `@{push}` (adjust `remote.<r>.push`, `push.default` or `branch.<b>.pushRemote` so it pushes to its own name). It never advises `git branch -u origin/<b>`, since that remote branch may not exist.
   - Detached or unborn `HEAD`: blocked (exit 3) before anything is staged — a snapshot needs a branch name to be pushed under (the branch comes from `git symbolic-ref --quiet --short HEAD`; nothing is ever pushed to `refs/heads/HEAD`).
   - Commit and push require an interactive terminal: without a TTY it exits 2 unless `--allow-non-tty` is given. `--dry-run` is the safe probe.
@@ -529,7 +528,7 @@ WIP commits are an **escape hatch, not a storage format**. Use them to save unfi
 
 1. **Template sync (primary).** The template repos (`template.service`, `template.cs-library`) carry the gate block in their `.husky/pre-commit`, and their `.repo/update-manifest.json` lists that file for sync. Derived repos receive the block by running their `.repo/update.sh` boilerplate update and committing `chore: update boilerplate` — a visible, reviewable, test-gated commit in the repo itself. `repos/repo-cache-sync-boilerplate.sh` automates that sweep across `<your-library-glob>`, `service.*`, `devops.*`, `gitops.*`, `config.*`, and `tool.*` repos (master-only, clean-tree, tests-gated, per-repo commit + push); run it manually when rolling out boilerplate changes. Repos acquire `.repo/update.sh` on first sync (the script seeds the infrastructure from the template).
 2. **Global hooks dir (fallback).** Bootstrap points `core.hooksPath` at `tools/git-hooks/` globally, so repos that don't manage their own hooks get the gate without any per-repo file.
-**What a well-formed commit looks like.** A real commit names what changed and why: a conventional type prefix (`feat:`, `fix:`, `docs:`, …) and, in the devenv repo itself, a `Devenv-Action` trailer telling consumers what to do after pulling. If a change can't pass those bars yet, it isn't ready to be a real commit — WIP it, finish the work, then `git-unwip` and commit properly.
+**What a well-formed commit looks like.** A real commit names what changed and why: a conventional type prefix (`feat:`, `fix:`, `docs:`, …) and a body that explains the reason. If a change can't pass those bars yet, it isn't ready to be a real commit — WIP it, finish the work, then `git-unwip` and commit properly.
 
 **Visibility.** The shell prompt shows a `⚡WIP` marker whenever the current repo's `HEAD` is a WIP commit — if you can see the marker, the branch is one commit away from needing `git-unwip` before anything permanent lands on it.
 
@@ -547,7 +546,7 @@ A test failure or update error stops the sweep at that repo; nothing is committe
 
 ### `git update`
 
-Fetches tags and pulls the current branch when it is strictly behind its upstream. When the remote history was rewritten (a maintainer fork sync), it resets to the new remote when the clone has nothing unique, or replays local commits on top with rebase when it does; a conflicting rebase aborts with the branch untouched. Takes no arguments and never switches branches — `devenv-update` (above) is the devenv wrapper that adds the post-update actions.
+Fetches tags and pulls the current branch when it is strictly behind its upstream. When the remote history was rewritten (a maintainer fork sync), it resets to the new remote when the clone has nothing unique, or replays local commits on top with rebase when it does; a conflicting rebase aborts with the branch untouched. Takes no arguments and never switches branches — `devenv-update` (above) is the devenv wrapper that also asks for the container rebuild.
 
 ```bash
 git update
@@ -558,7 +557,6 @@ git update
 - Fetches tags, then fast-forwards the current branch to its upstream
 - Refuses a dirty tree before any reset or rebase
 - Fork-sync aware: reset when there is nothing local to keep, rebase replay when there is
-- Emits `GIT_UPDATE_SCAN_BASE=<sha>` after a rewritten-history update (the scan base for the `Devenv-Action` trailer check)
 
 ## Pull Request Management
 
@@ -583,7 +581,7 @@ pr-create-for-review
 
 Creates a pull request for merging code into a target branch (defaults to the repository's default branch).
 
-Scratchpad refusal (push-path): blocked (exit 3) while a scratchpad is active in the repo, or on any `scratchpad/*` branch — scratch commits carry no `Devenv-Action`/`Change-Id` trailers and must never reach shared history. Salvage via `repo-scratchpad promote`.
+Scratchpad refusal (push-path): blocked (exit 3) while a scratchpad is active in the repo, or on any `scratchpad/*` branch — scratch commits carry no `Change-Id` trailer and must never reach shared history. Salvage via `repo-scratchpad promote`.
 
 WIP scan: before scanning for `WIP:` commits, `pr-create` refreshes `origin/<branch>` so a WIP pushed from another clone is visible. When the branch exists on origin this needs remote access, and a failed refresh blocks PR creation; a branch not yet on origin needs no refresh. `pr-create --at` skips that refresh: it scans the local merge branch it creates, so a WIP pushed from another clone is not seen on that path.
 
@@ -630,7 +628,7 @@ pr-create "docs: update README" --issue 789 --draft --reviewer @john
 
 Governed experiment sandbox Cuts a `scratchpad/<slug>` branch from the current HEAD; hook-bypassing, `scratch:`-branded commits are permitted on it; `reset` returns to base AI-safe; `promote` salvages one scratch commit onto the base branch staged-uncommitted (trailers re-acquire on the normal commit flow) and requires an empty index — a second promote, or other staged work, is refused with nothing changed; `exit` tears the branch down. State lives in git refs (`refs/scratchpad/{base,state,origin-branch}`) — no loose files, detached-HEAD-safe.
 
-**Safety invariants:** entry is fail-closed on ANY dirty tree (tracked or untracked) — save work first with `git wip` (recommended; it pushes) or a normal commit; `--carry` overrides with a loud warning + best-effort snapshot into `.local-artifacts/tmp/scratchpad/` (carried work is DESTROYED by `reset`). The destructive surface only ever touches scratch-created content. Scratch commits carry no `Devenv-Action`/`Change-Id` trailers and must never reach shared history — push-path tools refuse on scratchpad branches. While a scratchpad is active, `repo-commit`, `git-wip`, and `pr-create` refuse (exit 3).
+**Safety invariants:** entry is fail-closed on ANY dirty tree (tracked or untracked) — save work first with `git wip` (recommended; it pushes) or a normal commit; `--carry` overrides with a loud warning + best-effort snapshot into `.local-artifacts/tmp/scratchpad/` (carried work is DESTROYED by `reset`). The destructive surface only ever touches scratch-created content. Scratch commits carry no `Change-Id` trailer and must never reach shared history — push-path tools refuse on scratchpad branches. While a scratchpad is active, `repo-commit`, `git-wip`, and `pr-create` refuse (exit 3).
 
 ```bash
 repo-scratchpad enter [slug] [--carry]
@@ -2893,6 +2891,11 @@ channel, or a private branch: each updates from its own upstream.
 devenv-update
 ```
 
+An update that brought in anything new ends by asking for a **container
+rebuild** (`Dev Containers: Rebuild Container`), and every new terminal repeats
+that until the container is rebuilt. `devenv-update` never runs bootstrap and
+never restarts the container.
+
 **Switching channels** — pass `--channel <name>` (short form `-c`; names:
 `master`, `beta`, `canary`):
 
@@ -2902,18 +2905,13 @@ devenv-update --channel canary    # jump to the bleeding edge
 devenv-update --channel master    # go back to released
 ```
 
-Switch behavior follows the direction of the switch:
+How the target branch is reached follows the direction of the switch; both
+directions end with the container rebuild:
 
 - **Forward** (the target's remote tip descends from your current HEAD —
-  e.g. `master` → `beta`): the target branch is checked out, updated, and the
-  new commits are scanned for `Devenv-Action` trailers exactly like a normal
-  update — bootstrap re-runs, restart/recreate guidance included.
+  e.g. `master` → `beta`): the target branch is checked out and updated.
 - **Backward** (anything else — the target is older or the tips diverged):
-  the target branch is checked out and reset to its remote tip, the trailer
-  scan and bootstrap are skipped, and a **container rebuild is always
-  required** (`Dev Containers: Rebuild Container`). The container's
-  provisioned state matches the channel you came from, never the one you went
-  back to.
+  the target branch is checked out and reset to its remote tip.
 
 Refusals: an unknown channel name, a missing value, or extra arguments exit
 with usage (status 2); uncommitted or untracked changes refuse the switch
@@ -3316,7 +3314,8 @@ githook backing scripts, CI-only checkers, lifecycle event entry points.
   generation, digest and staleness. Invoked by a maintainer at descriptor-PR time when the sync test
   reports drift — contract enforcement for the whole repo, not a fork-replaceable preference, which is
   exactly why it sits outside the override chain.
-- **`commit-action-check`** — commit-message trailer linter (TS body) run by the
+- **`commit-message-check`** — checks that a commit has a subject, that no `WIP:`
+  commit reaches master, and warns about a missing `Change-Id` (TS body); run by the
   `commit-messages` CI job (`.github/workflows/test.yml`) and the
   `.husky/commit-msg` hook.
 - **`_on_*.sh`** — lifecycle event entry points (one-line exec shims) firing

@@ -27,7 +27,7 @@ After that, the branches only move forward via promotion (below) — commits nev
 
 ## Updating within a channel
 
-Plain `devenv-update` updates whatever channel you are on — the branch is checked out, its upstream is pulled, and the new commits' `Devenv-Action` trailers decide what happens next (bootstrap re-run, restart, or container rebuild — see [Dev Container Environment](./Dev-container-environment.md)).
+Plain `devenv-update` updates whatever channel you are on — its upstream is pulled, and if that brought in anything new, you are asked to rebuild the container (see [Dev Container Environment](./Dev-container-environment.md#updating-the-dev-environment)).
 
 ```bash
 devenv-update
@@ -45,10 +45,10 @@ devenv-update --channel canary    # jump to the bleeding edge
 devenv-update --channel master    # go back to released
 ```
 
-The direction of the switch decides what happens:
+Both directions end the same way: **rebuild the container** (`Dev Containers: Rebuild Container` in VS Code). The direction decides how the target branch is reached:
 
-- **Forward** (to a more recent channel — e.g. `master` → `beta`): the target branch is checked out and updated, and the new commits are scanned exactly like a normal update. Bootstrap re-runs; restart/recreate guidance appears if the pulled commits call for it. You assume the channel's risk — that is the deal.
-- **Backward** (to a less recent channel — e.g. `beta` → `master`, or anything where the tips have diverged): the target branch is checked out and set to its remote tip, and **you must rebuild the container** (`Dev Containers: Rebuild Container` in VS Code). Always. The container's provisioned state (installed tools, generated config, symlinks) matches the channel you came from — the trailer scan and bootstrap are skipped deliberately, because they would describe a downgrade as if it were fresh work. After the rebuild, the container bootstraps from the older channel's code.
+- **Forward** (to a more recent channel — e.g. `master` → `beta`): the target branch is checked out and updated. You assume the channel's risk — that is the deal.
+- **Backward** (to a less recent channel — e.g. `beta` → `master`, or anything where the tips have diverged): the target branch is checked out and set to its remote tip.
 
 Both directions fetch first, so the switch always decides against the remote's *current* tips — a hotfix that landed on `master` after you branched is picked up either way.
 
@@ -63,10 +63,7 @@ devenv-update --version 8.5.0    # pin to the 8.5.0 release
 devenv-update --tag v8.5.0       # same thing
 ```
 
-Direction works like a channel switch:
-
-- **Forward** (your HEAD is an ancestor of the tag): the tag is checked out, the new commits' `Devenv-Action` trailers are scanned exactly like a normal update, and bootstrap re-runs — same semantics as a forward channel switch.
-- **Backward** (an older tag, or one that diverged): the tag is checked out and the scan/bootstrap are skipped deliberately (they would describe a downgrade as fresh work); **rebuild the container** (`Dev Containers: Rebuild Container`), same as a backward channel switch.
+The tag is checked out, whether it is newer or older than what you have, and if that moved the checkout you are asked to **rebuild the container**, same as for a channel switch.
 
 The pin detaches HEAD from any channel branch. While pinned:
 
@@ -101,7 +98,7 @@ devenv-channel-promote canary beta          # print the plan
 devenv-channel-promote beta master --push   # release: beta becomes master
 ```
 
-A promotion never merges and never rewrites the destination, so a tag on the destination is never orphaned. If the destination has commits the source lacks (someone landed a hotfix directly), the tool [reconciles](#reconcile-plan) the two: it replays the source on top of the destination and rewrites the source branch. Users on the destination channel receive the change via `devenv-update` — including the `Devenv-Action` trailer scan, so a `bootstrap`/`recreate` trailer on the promoted commits fires for everyone updating (which is exactly why promotion, not direct landing, is the channel discipline).
+A promotion never merges and never rewrites the destination, so a tag on the destination is never orphaned. If the destination has commits the source lacks (someone landed a hotfix directly), the tool [reconciles](#reconcile-plan) the two: it replays the source on top of the destination and rewrites the source branch. Users on the destination channel receive the change via `devenv-update`.
 
 Run the tool from a clone of devenv, such as one under `repos/`. In the running devenv (`DEVENV_ROOT`), or a folder or worktree of it, it refuses in every mode before fetching anything.
 
@@ -127,7 +124,7 @@ A single commit that is already on the destination is refused; a range skips suc
 For diverged channels the plan shows what replaying the source onto the destination would do. Without `--push` it changes no ref. The replay runs in a temporary worktree (with git hooks off), so your checkout is not touched.
 
 - **Drop:** source commits already on the destination, paired by identity. A commit is paired with a destination commit that names it in a `(cherry picked from commit <sha>)` line (`[cited]`), else one with the same `Change-Id`, else one with the same patch, whitespace included (`[same patch]`). Each destination commit accounts for one source commit (except that a squashed commit may cite several), and an empty commit is never paired by its patch. Two commits are not paired when one branch has reverted its own and the other branch's was committed after that revert was written (the copy's commit date against the revert's author date): the newer one is meant to stand, so the tool stops instead of dropping it. Only a `git revert`, or a commit that is the exact reverse, counts as reverting. A commit the tool replayed carries the time of the promotion, so a copy an earlier reconcile replayed can look newer than a revert and stop; rebase the source branch onto the destination by hand then.
-- **Replay:** the remaining source commits, in order. One that adds nothing on the destination is dropped (`[adds nothing]`), unless it was empty to begin with or carries a `Devenv-Action`.
+- **Replay:** the remaining source commits, in order. One that adds nothing on the destination is dropped (`[adds nothing]`), unless it was empty to begin with.
 - **Receives:** the destination commits the source does not have, reverts included.
 - **Refs:** what would move.
 - **Trial replay:** whether the commits apply cleanly, or which one conflicts.
@@ -147,7 +144,6 @@ The run stops without a plan, changing nothing, when:
 
 - the commits on either side include a merge commit;
 - replaying would put two commits with one `Change-Id` in the same history;
-- a commit to drop has a `Devenv-Action` that the destination's copy lacks;
 - the two results differ, for example because a picked commit was later amended on the source or resolved by hand. The tool shows the difference and the paired commits whose patches differ;
 - building the second result conflicts. The tool names the commit;
 - a tag sits on a commit that would be rewritten.
@@ -165,11 +161,11 @@ devenv-channel-promote canary beta --fix
 1. It says why the promotion stops and asks before doing anything.
 2. It creates a local branch `backup/<source>-<sha>` at the source's current tip.
 3. On a conflict it names the commit and files and gives a temporary worktree. Resolve there, `git add` the files (new ones too: it does not go on while a file is untracked, ignored files included), and choose Continue. The commit keeps its message, author and `Change-Id`. Choosing Quit discards what you resolved.
-4. When the two results differ, it shows the difference and asks once about the whole of it: keep what would ship, add the source's version as one new commit, edit the files, or quit. A new commit gets a `Change-Id` and `Devenv-Action: nothing`; its first line decides the release type. In the folder for editing, a new file that an ignore rule matches is not accepted until you delete it or `git add -f` it.
+4. When the two results differ, it shows the difference and asks once about the whole of it: keep what would ship, add the source's version as one new commit, edit the files, or quit. A new commit gets a `Change-Id`; its first line decides the release type. In the folder for editing, a new file that an ignore rule matches is not accepted until you delete it or `git add -f` it.
 5. It shows what changes on the source, and what the destination gets on the next promotion. When the second result could not be built (the destination's own commits conflict with the source), it says that nothing was compared: your resolution is then what decides.
 6. If the next promotion would change any file on the destination, it lists the files and asks whether that is right. Enter means no.
 7. It asks again and pushes the source alone. The push fails if the source moved meanwhile. It prints the command that restores the backup, to use before you promote, and the promote command to run next.
 
 Before step 6 the result is kept on a local branch `repair/<source>-<sha>`, so it survives a no, a refused push or a closed terminal; a successful push removes the branch. When the result is not pushed, the tool prints the command that pushes it and the one that restores the backup after that.
 
-`--fix` does not handle repeated `Change-Id`s, merge commits, tags at risk or a lost `Devenv-Action`; it stops on those before asking anything.
+`--fix` does not handle repeated `Change-Id`s, merge commits or tags at risk; it stops on those before asking anything.

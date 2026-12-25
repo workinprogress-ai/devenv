@@ -1,11 +1,9 @@
 #!/bin/sh
-# Enforce Devenv-Action trailer.
-# Every commit to this repo must declare what action consumers need to take
-# after pulling. The rule (valid values, WIP exemption, guidance text) lives in
-# one place, shared with CI: tools/internal/commit-action-check (TS body)
+# Check the commit message: a subject, and a warning without a Change-Id. The rule
+# lives in one place, shared with CI: tools/internal/commit-message-check (TS body)
 commit_file="$1"
 
-"$(dirname "$0")/../tools/internal/commit-action-check" --message-file "$commit_file" || exit 1
+"$(dirname "$0")/../tools/internal/commit-message-check" --message-file "$commit_file" || exit 1
 
 # Reject AI attribution: every change is attributed to the human who owns it.
 # The pattern list lives in one place, tools/lib/core/attribution-patterns.ts,

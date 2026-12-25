@@ -23,7 +23,10 @@
 		"MSBUILDDISABLENODEREUSE": "1",
 		"UseSharedCompilation": "false",
 		"UseRazorBuildServer": "false",
-		"DOTNET_CLI_USE_MSBUILD_SERVER": "false"
+		"DOTNET_CLI_USE_MSBUILD_SERVER": "false",
+		// Not in env-vars.sh: only the host tooling knows this folder. It lets
+		// container-start.sh print the full path of the host restart script.
+		"DEVENV_HOST_ROOT": "${localWorkspaceFolder}"
 	},
     "remoteEnv": {
         //"NODE_TLS_REJECT_UNAUTHORIZED": "0",
@@ -346,7 +349,7 @@
                     "comm": true,
                     "command -v": true,
                     "command-tier": true,
-                    "commit-action-check": true,
+                    "commit-message-check": true,
                     "config-read": true,
                     "cs-dependencies-trace": true,
                     "cs-extract-snupkgs": true,

@@ -58,8 +58,7 @@ describe("devenv-commit skill: no-terminal handling", () => {
 
   it("requires repository-specific message contracts before the hook run", () => {
     expect(SKILL).toMatch(/Repository-specific commit contracts/);
-    expect(SKILL).toMatch(/Devenv-Action/);
-    expect(SKILL).toMatch(/commit-action-check --message-file <message-file>/);
+    expect(SKILL).toMatch(/commit-message-check --message-file <message-file>/);
     expect(SKILL).toMatch(/before opening the editor/i);
   });
 });

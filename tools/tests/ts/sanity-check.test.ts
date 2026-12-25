@@ -1,4 +1,4 @@
-// Tests for .devcontainer/sanity-check.sh: the bootstrap run-time warning.
+// Tests for .devcontainer/sanity-check.sh: the bootstrap run-time warning and the rebuild reminder.
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync, chmodSync, copyFileSync } from "node:fs";
@@ -26,6 +26,7 @@ describe("sanity-check", () => {
     mkdirSync(join(root, "tools"), { recursive: true });
     mkdirSync(homeDir, { recursive: true });
     copyFileSync(join(ROOT, ".devcontainer/sanity-check.sh"), join(root, ".devcontainer", "sanity-check.sh"));
+    copyFileSync(join(ROOT, ".devcontainer/post-update.bash"), join(root, ".devcontainer", "post-update.bash"));
     // The update check is not under test here.
     writeFileSync(join(root, ".devcontainer", "check-update-devenv-repo.sh"), "#!/bin/bash\nexit 0\n");
     // The wrapper smoke check wants a working next-id; give it one.
@@ -98,6 +99,43 @@ describe("sanity-check", () => {
     );
     const out = (r.stdout ?? "") + (r.stderr ?? "");
     expect(out.match(/bootstrap run time does not match/g)).toHaveLength(1);
+  });
+
+  // Source the script in an interactive shell, as a new terminal does.
+  function openTerminal(env: Record<string, string> = {}): string {
+    const r = spawnSync(
+      "bash",
+      ["--norc", "--noprofile", "-i", "-c", `source '${root}/.devcontainer/sanity-check.sh'`],
+      { encoding: "utf8", env: { ...canaryEnv("/usr/bin:/bin"), HOME: homeDir, DEVENV_ROOT: root, ...env } },
+    );
+    return (r.stdout ?? "") + (r.stderr ?? "");
+  }
+
+  it("after an update every new terminal asks for a rebuild, until the home folder is replaced", () => {
+    setup();
+    expect(openTerminal()).not.toContain("MUST BE REBUILT");
+    const update = spawnSync("bash", ["-c", `source '${root}/.devcontainer/post-update.bash'; devenv_post_update`], {
+      encoding: "utf8",
+      env: { ...canaryEnv("/usr/bin:/bin"), HOME: homeDir },
+    });
+    expect(update.stderr).toContain("Dev Containers: Rebuild Container");
+    expect(openTerminal()).toContain("MUST BE REBUILT");
+    expect(openTerminal()).toContain("MUST BE REBUILT");
+    homeDir = join(root, "home-after-rebuild");
+    mkdirSync(homeDir);
+    expect(openTerminal()).not.toContain("MUST BE REBUILT");
+  });
+
+  it("the reminder shows in a VS Code terminal, which starts with the once-only marker already set", () => {
+    setup();
+    writeFileSync(join(homeDir, ".devenv_rebuild_required"), "");
+    expect(openTerminal({ DEVENV_SANITY_CHECKED: "1" })).toContain("MUST BE REBUILT");
+  });
+
+  it("a script that sources the check gets no reminder", () => {
+    setup();
+    writeFileSync(join(homeDir, ".devenv_rebuild_required"), "");
+    expect(sourceSanity().out).not.toContain("MUST BE REBUILT");
   });
 
   it("the script has no backslash-escaped dollars (the eval-expansion pretense)", () => {

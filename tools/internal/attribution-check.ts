@@ -1,5 +1,5 @@
 // attribution-check — reject AI attribution in commit messages.
-// Same split as commit-action-check: message-file mode serves the local
+// Same split as commit-message-check: message-file mode serves the local
 // commit-msg hook; commit-range mode serves CI, so a clone without hooks
 // cannot land attributed commits on master. The patterns live in one place,
 // tools/lib/core/attribution-patterns.ts, shared with repo-commit and the

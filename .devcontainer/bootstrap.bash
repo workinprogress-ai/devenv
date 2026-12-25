@@ -444,9 +444,7 @@ record_bootstrap_run_time() {
 # Display completion message
 finish_message() {
     echo "Bootstrap complete"
-    echo "--------------------------------------------------------------"
-    echo "Please exit out of VS Code and let the container restart."
-    echo "Please restart the container to complete the setup."
+    echo "Restart the dev container to finish: run .host/host-dev-container-restart.sh on the host."
 }
 
 # Setup handoff: run the TypeScript setup orchestrator non-interactively
@@ -509,38 +507,6 @@ run_bootstrap_tasks() {
         fi
     done
 }
-
-# Convergent-update task runner. Re-runs the thin stage except destructive
-# steps (no bashrc reset, no run-time init) — the install/provisioning work
-# happens inside run_setup_first_run's --all, which is idempotent.
-# IMPORTANT: when adding tasks to run_bootstrap_tasks, add them here too
-# (unless destructive).
-run_update_tasks() {
-    local update_tasks=(
-        initialize_paths
-        require_setup_files
-        ensure_home_is_set
-        ensure_bash_is_default_shell
-        load_version_info
-        load_config
-        require_provider_token
-        install_yq
-        run_setup_first_run
-        record_bootstrap_run_time
-    )
-    for task in "${update_tasks[@]}"; do
-        if ! declare -f "$task" >/dev/null; then
-            echo "Unknown task: $task"
-            exit 1
-        fi
-        echo "Running task: $task"
-        if ! "$task"; then
-            echo "Task failed: $task"
-            exit 1
-        fi
-    done
-}
-
 
 # detect_architecture retired with the install-stage ports (each TS step
 # resolves arch itself: apt-repos/dotnet/yq handle arm64 vs amd64 inline).

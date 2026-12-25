@@ -103,6 +103,10 @@ describe("devcontainer.json", () => {
     expect(devcontainer((d: DC) => "PATH" in d["containerEnv"])).toBe("false");
   });
 
+  it("the container knows its folder on the host, for the restart command after setup", () => {
+    expect(devcontainer((d: DC) => d["containerEnv"]["DEVENV_HOST_ROOT"])).toBe("${localWorkspaceFolder}");
+  });
+
   it("terminal auto-approve holds only reviewed, read-only commands (generator ≡ carrier sync)", () => {
     // The allowlist is derived from the descriptor layers + the
     // curated-at-carrier set (shapes the descriptor schema cannot

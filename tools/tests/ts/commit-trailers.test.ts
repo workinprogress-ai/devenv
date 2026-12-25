@@ -1,8 +1,7 @@
-// Tests for the Devenv-Action/Change-Id hook pair.
+// Tests for the commit message hook pair.
 //
-// Subjects: tools/internal/commit-action-check (trailer gate, message-file +
-// commit-range modes) and tools/internal/prepare-commit-msg (Change-Id +
-// Devenv-Action prefill hook).
+// Subjects: tools/internal/commit-message-check (message-file + commit-range
+// modes) and tools/internal/prepare-commit-msg (Change-Id hook).
 // Fixture hygiene per tools/tests/README.md: all scratch paths flow through
 // tmpPath() (throws unless under os.tmpdir()).
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -14,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url)))));
 const TOOLS = join(ROOT, "tools");
-const CAC = join(TOOLS, "internal", "commit-action-check");
+const CAC = join(TOOLS, "internal", "commit-message-check");
 const PCM = join(TOOLS, "internal", "prepare-commit-msg");
 const PCM_TS = join(TOOLS, "internal", "prepare-commit-msg.ts");
 
@@ -56,8 +55,8 @@ function run(exe: string, args: string[], opts: { cwd?: string; env?: Record<str
 let REPO = "";
 let BASE = "";
 
-// commit <subject> [trailer-line] on the current fixture repo
-function commit(subject: string, trailer?: string): void {
+// commit <subject> on the current fixture repo
+function commit(subject: string): void {
   const f = join(REPO, "f");
   let content = "";
   try {
@@ -67,11 +66,7 @@ function commit(subject: string, trailer?: string): void {
   }
   writeFileSync(f, content + subject + "\n");
   git(REPO, ["add", "f"]);
-  if (trailer) {
-    git(REPO, ["commit", "-q", "-m", subject, "-m", trailer]);
-  } else {
-    git(REPO, ["commit", "-q", "-m", subject]);
-  }
+  git(REPO, ["commit", "-q", "-m", subject]);
 }
 
 beforeEach(() => {
@@ -82,7 +77,7 @@ beforeEach(() => {
   const f = join(REPO, "f");
   writeFileSync(f, "base\n");
   git(REPO, ["add", "f"]);
-  git(REPO, ["commit", "-q", "-m", "chore: base", "-m", "Devenv-Action: nothing"]);
+  git(REPO, ["commit", "-q", "-m", "chore: base"]);
   BASE = git(REPO, ["rev-parse", "HEAD"]).stdout.trim();
 });
 
@@ -90,9 +85,9 @@ afterEach(() => {
   rmSync(TMP, { recursive: true, force: true });
 });
 
-// ── commit-action-check (Devenv-Action trailer gate) ────────────────────────
+// ── commit-message-check ───────────────────────────────────────────────────
 
-describe("commit-action-check", () => {
+describe("commit-message-check", () => {
   it("shim is executable", () => {
     const r = spawnSync("test", ["-x", CAC]);
     // `test` is a builtin — spawn a shell for it.
@@ -113,27 +108,14 @@ describe("commit-action-check", () => {
     expect(run(CAC, []).status).toBe(2);
   });
 
-  it("range mode passes when every commit carries a valid trailer", () => {
-    commit("feat: one", "Devenv-Action: restart");
-    commit("fix: two", "Devenv-Action: nothing");
+  it("range mode passes ordinary commits, with or without an unknown trailer", () => {
+    commit("feat: one");
+    commit("fix: two\n\nExample-Trailer: restart");
     expect(run(CAC, [BASE, "HEAD"], { cwd: REPO }).status).toBe(0);
   });
 
-  it("range mode fails on a commit with no trailer and names it", () => {
-    commit("feat: ok", "Devenv-Action: nothing");
-    commit("fix: forgot the trailer");
-    const r = run(CAC, [BASE, "HEAD"], { cwd: REPO });
-    expect(r.status).toBe(1);
-    expect(r.out).toContain("forgot the trailer");
-  });
-
-  it("range mode fails on an invalid trailer value", () => {
-    commit("feat: bad value", "Devenv-Action: reboot");
-    expect(run(CAC, [BASE, "HEAD"], { cwd: REPO }).status).toBe(1);
-  });
-
   it("range mode rejects a WIP commit (WIP never reaches master)", () => {
-    commit("WIP: half done", "Devenv-Action: nothing");
+    commit("WIP: half done");
     const r = run(CAC, [BASE, "HEAD"], { cwd: REPO });
     expect(r.status).toBe(1);
     expect(r.out).toContain("WIP");
@@ -144,21 +126,19 @@ describe("commit-action-check", () => {
     expect(run(CAC, [BASE, "HEAD"], { cwd: REPO }).status).toBe(0);
   });
 
-  it("message-file mode accepts every valid action, case-insensitively on the key", () => {
-    for (const a of ["nothing", "restart", "bootstrap", "recreate"]) {
-      const msg = tmpPath(`msg-${a}`);
-      writeFileSync(msg, `feat: x\n\nbody\n\nDevenv-Action: ${a}\n`);
-      expect(run(CAC, ["--message-file", msg]).status).toBe(0);
-    }
+  it("message-file mode accepts a message without any trailer", () => {
+    const msg = tmpPath("msg-plain");
+    writeFileSync(msg, "feat: x\n\nbody\n");
+    const r = run(CAC, ["--message-file", msg]);
+    expect(r.status).toBe(0);
   });
 
-  it("message-file mode rejects a missing trailer with guidance", () => {
-    const msg = tmpPath("msg-no-trailer");
-    writeFileSync(msg, "feat: x\n\nno trailer here\n");
+  it("message-file mode refuses a message that is only the pre-filled trailer and comments", () => {
+    const msg = tmpPath("msg-no-subject");
+    writeFileSync(msg, "\nChange-Id: Abc123Abc123\n# Please enter the commit message\n");
     const r = run(CAC, ["--message-file", msg]);
     expect(r.status).toBe(1);
-    expect(r.out).toContain("Devenv-Action");
-    expect(r.out).toContain("recreate");
+    expect(r.out).toContain("no subject");
   });
 
   it("message-file mode exempts local WIP commits", () => {
@@ -167,15 +147,13 @@ describe("commit-action-check", () => {
     expect(run(CAC, ["--message-file", msg]).status).toBe(0);
   });
 
-  it("the commit-msg hook delegates to this script (single source for the valid values)", () => {
+  it("the commit-msg hook delegates to this script", () => {
     const hook = readFileSync(join(ROOT, ".husky", "commit-msg"), "utf8");
-    expect(hook).toContain("commit-action-check");
-    // The valid-value list must live only in the script, not duplicated here.
-    expect(hook).not.toMatch(/nothing\|restart\|bootstrap\|recreate/);
+    expect(hook).toContain("commit-message-check");
   });
 
   it("range mode warns, without failing, about a commit that has no Change-Id", () => {
-    commit("feat: no id", "Devenv-Action: nothing");
+    commit("feat: no id");
     const r = run(CAC, [BASE, "HEAD"], { cwd: REPO });
     expect(r.status).toBe(0);
     expect(r.out).toContain("no Change-Id trailer");
@@ -186,23 +164,15 @@ describe("commit-action-check", () => {
     const f = join(REPO, "f");
     writeFileSync(f, readFileSync(f, "utf8") + "x\n");
     git(REPO, ["add", "f"]);
-    git(REPO, ["commit", "-q", "-m", "feat: with id", "-m", "Devenv-Action: nothing\nChange-Id: Abc123Abc123"]);
+    git(REPO, ["commit", "-q", "-m", "feat: with id", "-m", "Change-Id: Abc123Abc123"]);
     const r = run(CAC, [BASE, "HEAD"], { cwd: REPO });
     expect(r.status).toBe(0);
     expect(r.out).not.toContain("Change-Id");
   });
 
-  it("range mode still fails on a missing Devenv-Action and warns about the Change-Id too", () => {
-    commit("fix: neither");
-    const r = run(CAC, [BASE, "HEAD"], { cwd: REPO });
-    expect(r.status).toBe(1);
-    expect(r.out).toContain("missing or invalid Devenv-Action");
-    expect(r.out).toContain("no Change-Id trailer");
-  });
-
   it("message-file mode warns, without failing, when the Change-Id is missing", () => {
     const msg = tmpPath("msg-no-id");
-    writeFileSync(msg, "feat: x\n\nDevenv-Action: nothing\n");
+    writeFileSync(msg, "feat: x\n");
     const r = run(CAC, ["--message-file", msg]);
     expect(r.status).toBe(0);
     expect(r.out).toContain("no Change-Id trailer");
@@ -210,7 +180,7 @@ describe("commit-action-check", () => {
 
   it("message-file mode sees a Change-Id that is followed by the editor's comment block", () => {
     const msg = tmpPath("msg-comment-block");
-    writeFileSync(msg, "feat: x\n\nDevenv-Action: nothing\nChange-Id: Abc123Abc123\n# Please enter the commit message\n#\n");
+    writeFileSync(msg, "feat: x\n\nChange-Id: Abc123Abc123\n# Please enter the commit message\n#\n");
     const r = run(CAC, ["--message-file", msg]);
     expect(r.status).toBe(0);
     expect(r.out).not.toContain("Change-Id");
@@ -225,7 +195,7 @@ describe("commit-action-check", () => {
   });
 });
 
-// ── prepare-commit-msg (Change-Id + Devenv-Action prefill hook) ─────────────
+// ── prepare-commit-msg (Change-Id hook) ────────────────────────────────────
 
 let PC_REPO = "";
 let MSG = "";
@@ -270,22 +240,11 @@ describe("prepare-commit-msg", () => {
     expect(run(PCM, [tmpPath("nope")]).status).toBe(2);
   });
 
-  it("source message adds a valid Change-Id and no Devenv-Action placeholder", () => {
-    writeFileSync(MSG, "feat: x\n");
-    expect(run(PCM, [MSG, "message"]).status).toBe(0);
-    expect(readFileSync(MSG, "utf8")).toMatch(/^Change-Id: /m);
-    expect(readFileSync(MSG, "utf8")).not.toContain("Devenv-Action");
-  });
-
-  it("an editor-bound message gets a pre-filled Devenv-Action: nothing", () => {
-    for (const kind of ["", "template"]) {
-      writeFileSync(MSG, "\n");
+  it("every kind of message gets a valid Change-Id and nothing else", () => {
+    for (const kind of ["message", "", "template"]) {
+      writeFileSync(MSG, "feat: x\n");
       expect(run(PCM, [MSG, kind]).status).toBe(0);
-      const content = readFileSync(MSG, "utf8");
-      expect(content).toMatch(/^Change-Id: /m);
-      // Pre-filled with a VALID action: commit-action-check requires a
-      // complete value, so saving the editor unchanged must succeed.
-      expect(content).toMatch(/^Devenv-Action: nothing$/m);
+      expect(readFileSync(MSG, "utf8")).toMatch(/^feat: x\n\nChange-Id: [0-9A-Za-z]{12}\n$/);
     }
   });
 
@@ -306,20 +265,10 @@ describe("prepare-commit-msg", () => {
     expect(readFileSync(MSG, "utf8")).toBe(first);
   });
 
-  it("an existing Devenv-Action is not duplicated", () => {
-    writeFileSync(MSG, "feat: x\n\nDevenv-Action: nothing\n");
-    run(PCM, [MSG, ""]);
-    const content = readFileSync(MSG, "utf8");
-    expect(content.match(/^Devenv-Action:/gm) ?? []).toHaveLength(1);
-    expect(content).toMatch(/^Devenv-Action: nothing$/m);
-  });
-
-  it("amend adds a missing Change-Id but no placeholder", () => {
+  it("amend adds a missing Change-Id", () => {
     writeFileSync(MSG, "feat: x\n");
     expect(run(PCM, [MSG, "commit", "HEAD"]).status).toBe(0);
-    const content = readFileSync(MSG, "utf8");
-    expect(content).toMatch(/^Change-Id: /m);
-    expect(content).not.toContain("Devenv-Action");
+    expect(readFileSync(MSG, "utf8")).toMatch(/^Change-Id: /m);
   });
 
   it("merge and squash messages are left untouched", () => {
@@ -338,7 +287,7 @@ describe("prepare-commit-msg", () => {
     expect(messageOf(PC_REPO)).toMatch(/^Change-Id: /m);
   });
 
-  it("the editor sees the placeholders and a typed subject survives", () => {
+  it("the editor sees the Change-Id and a typed subject survives", () => {
     PC_REPO = hookedRepo();
     writeFileSync(join(PC_REPO, "a"), "a\n");
     git(PC_REPO, ["add", "a"]);
@@ -348,7 +297,6 @@ describe("prepare-commit-msg", () => {
     git(PC_REPO, ["commit", "-q"], { GIT_EDITOR: editor });
     expect(messageOf(PC_REPO).split("\n")[0]).toBe("feat: typed subject");
     expect(messageOf(PC_REPO)).toMatch(/^Change-Id: /m);
-    expect(messageOf(PC_REPO)).toMatch(/^Devenv-Action: nothing$/m);
   });
 
   it("amend, cherry-pick and rebase keep the Change-Id", () => {
@@ -384,7 +332,7 @@ describe("prepare-commit-msg", () => {
     expect(messageOf(PC_REPO)).toMatch(/^Change-Id: /m);
   });
 
-  it("a WIP commit gets neither a Change-Id nor a placeholder", () => {
+  it("a WIP commit gets no Change-Id", () => {
     writeFileSync(MSG, "WIP: scratch\n");
     const r = run(PCM, [MSG, "message"]);
     expect(r.status).toBe(0);
@@ -437,7 +385,7 @@ describe("prepare-commit-msg", () => {
     expect(r.status).toBe(0);
     expect(r.out).toContain("no editor will open");
     expect(r.out).toContain("unset the GIT_EDITOR/core.editor override");
-    expect(readFileSync(MSG, "utf8")).toContain("Devenv-Action: nothing");
+    expect(readFileSync(MSG, "utf8")).toContain("Change-Id: ");
   });
 
   it("editor flow stays silent when a real editor resolves", () => {
@@ -451,6 +399,6 @@ describe("prepare-commit-msg", () => {
     const r = spawnSync(PCM, [MSG, ""], { cwd: PC_REPO, encoding: "utf8", env });
     expect(r.status).toBe(0);
     expect((r.stdout ?? "") + (r.stderr ?? "")).not.toContain("no editor will open");
-    expect(readFileSync(MSG, "utf8")).toContain("Devenv-Action: nothing");
+    expect(readFileSync(MSG, "utf8")).toContain("Change-Id: ");
   });
 });

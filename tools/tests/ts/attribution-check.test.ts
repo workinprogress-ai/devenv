@@ -80,7 +80,7 @@ describe("attribution-check", () => {
 
   describe("--message-file (the commit-msg hook)", () => {
     it("passes a clean message", () => {
-      expect(run(["--message-file", messageFile("patch: a change\n\nBody.\n\nDevenv-Action: nothing\n")]).status).toBe(0);
+      expect(run(["--message-file", messageFile("patch: a change\n\nBody.\n\nExample-Trailer: nothing\n")]).status).toBe(0);
     });
 
     it("rejects a trailer, naming the line and telling the author what to do", () => {

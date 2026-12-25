@@ -4,7 +4,7 @@
 // subprocess against a freshly built fixture.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,18 +53,20 @@ function logContent(): string {
 function runCheck(answers: string, extraEnv: Record<string, string> = {}): { status: number; out: string } {
   const r = spawnSync("bash", [join(CLONE, ".devcontainer/check-update-devenv-repo.sh")], {
     input: `${answers}\n`,
-    env: { ...process.env, ...IDENTITY, GIT_UPDATE_LOG: LOG, ...extraEnv },
+    // A throwaway HOME: a completed update leaves its rebuild marker there.
+    env: { ...process.env, ...IDENTITY, HOME: join(TMP, "home"), GIT_UPDATE_LOG: LOG, ...extraEnv },
     encoding: "utf8",
   });
   return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
 }
 
-// Put a new commit on origin (optionally with a Devenv-Action trailer), then
+const rebuildDue = (): boolean => existsSync(join(TMP, "home", ".devenv_rebuild_required"));
+
+// Put a new commit on origin, then
 // fetch it into the clone so origin/master is ahead of the clone.
-function advanceOrigin(trailer = ""): void {
+function advanceOrigin(): void {
   spawnSync("git", ["clone", "-q", ORIGIN, OTHER], { encoding: "utf8", env: { ...process.env, ...IDENTITY } });
-  const msg = trailer ? ["-m", "change", "-m", `Devenv-Action: ${trailer}`] : ["-m", "change"];
-  git(["commit", "-q", "--allow-empty", ...msg], OTHER);
+  git(["commit", "-q", "--allow-empty", "-m", "change"], OTHER);
   git(["push", "-q", "origin", "master"], OTHER);
   git(["fetch", "-q", "origin"], CLONE);
 }
@@ -100,6 +102,7 @@ beforeEach(() => {
   CLONE = join(TMP, "clone");
   OTHER = join(TMP, "other");
   LOG = join(TMP, "git-update.log");
+  mkdirSync(join(TMP, "home"));
   const env = { ...process.env, ...IDENTITY };
   spawnSync("git", ["init", "-q", "--bare", "-b", "master", ORIGIN]);
   spawnSync("git", ["clone", "-q", ORIGIN, CLONE], { encoding: "utf8", env });
@@ -116,8 +119,7 @@ beforeEach(() => {
   cpSync(join(ROOT, "tools/lib/core"), join(CLONE, "tools/lib/core"), { recursive: true });
   // git-update stand-in: succeeds or fails on demand, records that it ran,
   // and (like the real tool after a rewritten update) moves HEAD to
-  // origin/master when GIT_UPDATE_RESET is set — the post-update scan needs
-  // the new HEAD to exist.
+  // origin/master when GIT_UPDATE_RESET is set.
   writeFileSync(
     join(CLONE, "tools/git-update"),
     [
@@ -141,7 +143,7 @@ beforeEach(() => {
 
 describe("check-update-devenv-repo", () => {
   it("uncommitted changes with an update on offer: refuses and exits 1", () => {
-    advanceOrigin("");
+    advanceOrigin();
     writeFileSync(join(CLONE, "tools/git-update"), "dirty\n", { flag: "a" });
     const r = runCheck("y");
     expect(r.status).toBe(1);
@@ -195,7 +197,7 @@ describe("check-update-devenv-repo", () => {
     const r = runCheck("y", { GIT_UPDATE_PULL: "1" });
     expect(r.status).toBe(0);
     expect(r.out).toContain("a private branch (feature)");
-    expect(r.out).toContain("Update complete.");
+    expect(rebuildDue()).toBe(true);
   });
 
   it("behind on a channel branch: offers the update naming the channel", () => {
@@ -212,25 +214,29 @@ describe("check-update-devenv-repo", () => {
   });
 
   it("behind on master, answering n: exit 1 and nothing is pulled", () => {
-    advanceOrigin("");
+    advanceOrigin();
     const r = runCheck("n");
     expect(r.status).toBe(1);
+    expect(rebuildDue()).toBe(false);
     expect(logContent()).toBe("");
   });
 
-  it("behind on master, answering y: updates and reports completion, exit 0", () => {
-    advanceOrigin("");
+  it("behind on master, answering y: updates, asks for a rebuild and nothing else, exit 0", () => {
+    advanceOrigin();
     const r = runCheck("y");
     expect(r.status).toBe(0);
-    expect(r.out).toContain("Update complete.");
+    expect(r.out).toContain("Dev Containers: Rebuild Container");
+    expect(rebuildDue()).toBe(true);
+    // The log would also show a bootstrap run.
     expect(logContent()).toBe("ran\n");
   });
 
   it("behind on master, update fails: exits 1 with guidance", () => {
-    advanceOrigin("");
+    advanceOrigin();
     const r = runCheck("y", { GIT_UPDATE_RC: "1" });
     expect(r.status).toBe(1);
     expect(r.out).toContain("Error updating the repository");
+    expect(rebuildDue()).toBe(false);
   });
 
   it("the update-check script has no cd-back or return before exit", () => {
@@ -240,32 +246,6 @@ describe("check-update-devenv-repo", () => {
     expect(r.status ?? 1).toBe(1);
   });
 
-  it("a bootstrap trailer asks before running bootstrap, and runs it on y", () => {
-    advanceOrigin("bootstrap");
-    const r = runCheck("y\ny\nn", { GIT_UPDATE_PULL: "1" });
-    expect(r.status).toBe(0);
-    expect(r.out).toContain("Post-update action: run bootstrap");
-    expect(logContent()).toContain("bootstrap");
-  });
-
-  it("a bootstrap trailer answered n skips bootstrap", () => {
-    advanceOrigin("bootstrap");
-    const r = runCheck("y\nn", { GIT_UPDATE_PULL: "1" });
-    expect(r.status).toBe(0);
-    expect(logContent()).not.toMatch(/^bootstrap$/m);
-  });
-
-  it("the highest-priority trailer across the pulled commits wins", () => {
-    spawnSync("git", ["clone", "-q", ORIGIN, OTHER], { encoding: "utf8", env: { ...process.env, ...IDENTITY } });
-    git(["commit", "-q", "--allow-empty", "-m", "one", "-m", "Devenv-Action: restart"], OTHER);
-    git(["commit", "-q", "--allow-empty", "-m", "two", "-m", "Devenv-Action: recreate"], OTHER);
-    git(["commit", "-q", "--allow-empty", "-m", "three", "-m", "Devenv-Action: nothing"], OTHER);
-    git(["push", "-q", "origin", "master"], OTHER);
-    git(["fetch", "-q", "origin"], CLONE);
-    const r = runCheck("y\n3", { GIT_UPDATE_PULL: "1" });
-    expect(r.out).toContain("recreate container");
-  });
-
   it("devenv-update and the update check share one post-update routine", () => {
     const check = readFileSync(join(ROOT, ".devcontainer/check-update-devenv-repo.sh"), "utf8");
     // The second consumer is the devenv-update shell function, now
@@ -273,14 +253,10 @@ describe("check-update-devenv-repo", () => {
     const bashFunctions = readFileSync(join(ROOT, "tools/ts/setup-steps/bash-functions.ts"), "utf8");
     expect(check).toContain("post-update.bash");
     expect(bashFunctions).toContain("post-update.bash");
-    expect(check).not.toContain("action_priority()");
-    // Both consumers pass the rewritten-update scan base the same way.
-    expect(bashFunctions).toContain("GIT_UPDATE_SCAN_BASE");
-    expect(check).toContain("GIT_UPDATE_SCAN_BASE");
   });
 
   it("ordinary divergence (local commits plus new remote commits): silent, exit 0, nothing pulled", () => {
-    advanceOrigin("");
+    advanceOrigin();
     git(["commit", "-q", "--allow-empty", "-m", "local only"], CLONE);
     const r = runCheck("");
     expect(r.status).toBe(0);
@@ -327,7 +303,7 @@ describe("check-update-devenv-repo", () => {
 
   it("local commits that were never on the remote stay silent even with several fetches", () => {
     git(["commit", "-q", "--allow-empty", "-m", "local only"], CLONE);
-    advanceOrigin("");
+    advanceOrigin();
     git(["commit", "-q", "--allow-empty", "-m", "more upstream"], OTHER);
     git(["push", "-q", "origin", "master"], OTHER);
     git(["fetch", "-q", "origin"], CLONE);
@@ -337,7 +313,7 @@ describe("check-update-devenv-repo", () => {
   });
 
   it("a shallow clone's missing history reads as not rewritten, never as a false alarm", () => {
-    advanceOrigin("");
+    advanceOrigin();
     git(["commit", "-q", "--allow-empty", "-m", "local only"], CLONE);
     const shallow = join(TMP, "shallow");
     spawnSync("git", ["clone", "-q", "--depth", "1", `file://${ORIGIN}`, shallow], { encoding: "utf8", env: { ...process.env, ...IDENTITY } });
@@ -361,8 +337,9 @@ describe("check-update-devenv-repo", () => {
     rewriteOrigin();
     const r = runCheck("y", { GIT_UPDATE_RESET: "1" });
     expect(r.status).toBe(0);
-    expect(logContent()).toContain("ran");
+    expect(logContent()).toBe("ran\n");
     expect(r.out).toContain("no unique commits");
+    expect(rebuildDue()).toBe(true);
   });
 
   it("rewritten: unique local commit, y delegates (git-update replays)", () => {
@@ -390,22 +367,6 @@ describe("check-update-devenv-repo", () => {
     expect(r.out).toContain("update manually");
   });
 
-  it("rewritten: Devenv-Action scan uses the tight base — local replayed trailers excluded", () => {
-    // Upstream trailer = recreate (must fire); the consumer's own replayed
-    // commit also carries one — harmless duplicate. The scan excludes
-    // local-only trailers because the range stops at the last UPSTREAM commit.
-    spawnSync("git", ["clone", "-q", ORIGIN, OTHER], { encoding: "utf8", env: { ...process.env, ...IDENTITY } });
-    git(["commit", "-q", "--amend", "--allow-empty", "-m", "rewritten base", "-m", "Devenv-Action: recreate"], OTHER);
-    git(["push", "-q", "--force", "origin", "master"], OTHER);
-    git(["fetch", "-q", "origin"], CLONE);
-    // Consumer has unique work WITH a trailer (e.g. they carried a fork-only
-    // commit that once asked for a bootstrap replay).
-    git(["commit", "-q", "--allow-empty", "-m", "consumer work", "-m", "Devenv-Action: recreate"], CLONE);
-    const r = runCheck("y\nn", { GIT_UPDATE_RESET: "1" });
-    expect(r.status).toBe(0);
-    expect(r.out).toContain("recreate container");
-  });
-
   it("rewritten: end-to-end through the REAL git-update (replay path)", () => {
     rewriteOrigin();
     // Replace the stand-in with the real tool (its rewritten path needs the
@@ -420,57 +381,23 @@ describe("check-update-devenv-repo", () => {
     expect(subjects).toContain("tools: real git-update");
   });
 
-  it("rewritten: the real git-update emits GIT_UPDATE_SCAN_BASE=<pre-rewrite tip> on stdout (producer contract)", () => {
-    // Producer half of the scan-base contract: the tool prints the machine-
-    // parseable line (the consumers capture stdout and sed it out — a child
-    // cannot set the consumer's env). The value is the PRE-rewrite tip.
-    rewriteOrigin();
-    const pastTip = git(["rev-parse", "HEAD"], CLONE).out.trim(); // clone is untouched pre-update
-    setupE2eClone();
-    const r = runCheck("y");
-    expect(r.status).toBe(0);
-    const lines = r.out.split("\n").filter((l) => l.startsWith("GIT_UPDATE_SCAN_BASE="));
-    expect(lines.length).toBeGreaterThan(0);
-    const emitted = lines.at(-1)!.slice("GIT_UPDATE_SCAN_BASE=".length);
-    expect(emitted).not.toBe("");
-    expect(gitStatus(["cat-file", "-t", emitted], CLONE)).toBe(0);
-    void pastTip;
-  });
-
   // ── End-to-end scenarios: fork rewritten → consumer updates ─────────────
   // These drive the whole flow with the real git-update: the check
-  // classifies, prompts, delegates, and the post-update scan runs on the
-  // tight base.
+  // classifies, prompts, delegates, and asks for a rebuild.
 
-  it("rewritten: local replayed commit's own trailer does not re-fire actions", () => {
-    // Upstream has NO trailer; the consumer's local commit carries one. The
-    // scan ceiling is origin/<branch>, so the replayed local commit is
-    // outside the scan window and its trailer must not fire anything.
-    setupE2eClone();
-    spawnSync("git", ["clone", "-q", ORIGIN, OTHER], { encoding: "utf8", env: { ...process.env, ...IDENTITY } });
-    git(["commit", "-q", "--amend", "--allow-empty", "-m", "rewritten base"], OTHER);
-    git(["push", "-q", "--force", "origin", "master"], OTHER);
-    git(["fetch", "-q", "origin"], CLONE);
-    git(["commit", "-q", "--allow-empty", "-m", "consumer work", "-m", "Devenv-Action: recreate"], CLONE);
-    const r = runCheck("y\n");
-    expect(r.status).toBe(0);
-    expect(r.out).toContain("replaying local commits");
-    expect(r.out).not.toContain("Post-update action");
-  });
-
-  it("e2e reset path: consumer with no unique work updates, upstream trailer fires", () => {
+  it("e2e reset path: consumer with no unique work updates and is asked to rebuild", () => {
     // The tool swap is pushed, then THAT tip is rewritten: the clone's HEAD
     // is exactly the replaced tip (verdict=clean — nothing unique locally).
     setupE2eClone();
     git(["push", "-q", "origin", "master"], CLONE);
     spawnSync("git", ["clone", "-q", ORIGIN, OTHER], { encoding: "utf8", env: { ...process.env, ...IDENTITY } });
-    git(["commit", "-q", "--amend", "--allow-empty", "-m", "rewritten (tools+base)", "-m", "Devenv-Action: bootstrap"], OTHER);
+    git(["commit", "-q", "--amend", "--allow-empty", "-m", "rewritten (tools+base)"], OTHER);
     git(["push", "-q", "--force", "origin", "master"], OTHER);
     git(["fetch", "-q", "origin"], CLONE);
-    const r = runCheck("y\nn");
+    const r = runCheck("y");
     expect(r.status).toBe(0);
     expect(r.out).toContain("no unique commits");
-    expect(r.out).toContain("run bootstrap");
+    expect(rebuildDue()).toBe(true);
     // HEAD now sits on the rewritten history.
     expect(git(["rev-parse", "master"], CLONE).out).toBe(git(["rev-parse", "origin/master"], CLONE).out);
   });

@@ -129,7 +129,7 @@ below is TypeScript.
 
 | Kind | Members | Reason |
 |---|---|---|
-| exec glue | `tools/<name>` depth-1 stubs, git-hook shims (`.husky/`), `tools/internal/` entry points (`_on_*.sh`, the `prepare-commit-msg` and `commit-action-check` shims), the `tools/run-devenv-tests` wrapper | an entry point must be an executable file; a stub holds no logic, it execs |
+| exec glue | `tools/<name>` depth-1 stubs, git-hook shims (`.husky/`), `tools/internal/` entry points (`_on_*.sh`, the `prepare-commit-msg` and `commit-message-check` shims), the `tools/run-devenv-tests` wrapper | an entry point must be an executable file; a stub holds no logic, it execs |
 | shell runtime artifacts | `git-completion.bash`, `bash_completion_custom`, `bash-prompt.sh`, `zsh-prompt.sh` | files that ARE bash by their nature |
 | host-side setup | the `setup` script | runs before a container, and before node, exists |
 | container bootstrap | `.devcontainer/*.sh` / `*.bash`, and the bootstrap surface under `tools/lib/` (see below) | runs before node is installed |

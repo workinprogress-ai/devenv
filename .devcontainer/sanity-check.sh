@@ -1,12 +1,25 @@
 #!/bin/bash
 # sanity-check.sh - startup sanity checks.
 #
-# Sourced by the generated shell rc (checks run once per terminal tree) and
+# Sourced by the generated shell rc (checks run once per terminal tree, except
+# the rebuild reminder, which every interactive shell shows) and
 # executed by startup.sh at container start. Plain bash throughout: nothing in
 # this file is eval-expanded. A failing check prints a loud warning but never
 # blocks the shell. Helpers are unset at the end so nothing leaks into the
 # caller's shell. The exported marker makes nested shells and re-sourcing skip
 # the checks.
+
+# A pending rebuild is announced in every interactive shell. This must stay above
+# the exported marker: VS Code passes its own environment, marker included, to
+# each terminal it opens, so nothing below the marker runs there.
+case $- in
+    *i*)
+        if [ -f "$HOME/.devenv_rebuild_required" ]; then
+            # shellcheck source=./post-update.bash
+            ( . "$DEVENV_ROOT/.devcontainer/post-update.bash" && devenv_rebuild_notice )
+        fi
+        ;;
+esac
 
 if [ -n "${DEVENV_SANITY_CHECKED:-}" ]; then
     # Sourced: return; executed (startup.sh): exit.

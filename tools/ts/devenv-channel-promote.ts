@@ -188,12 +188,9 @@ function parseArgs(): Args {
 
 const commitLabel = (c: { sha: string; subject: string }): string => `${c.sha.slice(0, 12)} ${c.subject}`;
 
-function refusalText(c: RefusedCommit, destination: Channel): string {
+function refusalText(c: RefusedCommit): string {
   if (c.reason === "merge-commit") return `merge commit, which cannot be replayed: ${commitLabel(c)}`;
   const other = c.counterpart === undefined ? "" : commitLabel(c.counterpart);
-  if (c.reason === "action-lost") {
-    return `dropping ${commitLabel(c)} would lose its Devenv-Action: ${other} (on ${destination}) does not carry it`;
-  }
   if (c.reason === "duplicate-change-id") {
     return `two commits would share a Change-Id in one history: ${commitLabel(c)} and ${other}\n` +
       "Give one of them a new Change-Id (amend it without the trailer; the commit hook adds a new one). If you are applying a reverted change again, revert the revert instead.";
@@ -202,10 +199,10 @@ function refusalText(c: RefusedCommit, destination: Channel): string {
 }
 
 // Two commits repeating each other are one problem, not two.
-function refusals(refused: RefusedCommit[], destination: Channel): string[] {
+function refusals(refused: RefusedCommit[]): string[] {
   const mirrored = (c: RefusedCommit, index: number): boolean =>
     refused.slice(0, index).some((e) => e.sha === c.counterpart?.sha && e.counterpart?.sha === c.sha);
-  return refused.filter((c, i) => !mirrored(c, i)).map((c) => refusalText(c, destination));
+  return refused.filter((c, i) => !mirrored(c, i)).map(refusalText);
 }
 
 const byHand = (source: Channel, destination: Channel): string =>
@@ -261,7 +258,7 @@ async function pickPromotion(source: Channel, destination: Channel, sourceTip: s
   // Only what is picked can repeat a Change-Id.
   const picked = new Set(shas);
   for (const c of [...held, ...blocked]) picked.delete(c.sha);
-  const problems = refusals([...blocked, ...duplicateChangeIds(null, destinationTip, sourceTip, picked)], destination);
+  const problems = refusals([...blocked, ...duplicateChangeIds(null, destinationTip, sourceTip, picked)]);
   if (problems.length > 0) {
     logError(`cannot pick from ${source} to ${destination}; nothing was changed.\n${problems.join("\n")}`);
     process.exit(EXIT_API_FAILURE);
@@ -318,7 +315,7 @@ const useFix = (source: Channel, destination: Channel): string =>
 // rewritten however the content is settled.
 function pairOrStop(source: Channel, destination: Channel, sourceTip: string, destinationTip: string): Pairing {
   const pairing = pairCommits(null, sourceTip, destinationTip);
-  const problems = refusals(pairing.refused, destination);
+  const problems = refusals(pairing.refused);
   const tags = tagsOrphanedByRewrite(null, sourceTip, destinationTip);
   if (tags.length > 0) {
     problems.push(`rewriting ${source} would orphan these tags: ${tags.join(", ")}`);
@@ -461,7 +458,7 @@ async function repairMessage(suggested: string): Promise<string> {
   }
   const id = changeIdGenerate();
   if (id === null) throw new Error("could not generate a Change-Id");
-  return `${subject}\n\nDevenv-Action: nothing\nChange-Id: ${id}\n`;
+  return `${subject}\n\nChange-Id: ${id}\n`;
 }
 
 async function askToContinue(message: string): Promise<boolean> {
@@ -569,7 +566,7 @@ async function pushRepair(repair: Repair): Promise<void> {
 function stopOnRepeats(source: Channel, destination: Channel, sourceTip: string, destinationTip: string): void {
   const repeated = duplicateChangeIds(null, destinationTip, sourceTip);
   if (repeated.length === 0) return;
-  logError(`cannot promote ${source} to ${destination}; nothing was changed.\n${refusals(repeated, destination).join("\n")}`);
+  logError(`cannot promote ${source} to ${destination}; nothing was changed.\n${refusals(repeated).join("\n")}`);
   process.exit(EXIT_API_FAILURE);
 }
 

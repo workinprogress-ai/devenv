@@ -299,7 +299,7 @@ describe("--fix when the results differ", () => {
     expect(r.status, r.out).toBe(0);
     expect(content("f.txt")).toBe("amended\n");
     expect(fx.git(["rev-parse", `${CANARY}^`], fx.origin).out.trim()).toBe(beta);
-    expect(message(CANARY)).toMatch(/^fix: keep canary's version when reconciling with beta\n\nDevenv-Action: nothing\nChange-Id: [0-9A-Za-z]{12}\n/);
+    expect(message(CANARY)).toMatch(/^fix: keep canary's version when reconciling with beta\n\nChange-Id: [0-9A-Za-z]{12}\n/);
     expect(message(CANARY)).not.toContain("IAmendedPick");
   });
 

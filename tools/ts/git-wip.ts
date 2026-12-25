@@ -113,7 +113,7 @@ function scratchpadRefuse(tool: string, slug: string): never {
 
 function scratchpadRefusePush(tool: string): never {
   console.error(
-    `Error: ${tool} push is blocked on a scratchpad branch — scratch commits bypass hooks and carry no Devenv-Action/Change-Id trailers; they must never reach shared history.\n` +
+    `Error: ${tool} push is blocked on a scratchpad branch — scratch commits bypass hooks and carry no Change-Id trailer; they must never reach shared history.\n` +
       "Salvage to the base branch: repo-scratchpad promote <sha> · or leave the mode: repo-scratchpad exit",
   );
   process.exit(EXIT_CONFLICT);

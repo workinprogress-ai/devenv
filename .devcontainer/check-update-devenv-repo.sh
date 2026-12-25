@@ -1,8 +1,8 @@
 #!/bin/bash
 # check-update-devenv-repo.sh - Checks for updates and, if found, interacts with the user to perform an update.
 #
-# After pulling, the required post-update action comes from the "Devenv-Action"
-# trailers on the new commits; see post-update.bash, shared with devenv-update.
+# After pulling, the user is told to rebuild the container; see post-update.bash,
+# shared with devenv-update.
 
 # ── Setup ──────────────────────────────────────────────────────────────────
 script_path=$(readlink -f "$0")
@@ -47,14 +47,12 @@ if [ "$LOCAL_HASH" != "$BASE_HASH" ]; then
     # rewriteDetectState; the bash lib retired with the layer). Same
     # guarded contract: a classifier that cannot run reads as "not
     # rewritten" — the update offer is skipped, never guessed.
-    STATE="$(node --input-type=module -e "import('file://'+process.argv[1]+'/tools/lib/core/git.ts').then(m=>{const s=m.rewriteDetectState(process.argv[1],process.argv[2]);console.log(s.verdict+(s.pastTip?' '+s.pastTip:''))}).catch(()=>process.exit(1))" "$devenv" "$CURRENT_BRANCH" 2>/dev/null)" || {
+    VERDICT="$(node --input-type=module -e "import('file://'+process.argv[1]+'/tools/lib/core/git.ts').then(m=>console.log(m.rewriteDetectState(process.argv[1],process.argv[2]).verdict)).catch(()=>process.exit(1))" "$devenv" "$CURRENT_BRANCH" 2>/dev/null)" || {
         echo "Warning: rewrite classifier missing; cannot classify the divergence." >&2
         exit 0
     }
-    VERDICT="${STATE%% *}"
     case "$VERDICT" in
         clean|diverged)
-            PAST_TIP="${STATE#* }"
             # Uncommitted changes: refuse, same as the fast-forward path below —
             # a reset would destroy them and a rebase refuses them anyway.
             if [ -n "$(git status --porcelain)" ]; then
@@ -75,30 +73,13 @@ if [ "$LOCAL_HASH" != "$BASE_HASH" ]; then
                 * )
                     exit 1;;
             esac
-            # The scan base for Devenv-Action trailers: the pre-rewrite tip,
-            # so the scan covers exactly the new upstream commits — not the
-            # whole rewritten span. git-update emits GIT_UPDATE_SCAN_BASE=<sha>
-            # on stdout (a child cannot set this shell's env, so the env
-            # variable never propagates); capture the tool's stdout, parse
-            # the line, pass the rest through, fall back to the
-            # classifier's tip.
-            exec 3>&1
-            update_out=$("$devenv/tools/git-update" 2>&1 1>&3) || {
-                exec 3>&-
-                printf '%s\n' "$update_out" >&2
+            if ! "$devenv/tools/git-update"; then
                 echo "Error updating the repository. Please update manually (e.g., run 'git rebase origin/${CURRENT_BRANCH}')."
                 exit 1
-            }
-            exec 3>&-
-            printf '%s\n' "$update_out"
-            SCAN_BASE="$(printf '%s\n' "$update_out" | sed -n 's/^GIT_UPDATE_SCAN_BASE=//p' | tail -1)"
-            SCAN_BASE="${SCAN_BASE:-$PAST_TIP}"
+            fi
             # shellcheck source=./post-update.bash
             source "$script_folder/post-update.bash"
-            # Ceiling = origin/<branch>: upstream commits only — the consumer's
-            # replayed local commits (inside HEAD on the rebase path) must never
-            # re-fire a container action via their own trailers.
-            devenv_post_update "$LOCAL_HASH" "origin/${CURRENT_BRANCH}" "$SCAN_BASE" || exit 1
+            devenv_post_update
             exit 0
             ;;
     esac
@@ -136,18 +117,14 @@ case $answer in
         exit 1;;
 esac
 
-# Capture HEAD before pulling so we can scan only the new commits.
-PRE_UPDATE_HASH=$(git rev-parse HEAD)
-
 if ! "$devenv/tools/git-update"; then
     echo "Error updating the repository. Please update manually (e.g., run 'git pull')."
-    echo "You may also need to rebuild the dev container or re-run the bootstrap."
+    echo "After a manual update, rebuild the dev container."
     exit 1
 fi
 
-# Carry out the action the new commits call for.
 # shellcheck source=./post-update.bash
 source "$script_folder/post-update.bash"
-devenv_post_update "$PRE_UPDATE_HASH" || exit 1
+devenv_post_update
 
 exit 0

@@ -1,7 +1,6 @@
 // prepare-commit-msg — give a commit message its Change-Id trailer.
 // The hook adds a stable
-// Change-Id when the message has none, and an empty Devenv-Action
-// placeholder when an editor will open. An existing trailer is never
+// Change-Id when the message has none. An existing trailer is never
 // replaced, so amend, rebase and cherry-pick keep their identity.
 // INTERNAL machinery: invoked by the .husky/prepare-commit-msg shim.
 
@@ -24,8 +23,8 @@ function usage(): never {
 Add a Change-Id trailer to the commit message in MESSAGE_FILE. SOURCE is the second
 argument git passes to prepare-commit-msg:
 
-    (empty), template     an editor will open: also add Devenv-Action: nothing
-    message, commit       -m/-F, cherry-pick, rebase pick, amend, reword: Change-Id only
+    (empty), template     an editor will open
+    message, commit       -m/-F, cherry-pick, rebase pick, amend, reword
     merge, squash         left untouched
     WIP: subject          left untouched (temporary by design)
 
@@ -71,7 +70,7 @@ const firstLine = readFileSync(file, "utf8").split("\n", 1)[0] ?? "";
 if (firstLine.startsWith("WIP:")) process.exit(0);
 
 // NOTE: no comment-only guard here. The editor flow pre-fills trailers even
-// into the bare `-e -n` scaffold; commit-action-check's subject-presence
+// into the bare `-e -n` scaffold; commit-message-check's subject-presence
 // guard then fails the commit at commit-msg time if the author closes
 // without typing a subject. Removing the prefill instead would break the
 // editor-populates-footers flow.
@@ -103,9 +102,6 @@ if (sourceKind === "" || sourceKind === "template") {
     process.stderr.write(
       `warning: the effective editor is '${editor}' (a no-op) — no editor will open and the prefilled trailers will be committed as the message; unset the GIT_EDITOR/core.editor override to restore the interactive flow\n`,
     );
-  }
-  if (changeIdGetTrailer(message, "Devenv-Action") === "") {
-    trailers.push(`--trailer`, `Devenv-Action: nothing`);
   }
 }
 

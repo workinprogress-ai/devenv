@@ -61,51 +61,25 @@ If Docker is not running the script yet, the same effect is `sudo umount /dev/<n
 
 ## Updating the dev environment
 
-The dev environment will check for updates to its code. This happens periodically. If it finds an update has happened (a new commit has been pushed to the branch the clone tracks in the `devenv` repo) then it will warn the user when a command line is opened. The check works on every branch kind — the released `master` channel, a `channels/beta` or `channels/canary` release channel (see [Channels](./Channels.md)), or a private branch — and the offer message names the kind. The user is given the option to pull the latest changes on that branch. `devenv-update` accepts `--channel <name>` to switch channels: a forward switch (to a more recent channel) is treated exactly like a normal update, while a switch back to a less recent channel always requires a container rebuild (the trailer scan and bootstrap are skipped — the container matches the channel you came from, not the one you went back to). It also accepts `--version <v>` (synonym `--tag`) to pin to a release tag; while pinned, the check prints a one-line pinned notice instead of offering an update, and `--channel <name>` returns to a channel.
+The dev environment will check for updates to its code. This happens periodically. If it finds an update has happened (a new commit has been pushed to the branch the clone tracks in the `devenv` repo) then it will warn the user when a command line is opened. The check works on every branch kind — the released `master` channel, a `channels/beta` or `channels/canary` release channel (see [Channels](./Channels.md)), or a private branch — and the offer message names the kind. The user is given the option to pull the latest changes on that branch. `devenv-update` accepts `--channel <name>` to switch channels: a switch in either direction is an update like any other. It also accepts `--version <v>` (synonym `--tag`) to pin to a release tag; while pinned, the check prints a one-line pinned notice instead of offering an update, and `--channel <name>` returns to a channel.
 
 Because this repository is a soft fork (see [Forking](./Forking.md)), a maintainer sync brings upstream history into `master` and force-pushes it — the remote history is rewritten. The update check recognizes this shape and still offers the same y/n update: when your clone has no commits of its own, the update resets onto the rewritten `origin/master`; when it does, your commits are replayed on top with rebase (a conflicting rebase aborts with your branch untouched). A dirty working tree is always refused first, and ordinary divergence — local commits that were never on the remote — stays silent, as normal for a fork.
 
-After updating, the update script determines what action — if any — is required from the user. It does this by reading a `Devenv-Action` trailer from the body of every new upstream commit. The highest-priority trailer across all pulled commits wins.
+**After every update, rebuild the container**: in VS Code, press F1 and run `Dev Containers: Rebuild Container`. This holds for `devenv-update` in all its forms and for the update offered when a command line is opened. An update only brings in the new devenv code; it does not run bootstrap or restart anything. The rebuild runs bootstrap in a fresh container, so the installed tools match the code again.
 
-### Devenv-Action commit trailer
+**When the rebuild's setup has finished, restart the container once.** The last thing setup prints is the command for that, with the full path on your host, ready to copy into a host terminal. It runs the script described in [Restarting the dev container](#restarting-the-dev-container).
 
-Every commit to this repository **must** include a `Devenv-Action` trailer in the commit body. This trailer tells the update script what the consumer needs to do after pulling the change. The commit hook will reject commits that omit it, and so will the `commit-messages` CI job on every pull request (both run `tools/internal/commit-action-check`, so a clone without hooks cannot land a trailer-less commit).
+Until you rebuild, every new terminal reminds you. The reminder is a marker file in the container's home folder (`~/.devenv_rebuild_required`), which a rebuild replaces, so it goes away by itself. An update that finds nothing new asks for nothing. If you update the checkout by hand (for example with `git pull`), there is no reminder: rebuild anyway.
 
-Valid values, in ascending order of severity:
+## Restarting the dev container
 
-| Trailer value | Meaning |
-|---------------|---------|
-| `nothing` | No action needed — the update is self-contained |
-| `restart` | The dev container must be restarted |
-| `bootstrap` | Re-run bootstrap (implies a restart) |
-| `recreate` | Rebuild / recreate the dev container (implies bootstrap + restart) |
+Restart the dev container from a terminal **on the host**, with the script in your devenv checkout:
 
-When multiple commits are pulled at once, the highest-ranked action across all of
-them is applied. The scan range after a rewritten-history update is bounded by the
-pre-rewrite tip (recorded in the reflog), and a commit the rewrite only replayed
-(same patch, author, author date and action as one you already had) is skipped,
-so its trailer does not fire a second time. A commit whose patch or action
-changed counts as new, and nothing is skipped when the rewrite removed a commit.
-
-**Format** — add the trailer as a standalone line at the end of the commit body, separated from the subject by a blank line:
-
-```text
-feat: add redis client tooling
-
-Adds a wrapper script and VS Code extension for the Redis client.
-
-Devenv-Action: nothing
+```bash
+.host/host-dev-container-restart.sh
 ```
 
-```text
-fix: update devcontainer base image to bookworm
-
-The previous image reached end-of-life.
-
-Devenv-Action: recreate
-```
-
-Use the lowest action that is actually needed. `recreate` forces every user to rebuild their container — reserve it for changes to `devcontainer.json`, base image bumps, or new features. Use `nothing` for documentation, tooling scripts, or any change that takes effect without a container lifecycle event.
+You can run it from any folder by its full path. It restarts the running container that was opened from the checkout the script is in, so containers of other forks or projects are left alone. It looks in podman and docker and uses the one that has the container. When no container was opened from exactly that path, a single container whose folder has the same name is accepted, unless that folder is another checkout on your host. When none or several match, it restarts nothing and lists what it found.
 
 ## Folder structure in the dev environment
 

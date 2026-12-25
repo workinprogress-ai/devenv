@@ -25,8 +25,7 @@ Provisioning runs in two stages:
    globals (pnpm/turbo), the Copilot CLI, repo dependencies, and everything that composes the
    workspace (env vars, bashrc integration, credentials, tool symlinks,
    copilot/claude integration, side-repo syncs, package sources). It runs
-   non-interactively and idempotently; every step is safe to re-run, and
-   `run_update_tasks` re-executes it on container updates.
+   non-interactively and idempotently; every step is safe to re-run.
 
 The handoff point is deliberate: the TS stage only starts once `node` is
 installed. If node is missing or broken, `run_setup_first_run` prints the
@@ -42,7 +41,7 @@ steps become TS-native.
 1. **`.devcontainer/bootstrap.bash`** - Bootstrap function library
    - Contains all bootstrap functions
    - Can be sourced independently
-   - Provides `run_bootstrap_tasks()` for full bootstrap and `run_update_tasks()` for convergent reruns
+   - Provides `run_bootstrap_tasks()` for full bootstrap
 
 2. **`.devcontainer/bootstrap.sh`** - Main bootstrap entry point
    - Sources `bootstrap.bash`
@@ -98,14 +97,10 @@ at fixed points, always in this order:
 - **A writer after that:** `git-update` and the other toolbox writers unlock around their own write and lock again
   when they finish.
 
-## Update Bootstrap Flow
+## Updates
 
-The convergent update runner executes `run_update_tasks` (used by `devenv-update`) and intentionally excludes destructive steps used for fresh installs.
-
-- Included: the whole thin stage plus `setup.ts --all` (idempotent — every step reconciles), custom bootstrap hooks
-- Excluded: `init_bootstrap_run_time`, `reset_bashrc_to_original`, `finish_message`
-
-Important: when adding/reordering tasks in `run_bootstrap_tasks`, update `run_update_tasks` too unless the task is intentionally destructive.
+Updating devenv does not run bootstrap. The user rebuilds the container after an update, and the new container
+runs the full bootstrap (see [Updating the dev environment](Dev-container-environment.md#updating-the-dev-environment)).
 
 ## Customization Options
 

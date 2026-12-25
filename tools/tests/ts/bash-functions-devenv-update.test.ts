@@ -2,10 +2,9 @@
 // .runtime/bash-functions.sh by tools/ts/setup-steps/bash-functions.ts,
 // sourced by every interactive shell via devenvrc). The function's runtime
 // sequence is executed against throwaway fixture clones with stubbed
-// git-update / bootstrap.sh / post-update.bash, locking current observable
-// behavior: pre-HEAD capture, git-update invocation, GIT_UPDATE_SCAN_BASE
-// parsing (present and absent), bootstrap run_update_tasks, devenv_post_update
-// invocation, return-code propagation, and cd-back.
+// git-update / post-update.bash, locking its observable behavior: a rebuild is
+// asked for exactly when the checkout moved, bootstrap never runs, return codes
+// propagate, and the caller's folder is restored.
 //
 // Extraction follows the bootstrap-functions suite's pattern: sed-extract the
 // function body from the file the step actually generates, source it, run it.
@@ -67,12 +66,12 @@ afterEach(() => {
 });
 
 // Build a fixture devenv root: a bin dir with stub git-update on PATH, a
-// stub bootstrap.sh, a stub post-update.bash defining devenv_post_update,
+// bootstrap.sh that must never run, a stub post-update.bash,
 // and a git repo at the root itself (DEVENV_ROOT is the repo). The real
 // channel-helpers.bash is copied in — the generated function sources it
 // from $DEVENV_ROOT/.devcontainer/.
 // All stubs append to $DEVENV_UPDATE_LOG so the call order is assertable.
-function fixtureRoot(opts: { gitUpdateOut?: string[]; gitUpdateRc?: number; postUpdateRc?: number } = {}): { root: string; log: string; bin: string } {
+function fixtureRoot(opts: { gitUpdateOut?: string[]; gitUpdateRc?: number; moves?: boolean } = {}): { root: string; log: string; bin: string } {
   const root = tmpPath("devenv");
   const bin = tmpPath("bin");
   const log = tmpPath("events.log");
@@ -85,6 +84,7 @@ function fixtureRoot(opts: { gitUpdateOut?: string[]; gitUpdateRc?: number; post
     "#!/usr/bin/env bash",
     'echo git-update >> "$DEVENV_UPDATE_LOG"',
     ...gitUpdateOut.map((l: string) => `printf '%s\\n' ${JSON.stringify(l)}`),
+    opts.moves ? 'git -C "$DEVENV_ROOT" commit -q --allow-empty -m advance' : ":",
     `exit ${opts.gitUpdateRc ?? 0}`,
     "",
   ].join("\n");
@@ -99,11 +99,7 @@ function fixtureRoot(opts: { gitUpdateOut?: string[]; gitUpdateRc?: number; post
 
   const postUpdate = [
     "#!/usr/bin/env bash",
-    "_DEVENV_POST_UPDATE_LOADED=1",
-    "devenv_post_update() {",
-    '  echo "post-update:$1:$2:$3" >> "$DEVENV_UPDATE_LOG"',
-    `  return ${opts.postUpdateRc ?? 0}`,
-    "}",
+    'devenv_post_update() { echo rebuild-asked >> "$DEVENV_UPDATE_LOG"; }',
     "",
   ].join("\n");
 
@@ -148,7 +144,7 @@ function runUpdate(root: string, bin: string, log: string, startDir: string): { 
   const r = spawnSync("bash", ["-c", script], {
     encoding: "utf8",
     env: {
-      ...process.env,
+      ...process.env, ...IDENTITY,
       DEVENV_ROOT: root,
       DEVENV_UPDATE_LOG: log,
       PATH: `${bin}:${process.env.PATH ?? ""}`,
@@ -222,11 +218,7 @@ function channelFixture(channels: string[]): { root: string; log: string; bin: s
     join(root, ".devcontainer", "post-update.bash"),
     [
       "#!/usr/bin/env bash",
-      "_DEVENV_POST_UPDATE_LOADED=1",
-      "devenv_post_update() {",
-      '  echo "post-update:$1:$2:$3" >> "$DEVENV_UPDATE_LOG"',
-      "  return 0",
-      "}",
+      'devenv_post_update() { echo rebuild-asked >> "$DEVENV_UPDATE_LOG"; }',
       "",
     ].join("\n"),
   );
@@ -275,86 +267,36 @@ const currentBranch = (root: string): string =>
 
 
 describe("devenv-update function (runtime sequence)", () => {
-  it("runs the full sequence in order: git-update, bootstrap update tasks, post-update scan", () => {
-    const { root, log, bin } = fixtureRoot();
-    const sha = gitify(root);
-    const startDir = tmpPath("start");
-    mkdirSync(startDir, { recursive: true });
-    const r = runUpdate(root, bin, log, startDir);
-    expect(r.status).toBe(0);
-    // No scan base: the function passes the pre-update hash alone — the
-    // new_ref defaulting to HEAD lives inside devenv_post_update itself.
-    expect(readLog(log)).toEqual(["git-update", "bootstrap:run_update_tasks", `post-update:${sha}::`]);
-    expect(r.out).toContain(`cwd-after=${startDir}`);
-  });
-
-  it("parses GIT_UPDATE_SCAN_BASE from git-update stdout and passes it as the scan base", () => {
-    const { root, log, bin } = fixtureRoot({ gitUpdateOut: ["On branch 'master'.", "GIT_UPDATE_SCAN_BASE=deadbeef", "Fast-forward"] });
-    const sha = gitify(root);
-    const startDir = tmpPath("start");
-    mkdirSync(startDir, { recursive: true });
-    const r = runUpdate(root, bin, log, startDir);
-    expect(r.status).toBe(0);
-    expect(readLog(log)).toEqual(["git-update", "bootstrap:run_update_tasks", `post-update:${sha}:HEAD:deadbeef`]);
-    // The scan-base line is stripped from the passthrough output.
-    expect(r.out).not.toContain("GIT_UPDATE_SCAN_BASE=deadbeef");
-    expect(r.out).toContain("On branch 'master'.");
-    expect(r.out).toContain("Fast-forward");
-  });
-
-  it("uses the LAST GIT_UPDATE_SCAN_BASE line when several are present", () => {
-    const { root, log, bin } = fixtureRoot({ gitUpdateOut: ["GIT_UPDATE_SCAN_BASE=first", "GIT_UPDATE_SCAN_BASE=second"] });
-    const sha = gitify(root);
-    const startDir = tmpPath("start");
-    mkdirSync(startDir, { recursive: true });
-    const r = runUpdate(root, bin, log, startDir);
-    expect(r.status).toBe(0);
-    expect(readLog(log)).toEqual(["git-update", "bootstrap:run_update_tasks", `post-update:${sha}:HEAD:second`]);
-  });
-
-  it("git-update failure: returns 1 early, no bootstrap, no post-update", () => {
-    const { root, log, bin } = fixtureRoot({ gitUpdateRc: 1, gitUpdateOut: ["Error: diverged"] });
+  function update(opts: Parameters<typeof fixtureRoot>[0]): { status: number; out: string; events: string[]; startDir: string } {
+    const { root, log, bin } = fixtureRoot(opts);
     gitify(root);
     const startDir = tmpPath("start");
     mkdirSync(startDir, { recursive: true });
     const r = runUpdate(root, bin, log, startDir);
-    expect(r.status).toBe(1);
-    expect(readLog(log)).toEqual(["git-update"]);
-    // The cd-back still happens on the failure path.
-    expect(r.out).toContain(`cwd-after=${startDir}`);
-  });
+    return { ...r, events: readLog(log), startDir };
+  }
 
-  it("post-update failure: function returns its exit code, sequence complete", () => {
-    const { root, log, bin } = fixtureRoot({ postUpdateRc: 1 });
-    const sha = gitify(root);
-    const startDir = tmpPath("start");
-    mkdirSync(startDir, { recursive: true });
-    const r = runUpdate(root, bin, log, startDir);
-    expect(r.status).toBe(1);
-    expect(readLog(log)).toEqual(["git-update", "bootstrap:run_update_tasks", `post-update:${sha}::`]);
-  });
-
-  it("pre-HEAD is captured before git-update runs (HEAD moves during update)", () => {
-    // The stub git-update advances HEAD (commits on the fixture repo), then
-    // the post-update stub asserts the OLD sha was passed — pre-HEAD capture.
-    const { root, log, bin } = fixtureRoot();
-    const oldSha = gitify(root);
-    writeFileSync(
-      join(bin, "git-update"),
-      [
-        "#!/usr/bin/env bash",
-        'echo git-update >> "$DEVENV_UPDATE_LOG"',
-        `git -C "$DEVENV_ROOT" commit -q --allow-empty -m advance`,
-        "exit 0",
-        "",
-      ].join("\n"),
-    );
-    chmodSync(join(bin, "git-update"), 0o755);
-    const startDir = tmpPath("start");
-    mkdirSync(startDir, { recursive: true });
-    const r = runUpdate(root, bin, log, startDir);
+  it("asks for a rebuild when the update moved the checkout, and never runs bootstrap", () => {
+    const r = update({ moves: true, gitUpdateOut: ["Fast-forward"] });
     expect(r.status).toBe(0);
-    expect(readLog(log)).toEqual(["git-update", "bootstrap:run_update_tasks", `post-update:${oldSha}::`]);
+    expect(r.events).toEqual(["git-update", "rebuild-asked"]);
+    expect(r.out).toContain("Fast-forward");
+    expect(r.out).toContain(`cwd-after=${r.startDir}`);
+  });
+
+  it("asks for nothing when there was nothing to pull", () => {
+    const r = update({});
+    expect(r.status).toBe(0);
+    expect(r.events).toEqual(["git-update"]);
+    expect(r.out).toContain(`cwd-after=${r.startDir}`);
+  });
+
+  it("git-update failure: returns 1, asks for nothing, restores the folder", () => {
+    const r = update({ gitUpdateRc: 1, gitUpdateOut: ["Error: diverged"] });
+    expect(r.status).toBe(1);
+    expect(r.events).toEqual(["git-update"]);
+    expect(r.out).toContain("Error: diverged");
+    expect(r.out).toContain(`cwd-after=${r.startDir}`);
   });
 });
 
@@ -371,15 +313,11 @@ describe("devenv-update --channel (switching)", () => {
     const r = runSwitch(root, bin, log, ["--channel", "beta"], startDir);
     expect(r.status).toBe(0);
     expect(currentBranch(root)).toBe("channels/beta");
-    // Forward path: the standard sequence runs, and the scan covers the whole
-    // channel delta — the scan base is the pre-switch (master) hash.
-    const masterSha = (spawnSync("git", ["rev-parse", "master"], { cwd: root, encoding: "utf8", env: { ...process.env, ...IDENTITY } }).stdout ?? "").trim();
-    const betaSha = (spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8", env: { ...process.env, ...IDENTITY } }).stdout ?? "").trim();
-    expect(readLog(log)).toEqual(["git-update", "bootstrap:run_update_tasks", `post-update:${betaSha}:HEAD:${masterSha}`]);
+    expect(readLog(log)).toEqual(["git-update", "rebuild-asked"]);
     expect(r.out).toContain(`cwd-after=${startDir}`);
   });
 
-  it("backward switch (beta -> master): updates target to remote tip, prints rebuild instruction, skips scan", () => {
+  it("backward switch (beta -> master): updates target to remote tip and asks for a rebuild", () => {
     const { root, log, bin } = channelFixture(["beta"]);
     const env = { ...process.env, ...IDENTITY };
     spawnSync("git", ["checkout", "-q", "channels/beta"], { cwd: root, encoding: "utf8", env });
@@ -391,9 +329,7 @@ describe("devenv-update --channel (switching)", () => {
     const head = (spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8", env }).stdout ?? "").trim();
     const originMaster = (spawnSync("git", ["rev-parse", "origin/master"], { cwd: root, encoding: "utf8", env }).stdout ?? "").trim();
     expect(head).toBe(originMaster);
-    expect(r.out).toContain("requires a container rebuild");
-    expect(r.out).toContain("Rebuild Container");
-    expect(readLog(log)).toEqual([]);
+    expect(readLog(log)).toEqual(["rebuild-asked"]);
   });
 
   it("unknown channel: refused with usage, no repo mutation", () => {
@@ -448,7 +384,7 @@ describe("devenv-update --channel (switching)", () => {
     expect(r.status).toBe(0);
     expect(r.out).toContain("Already on beta");
     expect(currentBranch(root)).toBe("channels/beta");
-    expect(readLog(log).slice(0, 2)).toEqual(["git-update", "bootstrap:run_update_tasks"]);
+    expect(readLog(log)).toEqual(["git-update"]);
   });
 
   it("diverged tips (beta local ahead, target master has its own commit): backward — rebuild required", () => {
@@ -464,32 +400,18 @@ describe("devenv-update --channel (switching)", () => {
     mkdirSync(startDir, { recursive: true });
     const r = runSwitch(root, bin, log, ["--channel", "master"], startDir);
     expect(r.status).toBe(0);
-    expect(r.out).toContain("requires a container rebuild");
-    expect(readLog(log)).toEqual([]);
+    expect(readLog(log)).toEqual(["rebuild-asked"]);
   });
 
-  it("forward switch scans from the pre-switch HEAD (the whole channel delta)", () => {
-    // The trailer scan must cover pre-switch-HEAD..HEAD: a recreate trailer on
-    // a commit BETWEEN master and beta fires on the first switch, even though
-    // git-update is a no-op afterwards (the DWIM checkout lands on the tip).
+  it("forward switch whose pull then fails: still asks for a rebuild, exit 1", () => {
     const { root, log, bin } = channelFixture(["beta"]);
-    const env = { ...process.env, ...IDENTITY };
-    // A commit with a Devenv-Action trailer between master and beta's tip.
-    spawnSync("git", ["checkout", "-q", "channels/beta"], { cwd: root, encoding: "utf8", env });
-    spawnSync("git", ["commit", "-q", "--allow-empty", "-m", "needs rebuild", "-m", "Devenv-Action: recreate"], { cwd: root, encoding: "utf8", env });
-    spawnSync("git", ["push", "-q", "origin", "channels/beta"], { cwd: root, encoding: "utf8", env });
-    spawnSync("git", ["checkout", "-q", "master"], { cwd: root, encoding: "utf8", env });
+    writeFileSync(join(bin, "git-update"), '#!/usr/bin/env bash\necho git-update >> "$DEVENV_UPDATE_LOG"\nexit 1\n');
     const startDir = tmpPath("start");
     mkdirSync(startDir, { recursive: true });
     const r = runSwitch(root, bin, log, ["--channel", "beta"], startDir);
-    expect(r.status).toBe(0);
-    // The post-update stub logs old:new:scan_base — the scan base must be the
-    // pre-switch (master) hash; the old ref is the post-checkout tip (HEAD at
-    // pre_update_hash capture, after the DWIM checkout).
-    const masterSha = (spawnSync("git", ["rev-parse", "master"], { cwd: root, encoding: "utf8", env }).stdout ?? "").trim();
-    const betaTipSha = (spawnSync("git", ["rev-parse", "channels/beta"], { cwd: root, encoding: "utf8", env }).stdout ?? "").trim();
-    const lines = readLog(log);
-    expect(lines[2]).toContain(`post-update:${betaTipSha}:HEAD:${masterSha}`);
+    expect(r.status).toBe(1);
+    expect(currentBranch(root)).toBe("channels/beta");
+    expect(readLog(log)).toEqual(["git-update", "rebuild-asked"]);
   });
 
   it("fetch failure during a switch: refuses, exit 1, nothing moved", () => {
@@ -589,17 +511,15 @@ describe("devenv-update --version / --tag (pinning)", () => {
   const branch = (root: string): string =>
     (spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: root, encoding: "utf8", env: { ...process.env, ...IDENTITY } }).stdout ?? "").trim();
 
-  it("forward pin (--version v1): detaches at the tag, runs the scan from pre-checkout HEAD", () => {
+  it("a pin to the version already checked out: detaches at the tag, asks for nothing", () => {
     const { root, log, bin, v2 } = versionFixture();
     const startDir = tmpPath("start");
     mkdirSync(startDir, { recursive: true });
     const r = runPin(root, bin, log, ["--version", "v2.0.0"], startDir);
-    // The fixture's master is AT v2.0.0's commit: HEAD is an ancestor
-    // (identical), the forward lane runs, and the scan range is empty.
     expect(r.status).toBe(0);
     expect(head(root)).toBe(v2);
     expect(branch(root)).toBe("HEAD");
-    expect(readLog(log)).toEqual(["bootstrap:run_update_tasks", `post-update:${v2}:HEAD:${v2}`]);
+    expect(readLog(log)).toEqual([]);
     expect(r.out).toContain(`cwd-after=${startDir}`);
   });
 
@@ -618,6 +538,17 @@ describe("devenv-update --version / --tag (pinning)", () => {
     );
   });
 
+  it("forward pin: asks for a rebuild and never runs bootstrap", () => {
+    const { root, log, bin, v1, v2 } = versionFixture();
+    const startDir = tmpPath("start");
+    mkdirSync(startDir, { recursive: true });
+    spawnSync("git", ["checkout", "-q", "--detach", v1], { cwd: root, encoding: "utf8", env: { ...process.env, ...IDENTITY } });
+    const r = runPin(root, bin, log, ["--version", "2.0.0"], startDir);
+    expect(r.status).toBe(0);
+    expect(head(root)).toBe(v2);
+    expect(readLog(log)).toEqual(["rebuild-asked"]);
+  });
+
   it("--tag is a synonym for --version", () => {
     const { root, log, bin, v1 } = versionFixture();
     const startDir = tmpPath("start");
@@ -628,7 +559,7 @@ describe("devenv-update --version / --tag (pinning)", () => {
     expect(branch(root)).toBe("HEAD");
   });
 
-  it("backward pin: detaches at the older tag, skips scan/bootstrap, prints the rebuild message", () => {
+  it("backward pin: detaches at the older tag, asks for a rebuild", () => {
     const { root, log, bin, v1 } = versionFixture();
     const startDir = tmpPath("start");
     mkdirSync(startDir, { recursive: true });
@@ -637,8 +568,7 @@ describe("devenv-update --version / --tag (pinning)", () => {
     expect(head(root)).toBe(v1);
     expect(branch(root)).toBe("HEAD");
     expect(r.out).toContain("Pinned to v1");
-    expect(r.out).toContain("ALWAYS requires a container rebuild");
-    expect(readLog(log)).toEqual([]);
+    expect(readLog(log)).toEqual(["rebuild-asked"]);
   });
 
   it("unknown version: exit 2 with recent-tag hints, nothing moves", () => {
@@ -709,116 +639,5 @@ describe("devenv-update --version / --tag (pinning)", () => {
     // master's tip is ahead of the pin: a forward move back onto the channel.
     expect(r.status).toBe(0);
     expect(branch(root)).toBe("master");
-  });
-});
-
-describe("post-update trailer scan", () => {
-  const SCAN = fileURLToPath(new URL("../../../.devcontainer/post-update.bash", import.meta.url));
-  const env = (): NodeJS.ProcessEnv => ({ ...process.env, ...IDENTITY, HOME: tmpPath() });
-  const git = (...args: string[]): string =>
-    (spawnSync("git", args, { cwd: tmpPath("scan"), encoding: "utf8", env: env() }).stdout ?? "").trim();
-  const commit = (message: string, file?: string): string => {
-    if (file !== undefined) {
-      writeFileSync(tmpPath("scan", file), `${file}\n`);
-      git("add", file);
-    }
-    git("commit", "-q", "--allow-empty", "-m", message);
-    return git("rev-parse", "HEAD");
-  };
-  const highest = (oldRef: string, newRef: string): string =>
-    (spawnSync("bash", ["-c", `source "${SCAN}"; devenv_highest_action ${oldRef} ${newRef}`], {
-      cwd: tmpPath("scan"),
-      encoding: "utf8",
-      env: env(),
-    }).stdout ?? "").trim();
-
-  // `old` is what the user holds; `rewritten` replays the same change on a new base.
-  function rewrittenHistory(): { old: string; rewritten: () => string } {
-    mkdirSync(tmpPath("scan"), { recursive: true });
-    git("init", "-q", "-b", "master");
-    const base = commit("base");
-    const seen = commit("feat: seen\n\nDevenv-Action: recreate", "seen.txt");
-    git("checkout", "-q", "-b", "other", base);
-    commit("fix: hotfix", "hotfix.txt");
-    git("cherry-pick", seen);
-    return { old: seen, rewritten: () => git("rev-parse", "HEAD") };
-  }
-
-  it("does not fire again for a commit that was only replayed", () => {
-    const h = rewrittenHistory();
-    expect(highest(h.old, h.rewritten())).toBe("nothing");
-  });
-
-  it("fires for a new commit, including an empty trailer-only one", () => {
-    const h = rewrittenHistory();
-    commit("chore: new\n\nDevenv-Action: restart", "new.txt");
-    expect(highest(h.old, h.rewritten())).toBe("restart");
-    commit("chore: rebuild\n\nDevenv-Action: bootstrap");
-    expect(highest(h.old, h.rewritten())).toBe("bootstrap");
-  });
-
-  it("counts an empty commit even when the old side has an empty one too", () => {
-    mkdirSync(tmpPath("scan"), { recursive: true });
-    git("init", "-q", "-b", "master");
-    const base = commit("base");
-    const old = commit("chore: old empty");
-    git("checkout", "-q", "-b", "other", base);
-    expect(highest(old, commit("chore: new empty\n\nDevenv-Action: bootstrap"))).toBe("bootstrap");
-  });
-
-  it("fires for an amended commit that gained an action, with the patch unchanged", () => {
-    const h = rewrittenHistory();
-    git("commit", "-q", "--amend", "-m", "feat: seen", "-m", "Devenv-Action: bootstrap");
-    expect(highest(h.old, h.rewritten())).toBe("bootstrap");
-  });
-
-  it("fires for an amend that only re-indents, keeping the action", () => {
-    const h = rewrittenHistory();
-    writeFileSync(tmpPath("scan", "seen.txt"), "  seen.txt\n");
-    git("add", "seen.txt");
-    git("commit", "-q", "--amend", "--no-edit");
-    expect(highest(h.old, h.rewritten())).toBe("recreate");
-  });
-
-  it("still tells copies from re-indents when git is configured to always colour", () => {
-    const h = rewrittenHistory();
-    git("config", "color.ui", "always");
-    expect(highest(h.old, h.rewritten())).toBe("nothing");
-    writeFileSync(tmpPath("scan", "seen.txt"), "  seen.txt\n");
-    git("add", "seen.txt");
-    git("commit", "-q", "--amend", "--no-edit");
-    expect(highest(h.old, h.rewritten())).toBe("recreate");
-  });
-
-  it("asks again when the rewrite removed a revert that carried an action", () => {
-    const h = rewrittenHistory();
-    git("checkout", "-q", "master");
-    git("revert", "--no-edit", h.old);
-    git("commit", "-q", "--amend", "-m", "revert: seen", "-m", "Devenv-Action: bootstrap");
-    const reverted = git("rev-parse", "HEAD");
-    git("checkout", "-q", "other");
-    expect(highest(reverted, h.rewritten())).toBe("recreate");
-  });
-
-  it("asks again when the rewrite removed a plain revert", () => {
-    const h = rewrittenHistory();
-    git("checkout", "-q", "master");
-    git("revert", "--no-edit", h.old);
-    const reverted = git("rev-parse", "HEAD");
-    git("checkout", "-q", "other");
-    expect(highest(reverted, h.rewritten())).toBe("recreate");
-  });
-
-  it("is not misled by signature display being switched on", () => {
-    const h = rewrittenHistory();
-    git("config", "log.showSignature", "true");
-    expect(highest(h.old, h.rewritten())).toBe("nothing");
-  });
-
-  it("scans a plain fast-forward range as before", () => {
-    mkdirSync(tmpPath("scan"), { recursive: true });
-    git("init", "-q", "-b", "master");
-    const base = commit("base");
-    expect(highest(base, commit("feat: x\n\nDevenv-Action: restart", "x.txt"))).toBe("restart");
   });
 });

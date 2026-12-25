@@ -1,7 +1,7 @@
-// commit-action-check — enforce the Devenv-Action commit trailer.
+// commit-message-check — what every commit message in this repository must have.
 // One home for the rule:
 // message-file mode serves the local commit-msg hook; commit-range mode
-// serves CI, so a clone without hooks cannot land trailer-less commits on
+// serves CI, so a clone without hooks cannot land a WIP commit on
 // master. INTERNAL tooling: invoked by .husky/commit-msg and the CI
 // commit-messages job — not part of the user-facing tool surface.
 
@@ -13,18 +13,17 @@ import { changeIdGetFromMessage } from "../lib/core/change-id.ts";
 
 assertNodeFloor();
 
-const VALID_ACTIONS = ["nothing", "restart", "bootstrap", "recreate"] as const;
-
 function git(...args: string[]): { status: number; stdout: string; stderr: string } {
   const r = spawnSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
 function usage(): never {
-  console.log(`Usage: commit-action-check BASE HEAD
-       commit-action-check --message-file FILE
+  console.log(`Usage: commit-message-check BASE HEAD
+       commit-message-check --message-file FILE
 
-Validate the Devenv-Action trailer (valid values: ${VALID_ACTIONS.join(", ")}).
+Check commit messages: a subject, no WIP: commit in a range. A commit without a
+Change-Id trailer gets a warning only.
 
 Modes:
     BASE HEAD             Check every commit in BASE..HEAD (CI). A WIP: commit is
@@ -37,8 +36,8 @@ Options:
     -v, --version         Show version and exit
 
 Exit Codes:
-    0 every checked commit carries a valid trailer
-    1 one or more commits are missing or have an invalid trailer
+    0 every checked message passed
+    1 one or more messages failed
     2 invalid arguments`);
   process.exit(0);
 }
@@ -46,33 +45,6 @@ Exit Codes:
 function invalidArgs(message: string): never {
   console.error(`ERROR: ${message}`);
   process.exit(EXIT_MISUSE);
-}
-
-// True when the message text carries a valid trailer line.
-function hasValidTrailer(message: string): boolean {
-  const re = new RegExp(`^Devenv-Action: (${VALID_ACTIONS.join("|")})$`, "im");
-  return re.test(message);
-}
-
-function printGuidance(): void {
-  process.stderr.write(`
-
-error: Missing or invalid 'Devenv-Action' trailer.
-
-  Every commit to this repository must include a Devenv-Action trailer in the
-  commit body telling consumers what to do after pulling.
-
-  Add one of the following lines to the end of your commit message:
-
-    Devenv-Action: nothing    (no action needed)
-    Devenv-Action: restart    (restart the dev container)
-    Devenv-Action: bootstrap  (re-run bootstrap, then restart)
-    Devenv-Action: recreate   (rebuild/recreate the dev container)
-
-  Use the lowest action that is actually needed.
-  See docs/Dev-container-environment.md for guidance.
-
-`);
 }
 
 function checkMessageFile(file: string): void {
@@ -88,39 +60,33 @@ function checkMessageFile(file: string): void {
   const subject = content.split("\n", 1)[0] ?? "";
   if (subject.startsWith("WIP:")) process.exit(0);
   // fixup!/squash! messages are machine-written by git and consumed by an
-  // autosquash fold — they never reach master, so a trailer on them would be
-  // both unwriteable and meaningless (commitlint carries the same exemption).
+  // autosquash fold — they never reach master (commitlint carries the same exemption).
   if (/^(fixup!|squash!) /.test(subject)) process.exit(0);
 
   // Subject-presence guard (commit-msg hook only): prepare-commit-msg
-  // pre-fills trailers into the editor buffer. If the author closes the
-  // editor without typing a subject, the surviving message is trailers-only
-  // — git strips the comments and the trailers become the "subject", an
+  // pre-fills the Change-Id trailer into the editor buffer. If the author closes the
+  // editor without typing a subject, the surviving message is that trailer alone
+  // — git strips the comments and the trailer becomes the "subject", an
   // accidental garbage commit. The first non-comment line must be a subject
-  // that is NOT a known trailer (Conventional Commit subjects are shaped
+  // that is NOT that trailer (Conventional Commit subjects are shaped
   // "type: ..." and must not be excluded as trailers).
   const firstContent = content.split("\n").find((l) => !/^[ \t]*(#|$)/.test(l)) ?? "";
   if (
     firstContent === "" ||
     firstContent.startsWith("Change-Id:") ||
-    firstContent.startsWith("Devenv-Action:") ||
     firstContent === "<type>: <subject>"
   ) {
     process.stderr.write(`
 
 error: commit message has no subject.
 
-  The editor closed without a commit message — only the pre-filled trailers
+  The editor closed without a commit message — only the pre-filled trailer
   and comments remained. Type a subject line in the editor before saving.
 
 `);
     process.exit(1);
   }
 
-  if (!hasValidTrailer(content)) {
-    printGuidance();
-    process.exit(1);
-  }
   if (changeIdGetFromMessage(content) === null) {
     process.stderr.write(
       "warning: no Change-Id trailer; fork-export will not export this commit.\n",
@@ -151,13 +117,8 @@ function checkRange(base: string, head: string): void {
       failures++;
       continue;
     }
-    // fixup!/squash! commits are fold intermediates; the range check (CI and
-    // fold verification) must not demand a trailer the fold will delete.
+    // fixup!/squash! commits are fold intermediates: no warning about them.
     if (/^(fixup!|squash!) /.test(subject)) continue;
-    if (!hasValidTrailer(message)) {
-      process.stderr.write(`${sha.slice(0, 12)} ${subject} — missing or invalid Devenv-Action trailer\n`);
-      failures++;
-    }
     if (changeIdGetFromMessage(message) === null) {
       process.stderr.write(`${sha.slice(0, 12)} ${subject} — warning: no Change-Id trailer (fork-export will not export it)\n`);
       missingIds++;
@@ -167,7 +128,7 @@ function checkRange(base: string, head: string): void {
     process.stderr.write(`warning: ${missingIds} commit(s) have no Change-Id trailer.\n`);
   }
   if (failures > 0) {
-    process.stderr.write(`${failures} commit(s) failed the Devenv-Action trailer check.\n`);
+    process.stderr.write(`${failures} commit(s) failed the commit message check.\n`);
     process.exit(1);
   }
 }

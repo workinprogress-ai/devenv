@@ -197,8 +197,8 @@ jobs:
       - name: Conventional Commits
         run: pnpm exec commitlint --from "${{ github.event.pull_request.base.sha }}" --to "${{ github.event.pull_request.head.sha }}"
 
-      - name: Devenv-Action trailer
-        run: ./tools/internal/commit-action-check "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+      - name: Commit messages
+        run: ./tools/internal/commit-message-check "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
 
       - name: No AI attribution
         run: ./tools/internal/attribution-check "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"

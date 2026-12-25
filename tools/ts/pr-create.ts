@@ -193,7 +193,7 @@ async function main(argv: string[]): Promise<number> {
   // Scratchpad refusal (two layers, scratchpad.bash's contract): PR creation
   // is a push-path operation — blocked while a scratchpad is active in this
   // repo, and blocked on any scratchpad/* branch (defense-in-depth: scratch
-  // commits bypass hooks and carry no Devenv-Action/Change-Id trailers; they
+  // commits bypass hooks and carry no Change-Id trailer; they
   // must never reach shared history).
   const scratchBranch = gitCheck(repoDir, ["rev-parse", "--abbrev-ref", "HEAD"]);
   const branchName = scratchBranch.out.trim();
@@ -201,7 +201,7 @@ async function main(argv: string[]): Promise<number> {
   const onScratchBranch = /^scratchpad\//.test(branchName);
   if (stateRef.ok || onScratchBranch) {
     console.error(
-      "Error: pr-create push is blocked on a scratchpad branch — scratch commits bypass hooks and carry no Devenv-Action/Change-Id trailers; they must never reach shared history.",
+      "Error: pr-create push is blocked on a scratchpad branch — scratch commits bypass hooks and carry no Change-Id trailer; they must never reach shared history.",
     );
     console.error("Salvage to the base branch: repo-scratchpad promote <sha> · or leave the mode: repo-scratchpad exit");
     return EXIT_CONFLICT;

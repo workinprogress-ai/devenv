@@ -25,12 +25,12 @@ function grepFile(pattern: string, file: string): number {
 }
 
 // Behavior: run container-start.sh against the mock toolbox.
-function runContainerStart(): { status: number; out: string } {
+function runContainerStart(env: Record<string, string | undefined> = {}): { status: number; out: string } {
   cpSync(CS, join(TOOLBOX, ".devcontainer/container-start.sh"));
   mkdirSync(join(TOOLBOX, ".runtime"), { recursive: true });
   mkdirSync(join(TOOLBOX, "repos/x"), { recursive: true });
   const r = spawnSync("bash", [join(TOOLBOX, ".devcontainer/container-start.sh")], {
-    env: { ...process.env, HOME, MOCK_TOOLBOX: TOOLBOX, PATH: stubbedPath() },
+    env: { ...process.env, HOME, MOCK_TOOLBOX: TOOLBOX, PATH: stubbedPath(), ...env },
     encoding: "utf8",
   });
   return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
@@ -318,6 +318,32 @@ describe("container-start behavior", () => {
     expect(r.status).toBe(7);
     expect(r.out).toContain("Bootstrap failed (exit 7)");
     expect(r.out).not.toContain("Bootstrap script executed");
+  });
+
+  // A bootstrap that writes both markers where container-start.sh reads them.
+  const COMPLETES = '#!/bin/bash\necho 1 | tee "$HOME/.bootstrap_container_time" > "$(dirname "$0")/../.runtime/.bootstrap_run_time"\n';
+
+  it("after setup ran, the last output is the restart command with the full host path", () => {
+    writeFileSync(join(TOOLBOX, ".devcontainer/bootstrap.sh"), COMPLETES);
+    const first = runContainerStart({ DEVENV_HOST_ROOT: "/home/me/my forks/devenv" });
+    expect(first.status, first.out).toBe(0);
+    const tail = first.out.trimEnd().split("\n").slice(-9);
+    expect(tail.join("\n")).toContain("NOW RESTART THE DEV CONTAINER");
+    expect(tail).toContain('"/home/me/my forks/devenv/.host/host-dev-container-restart.sh"');
+    expect(tail.at(-1)).toMatch(/^#+$/);
+    // The start after the restart has nothing left to ask.
+    expect(runContainerStart().out).not.toContain("NOW RESTART");
+  });
+
+  it("without the host path the restart command is relative to the devenv folder", () => {
+    writeFileSync(join(TOOLBOX, ".devcontainer/bootstrap.sh"), COMPLETES);
+    const r = runContainerStart({ DEVENV_HOST_ROOT: undefined });
+    expect(r.out).toMatch(/^\.host\/host-dev-container-restart\.sh$/m);
+  });
+
+  it("a failed setup shows no restart command", () => {
+    writeFileSync(join(TOOLBOX, ".devcontainer/bootstrap.sh"), "#!/bin/bash\nexit 7\n");
+    expect(runContainerStart().out).not.toContain("NOW RESTART");
   });
 
   it("a failed bootstrap leaves the next start to run bootstrap again", () => {

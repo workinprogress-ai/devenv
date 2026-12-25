@@ -162,11 +162,7 @@ if (localSha === remoteSha) {
         `or 'git reset --hard ${upstreamShort}' manually.`,
       );
     }
-    // The parent env cannot be mutated from a child process — emit the scan
-    // base as a parseable line for the consumers (provision devenv-update,
-    // check-update-devenv-repo.sh): GIT_UPDATE_SCAN_BASE=<sha>.
     console.log(`Reset to ${upstreamShort} complete.`);
-    console.log(`GIT_UPDATE_SCAN_BASE=${pastTip}`);
     process.exit(0);
   }
   // diverged: unique local commits exist. A rebase replays them on the
@@ -206,7 +202,6 @@ if (localSha === remoteSha) {
     process.exit(1);
   }
   console.log(`Replayed local commits on the rewritten ${upstreamShort}.`);
-  console.log(`GIT_UPDATE_SCAN_BASE=${pastTip}`);
   process.exit(0);
 }
 

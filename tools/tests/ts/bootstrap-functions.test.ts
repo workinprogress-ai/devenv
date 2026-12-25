@@ -32,7 +32,6 @@ const BOOTSTRAP_BASH = join(ROOT, ".devcontainer", "bootstrap.bash");
 const TOOL_VERSIONS = join(ROOT, ".devcontainer", "tool-versions.bash");
 const CONTAINER_START = join(ROOT, ".devcontainer", "container-start.sh");
 const STARTUP_SH = join(ROOT, ".devcontainer", "startup.sh");
-const POST_UPDATE = join(ROOT, ".devcontainer", "post-update.bash");
 // provision.bash is retired — the provisioning steps are TS modules.
 // The former bash-source pins now target the modules; execution pins spawn
 // the module (runClaudeInstaller/runFeedConfig below run via `node`).
@@ -134,17 +133,13 @@ function runnerTasks(fn: string, arr: string): string[] {
     .filter((l) => l.trim() !== "");
 }
 
-// default_tasks/update_tasks line numbers within the extracted list — used for
+// default_tasks line numbers within the extracted list — used for
 // the ordering assertions.
 function taskIndex(tasks: string[], name: string): number {
   const i = tasks.indexOf(name);
   expect(i, `task ${name} not in list`).toBeGreaterThanOrEqual(0);
   return i;
 }
-
-// The tasks only the full bootstrap runs: they reset or remove state, which a
-// convergent update must never do.
-const DESTRUCTIVE_TASKS = ["finish_message", "init_bootstrap_run_time", "reset_bashrc_to_original"];
 
 // ── fixture helpers ────────────────────────────────────
 
@@ -630,11 +625,11 @@ describe("bootstrap: provisioning (copilot)", () => {
     expect(src(join(PROVISION, "engineering-sync.ts"))).toContain('"Engineering standards"');
   });
 
-  it("[provisioning step] sync_copilot_engineering is defined and registered in both task runners", () => {
+  it("[provisioning step] sync_copilot_engineering is defined and registered in the task runner", () => {
     const r = spawnSync("node", [SETUP_FIRST_RUN, "--list"], { encoding: "utf8" });
     expect(r.status).toBe(0);
     expect(r.stdout).toMatch(/engineering-sync/);
-    expect(runnerTasks("run_update_tasks", "update_tasks")).toContain("run_setup_first_run");
+    expect(runnerTasks("run_bootstrap_tasks", "default_tasks")).toContain("run_setup_first_run");
   });
 
   it("engineering sync skips gracefully when engineering_repo unconfigured", () => {
@@ -665,53 +660,6 @@ describe("bootstrap: provisioning (copilot)", () => {
     const s = src(STARTUP_SH);
     expect(s).toContain('source "$toolbox_root/tools/lib/copilot-knowledge.bash"');
     expect(s).toContain('pull_copilot_knowledge_on_container_start "$toolbox_root"');
-  });
-});
-
-// ── devenv-update flow (post-update.bash) ───────────────────────────────────
-
-describe("bootstrap: devenv-update flow", () => {
-  it("devenv-update parses Devenv-Action trailers from pulled commit range", () => {
-    expect(src(POST_UPDATE)).toMatch(/_devenv_new_actions "\$old_ref" "\$new_ref"/);
-    expect(src(POST_UPDATE)).toMatch(/git log --no-show-signature --right-only --cherry-mark .*"\$\{1\}\.\.\.\$\{2\}"/);
-  });
-
-  it("devenv-update always prints a post-update action recommendation", () => {
-    expect(src(POST_UPDATE)).toContain("Update complete.");
-  });
-
-  it("devenv-update offers to run bootstrap when bootstrap action is recommended", () => {
-    expect(src(POST_UPDATE)).toContain("Do you want to run bootstrap now? (y/n):");
-  });
-
-  it("devenv-update includes explicit bootstrap follow-up paths", () => {
-    const s = src(POST_UPDATE);
-    expect(s).toContain("Bootstrap completed successfully.");
-    expect(s).toContain("Recommendation: restart the dev container to apply bootstrap changes.");
-    expect(s).toContain("Skipping bootstrap. Run ");
-    expect(s).toContain(" when ready.");
-  });
-
-  it("devenv-update restart action prompts for full container restart", () => {
-    expect(src(POST_UPDATE)).toContain("Do you want to restart the dev container now? (y/n):");
-  });
-
-  it("devenv-update uses docker restart hostname for container restart", () => {
-    expect(src(POST_UPDATE)).toContain('docker restart "$(hostname)"');
-  });
-
-  it("devenv-update recreate action offers recreate restart skip options", () => {
-    const s = src(POST_UPDATE);
-    expect(s).toContain("Choose an option:");
-    expect(s).toContain("1) Recreate container now (recommended)");
-    expect(s).toContain("2) Restart container now");
-    expect(s).toContain("3) Skip");
-  });
-
-  it("devenv-update uses safe full convergence bootstrap profile", () => {
-    const s = src(BOOTSTRAP_BASH);
-    expect(s).toMatch(/^run_update_tasks\(\)/m);
-    expect(s).toContain("run_update_tasks");
   });
 });
 
@@ -847,12 +795,11 @@ describe("bootstrap: claude integration", () => {
     expect(s).toContain('"skills"');
   });
 
-  it("[provisioning step] install_claude_code_integration is included in both default and update task lists", () => {
+  it("[provisioning step] install_claude_code_integration is included in the task list", () => {
     const r = spawnSync("node", [SETUP_FIRST_RUN, "--list"], { encoding: "utf8" });
     expect(r.status).toBe(0);
     expect(r.stdout).toMatch(/claude-integration/);
     expect(runnerTasks("run_bootstrap_tasks", "default_tasks")).toContain("run_setup_first_run");
-    expect(runnerTasks("run_update_tasks", "update_tasks")).toContain("run_setup_first_run");
   });
 
   it("install_claude_code_integration symlinks CLAUDE.md when source exists", () => {
@@ -1455,30 +1402,14 @@ describe("bootstrap: lock", () => {
 describe("bootstrap: task runners", () => {
   it("runner task lists were extracted (guards the extraction itself)", () => {
     expect(runnerTasks("run_bootstrap_tasks", "default_tasks").length).toBeGreaterThanOrEqual(12);
-    expect(runnerTasks("run_update_tasks", "update_tasks").length).toBeGreaterThanOrEqual(10);
   });
 
   it("every runner task is a function defined by bootstrap.bash", () => {
-    const all = [...runnerTasks("run_bootstrap_tasks", "default_tasks"), ...runnerTasks("run_update_tasks", "update_tasks")].join(" ");
+    const all = runnerTasks("run_bootstrap_tasks", "default_tasks").join(" ");
     const script = `source '${BOOTSTRAP_BASH}'\nfor t in ${all}; do\n  declare -F "$t" >/dev/null || echo "undefined: $t"\ndone\n`;
     const r = runSnippet(script);
     expect(r.status).toBe(0);
     expect(r.out.trim()).toBe("");
-  });
-
-  it("the update runner is the bootstrap runner minus exactly the documented destructive set", () => {
-    const full = runnerTasks("run_bootstrap_tasks", "default_tasks").slice().sort();
-    const upd = runnerTasks("run_update_tasks", "update_tasks").slice().sort();
-    const extra = upd.filter((t) => !full.includes(t));
-    expect(extra).toEqual([]);
-    const missing = full.filter((t) => !upd.includes(t));
-    expect(missing.slice().sort()).toEqual([...DESTRUCTIVE_TASKS].sort());
-  });
-
-  it("the update runner keeps the bootstrap runner's relative task order", () => {
-    const full = runnerTasks("run_bootstrap_tasks", "default_tasks");
-    const expected = full.filter((t) => !DESTRUCTIVE_TASKS.includes(t));
-    expect(runnerTasks("run_update_tasks", "update_tasks")).toEqual(expected);
   });
 
   it("run_bootstrap_tasks executes every task once, in order", () => {
@@ -1487,27 +1418,11 @@ describe("bootstrap: task runners", () => {
     expect(r.calls).toBe(runnerTasks("run_bootstrap_tasks", "default_tasks").join("\n"));
   });
 
-  it("run_update_tasks executes its tasks in order and never a destructive one", () => {
-    const r = stubRunner("run_update_tasks");
-    expect(r.status).toBe(0);
-    expect(r.calls).toBe(runnerTasks("run_update_tasks", "update_tasks").join("\n"));
-    for (const t of DESTRUCTIVE_TASKS) {
-      expect(r.calls.split("\n")).not.toContain(t);
-    }
-  });
-
   it("a failing task stops run_bootstrap_tasks: exit 1, later tasks never run", () => {
     const r = stubRunner("run_bootstrap_tasks", "install_yq");
     expect(r.status).toBe(1);
     expect(r.out).toContain("Task failed: install_yq");
     expect(r.calls.split("\n")).toContain("install_yq");
-    expect(r.calls.split("\n")).not.toContain("run_setup_first_run");
-  });
-
-  it("a failing task stops run_update_tasks: exit 1, later tasks never run", () => {
-    const r = stubRunner("run_update_tasks", "install_yq");
-    expect(r.status).toBe(1);
-    expect(r.out).toContain("Task failed: install_yq");
     expect(r.calls.split("\n")).not.toContain("run_setup_first_run");
   });
 
@@ -1852,7 +1767,7 @@ describe("bootstrap: docs, helpers, robustness", () => {
 
   it("bootstrap task lists run require_setup_files right after initialize_paths", () => {
     const s = src(BOOTSTRAP_BASH);
-    for (const fn of ["run_bootstrap_tasks", "run_update_tasks"]) {
+    for (const fn of ["run_bootstrap_tasks"]) {
       const m = s.match(new RegExp(`^${fn}\\(\\) \\{[\\s\\S]*?^\\}`, "m"));
       expect(m, `${fn} not found`).not.toBeNull();
       const body = m![0];

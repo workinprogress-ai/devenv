@@ -99,7 +99,7 @@ describe("pairCommits", () => {
     fx.git(["branch", "channels/canary", "master"]);
     fx.git(["push", "-q", "origin", "channels/beta", "channels/canary"]);
     advance("channels/beta", "chore: empty on beta");
-    const own = advance("channels/canary", "chore: trailer only\n\nDevenv-Action: bootstrap");
+    const own = advance("channels/canary", "chore: empty on canary");
     const c = classify("channels/canary", "channels/beta");
     expect(c.replay.map((r) => r.sha)).toEqual([own]);
     expect(c.dropped).toEqual([]);
@@ -255,14 +255,6 @@ describe("what may be dropped", () => {
     const own = change("channels/canary", "feat: nested", { "k.yml": "  c: 2\n" });
     change("channels/beta", "feat: top level", { "k.yml": "c: 2\n" });
     expect(classify().replay.map((r) => r.sha)).toEqual([own]);
-  });
-
-  it("refuses to drop a commit whose Devenv-Action the copy lacks", () => {
-    channels();
-    change("channels/canary", "feat: five\n\nDevenv-Action: recreate", { "n.txt": numbered({ 5: "five" }) });
-    change("channels/beta", "feat: five", { "n.txt": numbered({ 5: "five" }) });
-    expect(classify().refused).toMatchObject([{ reason: "action-lost" }]);
-    expect(tool(["canary", "beta"]).out).toContain("would lose its Devenv-Action");
   });
 
   it("lets canary follow after a release over a nearby hotfix changed the copy's context", () => {
