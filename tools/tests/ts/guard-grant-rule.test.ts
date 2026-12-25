@@ -326,7 +326,7 @@ describe("guard/rules-tiers: devenv-guard-grant is refused from every agent call
 describe("guard/rules-tiers: the deny text names the grant path", () => {
   it("every refusal of a prohibited command carries the no-circumvention line", () => {
     for (const c of ["git push", "kubectl delete pod x", "az pipelines run", "gh pr merge 5"]) {
-      expect(reasonOf(c), c).toContain("Do not reproduce a denied command through a script, an alias or an interpreter.");
+      expect(reasonOf(c), c).toContain("Do not reproduce a denied command through a script, an alias or an interpreter, or get the same data another way, such as by reading the .git folder, unless this message names that way.");
     }
   });
 

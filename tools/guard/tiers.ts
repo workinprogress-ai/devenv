@@ -76,7 +76,7 @@ function entryProblem(name: string, e: unknown): string | null {
     if (bad !== null) return `'${name}' has invalid forms: ${bad}`;
   }
   for (const f of (e["read-only-forms"] as string[] | undefined) ?? []) {
-    const parsed = e["tier"] === "prohibited" && e["layer"] !== "builtin" ? parseReadForm(f) : null;
+    const parsed = e["tier"] === "prohibited" && e["layer"] !== "builtin" ? parseReadForm(f, true) : null;
     if (typeof parsed === "string") return `'${name}' has the read form '${f}': ${parsed}`;
   }
   return null;

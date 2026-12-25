@@ -91,8 +91,9 @@ export interface ReadForm {
   slots: number;
   rest: boolean;
   closed: boolean;
-  /** A form with no subcommand word, only required flags (`--self-approve`): it matches a call that carries
-   *  every one of those flags anywhere, before or after the subcommand. Only declared `forms` may be flag-only. */
+  /** A form with no subcommand word, only required flags. A prohibited one (`--self-approve`) matches a call that
+   *  carries every one of those flags anywhere, before or after the subcommand. A read form (`--version`) matches a
+   *  call made of exactly those flags, so it never opens a call that also names a subcommand. */
   flagOnly: boolean;
 }
 
@@ -230,7 +231,8 @@ interface Candidate {
 }
 
 /** Does this parsed form match the invocation's positionals and flags? */
-function formMatches(form: ReadForm, positionals: readonly string[], flags: readonly string[], everyFlag: readonly string[]): boolean {
+function formMatches({ parsed: form, tier }: Candidate, args: readonly string[], positionals: readonly string[], flags: readonly string[], everyFlag: readonly string[]): boolean {
+  if (form.flagOnly && tier !== "prohibited") return args.length === form.required.length && form.required.every((x) => args.includes(x));
   if (form.flagOnly) return form.required.every((x) => everyFlag.includes(x));
   if (positionals.slice(0, form.literals.length).join(" ") !== form.literals.join(" ")) return false;
   if (!form.closed) return true;
@@ -252,7 +254,7 @@ function bestMatch(
   const everyFlag = allFlags(args);
   let best: Candidate | null = null;
   for (const c of candidates) {
-    if (!formMatches(c.parsed, positionals, flags, everyFlag)) continue;
+    if (!formMatches(c, args, positionals, flags, everyFlag)) continue;
     const better =
       best === null ||
       c.parsed.literals.length > best.parsed.literals.length ||
@@ -271,7 +273,7 @@ function candidate(
   license: string[] | undefined,
   allowFlagOnly = false,
 ): Candidate | null {
-  const parsed = parseReadForm(form, allowFlagOnly && tier === "prohibited");
+  const parsed = parseReadForm(form, allowFlagOnly);
   return typeof parsed === "string" ? null : { form, parsed, tier, route, reason, grantable, license };
 }
 
@@ -287,12 +289,12 @@ export function resolveEntry(
   const canDemote = layer === "manifest" || (entry.tier !== "restricted" && entry.tier !== "destructive");
   const candidates: Candidate[] = [];
   for (const f of canDemote ? (entry.forms ?? []) : []) {
-    const c = candidate(f.form, f.tier, f.route, f.reason, f.grantable === true, f["restricted-to"], true);
+    const c = candidate(f.form, f.tier, f.route, f.reason, f.grantable === true, f["restricted-to"], f.tier === "prohibited");
     if (c !== null) candidates.push(c);
   }
   if (layer !== "builtin" && entry.tier === "prohibited") {
     for (const f of forms) {
-      const c = candidate(f, "read-only", undefined, undefined, false, undefined);
+      const c = candidate(f, "read-only", undefined, undefined, false, undefined, true);
       if (c !== null) candidates.push(c);
     }
   }

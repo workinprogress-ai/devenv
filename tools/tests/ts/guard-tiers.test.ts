@@ -119,8 +119,8 @@ describe("guard/tiers: loading the snapshot fails closed", () => {
         /'git' has the read form 'branch \.\.\. -a'/,
       ],
       [
-        "a read form that is only a flag on a prohibited curated entry",
-        snapshot({ git: { tier: "prohibited", layer: "curated", "read-only-forms": ["--dry-run"] } }),
+        "a read form with a flag and positionals but no subcommand word",
+        snapshot({ git: { tier: "prohibited", layer: "curated", "read-only-forms": ["--dry-run ..."] } }),
         /must start with a subcommand word/,
       ],
     ];

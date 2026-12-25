@@ -32,6 +32,8 @@
 #   [-x]            an optional flag                    "remote [-v]"
 #   <arg>           exactly one further positional      "symbolic-ref [--short] <arg>"
 #   ...             any number of further positionals (last word)
+# A form that is only a flag ("--version") matches a call with that flag and
+# nothing else.
 # A form with only literal words is OPEN: it demotes whatever follows. A form
 # with any flag, <arg> or ... is CLOSED: every flag after the subcommand must
 # be one it lists, every required flag must be present, and extra positionals
@@ -53,7 +55,11 @@ commands:
     # never opened by a grant: the sanctioned lanes are the only way to mutate a repository
     grantable: false
     read-only-forms:
+      - "--version"
+      - "--help"
       # open forms: the subcommand never writes whatever follows it
+      - "version"
+      - "help"
       - "log"
       - "diff"
       - "status"
@@ -123,20 +129,30 @@ commands:
       - "reflog [--all] [--date] [--format] [--oneline] [--abbrev-commit] [--no-abbrev-commit] [--date-order] [--decorate] [--no-decorate]"
       - "branch --show-current"
       - "branch [-a] [-r] [-l] [-v] [-vv] [--verbose] [--color] [--no-color] [--column] [--no-column] [--abbrev] [--no-abbrev] [--sort] [--format] [--merged] [--no-merged] [--contains] [--no-contains] [--points-at] [--ignore-case] [-i] [--omit-empty] [--list]"
-      - "branch --list [-a] [-r] [-v] [--format] [--contains] [--merged] [--no-merged] ..."
+      - "branch --list [-a] [-r] [-v] [--sort] [--format] [--contains] [--merged] [--no-merged] ..."
       - "branch --contains [-a] [-r] [-v] [--format] [--list] [--merged] [--no-merged] ..."
+      # these flags always put git in list mode, so the words after them are commits and patterns, never a new name
+      - "branch --merged [-a] [-r] [-v] [--list] [--contains] [--no-contains] [--no-merged] [--points-at] [--sort] [--format] ..."
+      - "branch --no-merged [-a] [-r] [-v] [--list] [--contains] [--no-contains] [--merged] [--points-at] [--sort] [--format] ..."
+      - "branch --no-contains [-a] [-r] [-v] [--list] [--contains] [--merged] [--no-merged] [--points-at] [--sort] [--format] ..."
+      - "branch --points-at [-a] [-r] [-v] [--list] [--contains] [--no-contains] [--merged] [--no-merged] [--sort] [--format] ..."
       - "tag [-l] [-n] [--list] [--sort] [--format] [--contains] [--no-contains] [--merged] [--no-merged] [--points-at] [--ignore-case] [-i] [--omit-empty] [--column] [--no-column] [--color] [--no-color]"
       - "tag -l [--sort] [--contains] [--points-at] [--format] ..."
       - "tag --list [--sort] [--contains] [--points-at] [--format] ..."
       - "tag --sort [-l] [--list]"
       - "tag --contains [-l] [--list] [--sort] [--points-at] [--format] ..."
       - "tag --points-at [-l] [--list] [--sort] [--contains] [--format] ..."
+      - "tag --merged [-l] [-n] [--list] [--contains] [--no-contains] [--no-merged] [--points-at] [--sort] [--format] ..."
+      - "tag --no-merged [-l] [-n] [--list] [--contains] [--no-contains] [--merged] [--points-at] [--sort] [--format] ..."
+      - "tag --no-contains [-l] [-n] [--list] [--contains] [--merged] [--no-merged] [--points-at] [--sort] [--format] ..."
       - "hash-object [--stdin] [--path] [--no-filters] [--literally] [-t] ..."
       - "archive [--format] [--prefix] [--list] [-v] [--worktree-attributes] ..."
       - "symbolic-ref [--short] [-q] <arg>"
     # every global option git takes a separate value for: left out, its value
     # would be read as the subcommand (`git -c log push` would resolve as `log`)
-    valueFlags: ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"]
+    # --sort and --format take the next word whatever it is: in `git branch --format --list new` git reads
+    # --list as the format and creates the branch, so that word must not count as a flag
+    valueFlags: ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source", "--sort", "--format"]
     # the read grammar above is matched by the first non-flag arg (subcommand
     # shape, skipping declared valueFlags' values); the mutating grammar is the
     # prohibited ceiling with the route

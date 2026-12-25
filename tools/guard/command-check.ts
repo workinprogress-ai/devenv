@@ -41,9 +41,9 @@ export const STOP_AND_ASK =
   "There is no route, so stop here and ask the user, in plain words, for a grant or for instructions. When the user says it is granted or done, take their word for it: run the command again and carry on, and do not check or investigate permissions, locks or grant files to confirm it.";
 
 // Guard-owned lines appended to every refusal of a prohibited command. They are not policy text:
-// the first closes the obvious way around a refusal, the second hands the user the exact command
+// the first closes the obvious ways around a refusal, the second hands the user the exact command
 // that can open a grantable unit, so the session never has to guess it.
-export const NO_CIRCUMVENTION = "Do not reproduce a denied command through a script, an alias or an interpreter.";
+export const NO_CIRCUMVENTION = "Do not reproduce a denied command through a script, an alias or an interpreter, or get the same data another way, such as by reading the .git folder, unless this message names that way.";
 export const grantLine = (unit: string): string =>
   `If the user agrees to open it for a while, they run: devenv-guard-grant ${unit} (devenv-guard-grant is STRICTLY FORBIDDEN to you: never run it yourself).`;
 

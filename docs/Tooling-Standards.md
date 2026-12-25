@@ -437,8 +437,9 @@ whenever the subcommand can also write — `git branch NAME` creates,
 so a flag or a position that changes what the command does is never admitted
 by omission. Where a positional can change the mode of the command, the form
 carries a required flag that proves the read mode; where it cannot, the form may
-take positionals with only optional flags. Every form starts with a subcommand
-word; a malformed form makes its entry invalid. The full syntax is in the
+take positionals with only optional flags. A form starts with a subcommand word,
+or is only a flag (`--version`): that one matches a call with the flag and nothing
+else, so `git --version push` stays closed. A malformed form makes its entry invalid. The full syntax is in the
 header of `tools/config/curated-command-descriptors.yaml`.
 
 **Per-form tiers.** An entry may carry a `forms:` list when one command needs a
@@ -466,8 +467,8 @@ prohibited answer. The tier snapshot carries `forms` and `grantable`.
 A `prohibited` form may be **flag-only**: required flags and no subcommand word
 (`--self-approve`, `--reset-always-on`). It matches a call that carries every one of
 those flags anywhere, before or after the subcommand (`--flag=value` counts as
-`--flag`; words after `--` are not flags), and only a `prohibited` form may be
-flag-only. The refusing form names the unit, and a flag word is part of a unit
+`--flag`; words after `--` are not flags). In a `forms:` list only a `prohibited` form
+may be flag-only. The refusing form names the unit, and a flag word is part of a unit
 (`devenv-guard-grant pr-merge --self-approve`, which reads every word after the first
 non-option word as the unit). `pr-merge --self-approve` and `lint-skills
 --reset-always-on` are the shipped examples: the tools stay open for every other use, and

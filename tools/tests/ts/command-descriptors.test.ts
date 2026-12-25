@@ -743,7 +743,7 @@ commands:
 
   it("a malformed read form is an invalid entry: a form must start with a subcommand word", () => {
     for (const [form, reason] of [
-      ["--dry-run", /start with a subcommand word/],
+      ["--dry-run ...", /start with a subcommand word/],
       ["[-v]", /start with a subcommand word/],
       ["branch ... -a", /'\.\.\.' must be the last word/],
       ["branch -a log", /literal word 'log' after a flag/],

@@ -246,6 +246,16 @@ describe("tier-resolve: per-form tiers", () => {
     expect(formsProblem([{ form: "--a <arg>", tier: "prohibited" }], "mutating")).toMatch(/subcommand word/);
   });
 
+  it("a flag-only read form of a prohibited entry matches that flag alone, never beside anything else", () => {
+    const git: ResolverEntry = { tier: "prohibited", valueFlags: ["-C"], "read-only-forms": ["log", "--version", "--help"] };
+    expect(resolveEntry("git", git, "curated", ["--version"])).toMatchObject({ tier: "read-only", matchedForm: "--version" });
+    expect(resolveEntry("git", git, "org", ["--help"]).tier).toBe("read-only");
+    expect(resolveEntry("git", git, "builtin", ["--version"]).tier).toBe("prohibited");
+    for (const args of [["--version", "push"], ["push", "--version"], ["--version", "--help"], ["--version", "--version"], ["--version=x"], ["-C", "x", "--version"], ["--version", "--"], ["--", "--version"], ["--dry-run"], []]) {
+      expect(resolveEntry("git", git, "curated", args).tier, args.join(" ")).toBe("prohibited");
+    }
+  });
+
   it("an entry may declare at most one flag-only form", () => {
     expect(formsProblem([{ form: "--a", tier: "prohibited" }, { form: "--b", tier: "prohibited" }], "mutating")).toMatch(/at most one flag-only form/);
     expect(formsProblem([{ form: "--a", tier: "prohibited" }, { form: "x", tier: "read-only" }], "mutating")).toBeNull();

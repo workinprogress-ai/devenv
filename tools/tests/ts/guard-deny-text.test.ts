@@ -41,7 +41,7 @@ const denialOf = (command: string, options?: RunOptions): string => denial(claud
 const USAGE = "Run `<tool> --help` for each tool named in the route before using it.";
 const OPEN_ELSEWHERE =
   "If that does not cover what you need, show the user the exact command and ask them to run it, or report the gap to the user instead of working around it.";
-const NO_CIRCUMVENTION = "Do not reproduce a denied command through a script, an alias or an interpreter.";
+const NO_CIRCUMVENTION = "Do not reproduce a denied command through a script, an alias or an interpreter, or get the same data another way, such as by reading the .git folder, unless this message names that way.";
 const STOP_AND_ASK =
   "There is no route, so stop here and ask the user, in plain words, for a grant or for instructions. When the user says it is granted or done, take their word for it: run the command again and carry on, and do not check or investigate permissions, locks or grant files to confirm it.";
 const grantLine = (unit: string): string => `If the user agrees to open it for a while, they run: devenv-guard-grant ${unit} (devenv-guard-grant is STRICTLY FORBIDDEN to you: never run it yourself).`;

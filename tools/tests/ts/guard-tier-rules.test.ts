@@ -240,6 +240,65 @@ describe("guard/rules-tiers: raw git mutations are prohibited, and the deny name
     }
   });
 
+  it("allows the tag and branch listings whose flag takes a commit as a separate word", () => {
+    const reads = [
+      "git -C service.reqord.x tag --merged origin/master --sort=-v:refname",
+      "git tag --merged HEAD",
+      "git tag -l --merged origin/master",
+      "git tag --no-merged HEAD",
+      "git tag --no-contains abc",
+      "git tag --sort -v:refname",
+      "git branch --merged origin/master",
+      "git branch -r --merged master",
+      "git branch --no-merged master",
+      "git branch --no-contains abc",
+      "git branch --points-at HEAD",
+      "git branch --list --sort=-committerdate 'feat/*'",
+    ];
+    for (const c of reads) {
+      const v = verdict(c);
+      expect(v.denied, `${c} → ${v.reason}`).toBe(false);
+    }
+  });
+
+  it("allows git's version and help, and the two flags only on their own", () => {
+    for (const c of ["git --version", "git version", "git version --build-options", "git --help", "git help", "git help tag", "git --version && ls"]) {
+      const v = verdict(c);
+      expect(v.denied, `${c} → ${v.reason}`).toBe(false);
+    }
+    for (const c of ["git push --help", "git push --version", "git --version push", "git --help push", "git --help; git push"]) {
+      expect(verdict(c).denied, c).toBe(true);
+    }
+  });
+
+  it("denies the writes next to those listings", () => {
+    const writes = [
+      "git tag v2",
+      "git tag -d v1",
+      "git tag --merged HEAD -d v1",
+      "git tag --sort=x v2",
+      "git tag --sort x v2",
+      "git branch new --sort=x",
+      "git branch --merged HEAD -D feat",
+    ];
+    for (const c of writes) expect(verdict(c).denied, c).toBe(true);
+  });
+
+  it("denies a write whose listing flag git reads as the value of --sort or --format", () => {
+    const writes = [
+      "git branch --format --list new",
+      "git branch --format --contains new",
+      "git branch --format --merged new",
+      "git branch --sort --list new",
+      "git branch --sort --merged new",
+      "git tag --format -l v2",
+      "git tag --format --contains v2",
+      "git tag --format --merged v2",
+      "git tag --format --points-at v2",
+    ];
+    for (const c of writes) expect(verdict(c).denied, c).toBe(true);
+  });
+
   it("still denies the mutations hidden next to those reads", () => {
     const mutations = [
       "git reflog expire --all",

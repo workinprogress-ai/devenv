@@ -304,13 +304,13 @@ function descriptorProblem(d: CommandDescriptor): string | null {
       // kubectl get), multi-word verb+object forms (gh issue view) and
       // flag-constrained forms (git branch --list [-a]) demote a prohibited
       // ceiling — the read grammar is open while the command itself is
-      // closed. Every form starts with a subcommand word; a form that is
-      // only a flag (--dry-run) is the mutating-ceiling grammar and is a
-      // modeling mistake here. The form syntax is documented at ReadForm in tier-resolve.ts.
+      // closed. A form starts with a subcommand word or is only a flag
+      // (git --version), which matches that flag alone. The form syntax is
+      // documented at ReadForm in tier-resolve.ts.
       for (const f of forms) {
-        const parsed = parseReadForm(f);
+        const parsed = parseReadForm(f, true);
         if (typeof parsed === "string") {
-          return `prohibited curated entries demote on subcommand-shaped read forms only — ${parsed}`;
+          return `prohibited curated entries demote on well-formed read forms only — ${parsed}`;
         }
       }
     } else {

@@ -434,7 +434,8 @@ which skill is calling: it checks the grant file, not the caller.
   with the kind `granted`. A granted command is allowed, not auto-approved: prohibited commands
   are never in the auto-approve list, so the host's own approval step still applies.
 - **The deny text** carries one line telling the session not to reproduce a denied command
-  through a script, an alias or an interpreter, and, for a grantable unit, the exact
+  through a script, an alias or an interpreter, or get the same data another way (reading the
+  `.git` folder, for example) unless the refusal names that way, and, for a grantable unit, the exact
   `devenv-guard-grant` command to hand the user. For a command that is not grantable it asks the user
   to run the command themselves.
 
