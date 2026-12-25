@@ -946,23 +946,29 @@ it is friction against accidents, not a barrier.
   word and leaves a marker, so writers leave the trees open), and `lock` closes them again (`status`
   shows each tree, the marker and any writer lock). The updaters (`git-update`, the setup steps, the
   side-repo sync) open the trees, do their work and relock; `exec-unlocked` does the same for any
-  command. A container start clears a stuck writer lock and locks the trees again.
+  command. A container start, a rebuild included, clears a stuck writer lock and your own unlock, and locks the
+  trees again.
 - **Setup holds the trees open once.** `setup` takes the writer lock for its whole run, so a step that
   writes joins it instead of locking the root for the steps after it, and any other writer waits its turn
   until setup ends; one that waits longer than about 130 seconds gives up, so run it again afterwards. The trees are locked again when the run ends, also after a failed step, Ctrl-C or
   `SIGTERM`. Setup and the container start create missing runtime directories (`repos/`, `tmp/` and the
   others) before they lock the root, because nothing can add one afterwards.
 - **Writers take turns.** An atomic directory under `.runtime/guard-lock` is the writer lock. A writer
-  that cannot take it within about 130 seconds fails without running its command. A dead holder is
-  never taken over automatically; `lock --force` clears it, and a container start does too. A writer
-  still waiting after two seconds says who holds the lock, and names that repair if the holder is gone.
+  that cannot take it within about 130 seconds fails without running its command. Another writer never
+  takes over from a dead holder; `lock --force` clears it, and a container start does too, both when it
+  begins and when it locks the trees at the end. A writer
+  still waiting after two seconds says who holds the lock, and names that repair if the holder is gone; Ctrl-C ends
+  the wait of `devenv-guard-lock`.
 - **What the agent may not do.** Run the lock tool, or make a locked path writable with
   `chmod`, `chattr` or `setfacl`. The guard refuses both where it can read the path, also through
   `sudo`, `find -exec`, `xargs`, `timeout` and the other wrappers. A path that reaches `xargs` or
   `parallel` on standard input, or a command given to `su -c`, is not seen; the lock itself still is there.
 - **Limits.** Root undoes both the lock and the drift check that `devenv-guard-doctor` reports
-  (a locked tree that has changed, or a writer lock left behind). A signal kill of a writer leaves
-  the trees open and the writer lock held until `lock --force`; the doctor reports it. A permission
+  (a locked tree that has changed, or a writer lock left behind). `exec-unlocked` relocks
+  when it is interrupted, terminated or hung up on (a closed terminal). `SIGKILL`, or a signal to a writer
+  that blocks while it works (`git-update`, for example), leaves the trees open and the writer lock held
+  until `lock --force` or the next container start; the doctor reports it, and the end of a container start and
+  every new terminal warn about it. A permission
   change built at run time or read from a loop over `find` output is not seen (the run-time-path gap
   above). Two options were left out on purpose: an external anchor holding a copy of the expected
   state, and a host-side `chattr +i`, which would stop the updaters too.

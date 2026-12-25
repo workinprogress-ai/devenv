@@ -91,6 +91,12 @@ For the user, the lock has these consequences:
 - On the host, a locked checkout behaves the same: `git pull`, a branch switch, a stash or deleting the folder to
   clone it again can fail on a read-only path. Run `devenv-guard-lock unlock` in the container first; the next
   container start locks it again.
+- If the toolbox is still open at the end of a container start, the start's output ends with a large warning (after a
+  setup run, the restart instruction follows it), and every new terminal repeats it until the toolbox is locked. Run
+  `devenv-guard-lock lock --force` from your own terminal. New terminals say nothing while a writer such as an update is
+  running, or after your own `devenv-guard-lock unlock`. To stay fast they look only at the root and `.devcontainer`, which
+  shows an unlocked toolbox and one that a writer left half open; the container start and `devenv-guard-doctor` check
+  every locked path.
 - `devenv-guard-lock status` lists each locked folder and, last, the root; `devenv-guard-doctor`
   shows the same state on its `lock` and `drift` lines, and reports a changed or newly added root
   file against HEAD. A root file that is a symlink is neither locked nor reported: its target keeps its own

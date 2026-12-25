@@ -42,7 +42,7 @@ export interface LockCtlIo {
   /** The toolbox root, or why none may be used. */
   root: LockRoot;
   lockIo: LockIo;
-  /** Run a command with inherited stdio, forwarding SIGINT and SIGTERM to it; resolves to its exit status. */
+  /** Run a command with inherited stdio, forwarding SIGINT, SIGTERM, SIGHUP and SIGQUIT to it; resolves to its exit status. */
   run(command: string, args: readonly string[]): Promise<number>;
 }
 

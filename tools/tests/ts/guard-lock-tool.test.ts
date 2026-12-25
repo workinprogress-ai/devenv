@@ -2,7 +2,7 @@
 // finally locks; two concurrent exec-unlocked runs take turns; a clone is skipped; a writer's relock survives a
 // failing command.
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -58,17 +58,38 @@ describe("setup step", () => {
     expect(writable(file())).toBe(false);
   });
 
-  it("clear removes a stale writer lock and nothing else", () => {
+  it("final recovers from a writer that died with the set open, also when runtime directories are missing", () => {
+    const dead = spawnSync(process.execPath, ["-e", ""]).pid;
+    mkdirSync(join(stateDir(root), "writer.lock.d"), { recursive: true });
+    writeFileSync(join(stateDir(root), "writer.lock.d", "holder"), `${dead} 5\n`);
+    const r = run(STEP, ["final"]);
+    expect(r.stderr).toBe("");
+    expect(r.stdout).toContain("toolbox trees locked");
+    expect(writable(file())).toBe(false);
+    expect(existsSync(join(root, "repos"))).toBe(true);
+    expect(existsSync(join(stateDir(root), "writer.lock.d"))).toBe(false);
+  });
+
+  it("clear removes a stale writer lock and leaves the set as it is", () => {
     mkdirSync(join(stateDir(root), "writer.lock.d"), { recursive: true });
     expect(run(STEP, ["clear"]).status).toBe(0);
     expect(() => statSync(join(stateDir(root), "writer.lock.d"))).toThrow();
     expect(writable(file())).toBe(true);
   });
 
-  it("report says one line about an open set and never fails", () => {
+  it("a rebuild ends locked even when the user had unlocked the toolbox: clear drops the marker", () => {
+    mkdirSync(stateDir(root), { recursive: true });
+    writeFileSync(join(stateDir(root), "user-unlocked"), "5\n");
+    expect(run(STEP, ["clear"]).status).toBe(0);
+    expect(run(STEP, []).status).toBe(0);
+    expect(writable(file())).toBe(false);
+  });
+
+  it("report warns loudly about an open set, is silent about a locked one, and never fails", () => {
     const open = run(STEP, ["report"]);
     expect(open.status).toBe(0);
     expect(open.stderr).toContain("the toolbox drifted");
+    expect(open.stderr).toContain("THE TOOLBOX IS NOT LOCKED");
     run(STEP, []);
     const closed = run(STEP, ["report"]);
     expect(closed.status).toBe(0);
@@ -111,6 +132,50 @@ describe("tool", () => {
     const bad = run(TOOL, ["exec-unlocked", "--", "sh", "-c", "exit 9"]);
     expect(bad.status).toBe(9);
     expect(writable(file)).toBe(false);
+  });
+
+  it.each([
+    ["SIGHUP", 129],
+    ["SIGQUIT", 131],
+    ["SIGTERM", 143],
+    ["SIGINT", 130],
+  ] as const)("relocks and frees the writer lock when %s ends exec-unlocked", async (signal, status) => {
+    run(STEP, []);
+    const file = join(root, "tools", "ts", "t.ts");
+    const c = spawn(process.execPath, [TOOL, "exec-unlocked", "--", "sh", "-c", "echo ready; exec sleep 30"], { env: env(), stdio: ["ignore", "pipe", "ignore"] });
+    await new Promise((resolve) => c.stdout.once("data", resolve));
+    expect(writable(file)).toBe(true);
+    const ended = new Promise((resolve) => c.on("exit", (code, killedBy) => resolve({ code, killedBy })));
+    c.kill(signal);
+    expect(await ended).toEqual({ code: status, killedBy: null });
+    expect(writable(file)).toBe(false);
+    expect(existsSync(join(stateDir(root), "writer.lock.d"))).toBe(false);
+  });
+
+  it.each([
+    ["SIGHUP", 129],
+    ["SIGQUIT", 131],
+    ["SIGTERM", 143],
+    ["SIGINT", 130],
+  ] as const)("%s ends the wait for another writer, and the command never runs", async (signal, status) => {
+    run(STEP, []);
+    const holder = join(stateDir(root), "writer.lock.d", "holder");
+    mkdirSync(join(holder, ".."), { recursive: true });
+    writeFileSync(holder, `${process.pid} 5\n`);
+    const c = spawn(process.execPath, [TOOL, "exec-unlocked", "--", "sh", "-c", "echo ran"], { env: env(), stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    c.stdout.on("data", (d) => (out += d));
+    const ended = new Promise((resolve) => c.on("exit", (code, killedBy) => resolve({ code, killedBy })));
+    // The tool says that it waits.
+    await new Promise((resolve) => c.stderr.once("data", resolve));
+    c.kill(signal);
+    // If the signal is ignored, the lock is freed after a while so that the tool ends and the test can fail.
+    const free = setTimeout(() => rmSync(join(holder, ".."), { recursive: true }), 2_000);
+    expect(await ended).toEqual({ code: status, killedBy: null });
+    clearTimeout(free);
+    expect(out).toBe("");
+    expect(readFileSync(holder, "utf8")).toBe(`${process.pid} 5\n`);
+    expect(writable(join(root, "tools", "ts", "t.ts"))).toBe(false);
   });
 
   it("unlock needs a terminal", () => {

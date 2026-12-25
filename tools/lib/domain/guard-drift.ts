@@ -6,7 +6,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
-import { realSetFs, writablePaths } from "./guard-lock.ts";
+import { realSetFs, waitForWriter, writablePaths, type LockIo } from "./guard-lock.ts";
 import { IMPORT_DIRS, lockPlan } from "./guard-lock-set.ts";
 
 export interface DriftReport {
@@ -92,10 +92,43 @@ export function checkDrift(root: string, git: GitRunner = realGit): DriftReport 
   return report;
 }
 
-/** One line for the container start: empty when there is nothing to say. */
+/** The drift in one line: empty when there is nothing to say. */
 export function driftSummary(r: DriftReport): string {
   const parts: string[] = [];
   if (r.writable.length > 0) parts.push(`${r.writable.length} writable path(s) in the locked trees`);
   if (r.changed.length > 0) parts.push(`${r.changed.length} file(s) changed against HEAD`);
   return parts.length === 0 ? "" : `the toolbox drifted: ${parts.join(", ")}; devenv-guard-doctor lists them`;
+}
+
+const RULE = "!".repeat(64);
+
+/**
+ * What the container start tells the user, empty when the toolbox is locked and unchanged. An open toolbox gets a banner, unless
+ * a writer still runs after waitMs: that one locks it when it finishes.
+ */
+export async function startReport(root: string, io: LockIo, waitMs: number): Promise<string> {
+  const running = (pid: number): string => `guard-lock: a writer (pid ${pid}) is still running; it locks the toolbox when it finishes`;
+  const writer = await waitForWriter(root, io, waitMs);
+  if (writer !== null) return running(writer);
+  const report = checkDrift(root);
+  if (report.writable.length > 0) {
+    // A writer may have opened the toolbox after the wait, and may have locked it again since.
+    const late = await waitForWriter(root, io, 0);
+    if (late !== null) return running(late);
+    report.writable = writablePaths(root);
+  }
+  const line = driftSummary(report);
+  if (report.writable.length === 0) return line === "" ? "" : `guard-lock: ${line}`;
+  return [
+    RULE,
+    "WARNING: THE TOOLBOX IS NOT LOCKED",
+    "Agents can change the code and rules of the running devenv.",
+    "",
+    "Lock it from your own terminal:",
+    "  devenv-guard-lock lock --force",
+    "",
+    line,
+    "Details: docs/Command-Guard.md",
+    RULE,
+  ].join("\n");
 }

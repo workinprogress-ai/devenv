@@ -15,13 +15,13 @@ Public functions:
 - `build_provider_git_auth_header <token>`
   - Prints the active provider's `http.extraheader` value for git HTTPS operations, from the provider's `git_auth_header` bootstrap hook.
 - `pull_copilot_knowledge_on_container_start <toolbox_root>`
-  - Runs a non-blocking background `git fetch/pull` for `<toolbox_root>/copilot/knowledge`.
+  - Runs a non-blocking background fetch and fast-forward for `<toolbox_root>/copilot/knowledge`.
   - No-op when `copilot/knowledge` is not an initialized git repository.
   - Used by `.devcontainer/startup.sh` so each container start refreshes Copilot knowledge when available.
 - `pull_copilot_engineering_on_container_start <toolbox_root>`
   - The same non-blocking refresh for `<toolbox_root>/copilot/engineering`.
 - `pull_copilot_side_repo_on_container_start <repo-dir>`
-  - The shared implementation behind both: a background `--ff-only` pull that is a no-op when the directory is not a git repository.
+  - The shared implementation behind both: a background `git fetch`, then `git merge --ff-only` with the toolbox unlocked, so a stalled network cannot keep it open. It is detached from the terminal of the start script, and a no-op when the directory is not a git repository.
 
 ### `rewrite-detect` (TS)
 

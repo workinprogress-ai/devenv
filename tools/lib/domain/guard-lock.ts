@@ -264,13 +264,14 @@ export type Take = { kind: "took"; token: string } | { kind: "joined" } | { kind
 
 /**
  * Take the writer lock, or join the writer that holds it (the nesting token matches the live holder), or give up
- * after boundMs. There is no takeover of a stale lock: the container start and `lock --force` clear it.
+ * after boundMs. There is no takeover of a stale lock: the container start (clearDead) and `lock --force` clear it.
  */
-export async function takeWriterLock(root: string, io: LockIo, boundMs: number): Promise<Take> {
+export async function takeWriterLock(root: string, io: LockIo, boundMs: number, clearDead = false): Promise<Take> {
   let waited = 0;
   for (;;) {
     const attempt = attemptTake(root, io);
     if (attempt.kind !== "held") return attempt;
+    if (clearDead && clearDeadLock(root, io)) continue;
     if (waited >= boundMs) return { kind: "busy", message: heldMessage(root, io, boundMs) };
     announceWait(root, io, waited, boundMs);
     await io.sleep(POLL_MS);
@@ -374,9 +375,29 @@ export function userUnlock(root: string, io: LockIo): Tally {
   return unlockTrees(root);
 }
 
-/** Container start: a restart ends every writer of the previous run, so a lock directory left behind is stale. */
+/** Container start: a restart ends every writer of the previous run, so a lock directory left behind is stale. The user's own
+ *  unlock ends here too, or the setup run of a rebuilt container would leave the set open. */
 export function clearStaleLock(root: string): void {
   releaseWriterLock(root);
+  rmSync(markerFile(root), { force: true });
+}
+
+/** Container start only: remove the writer lock of a holder that is no longer running. Returns whether it removed one. */
+export function clearDeadLock(root: string, io: LockIo): boolean {
+  const held = readHolder(root);
+  if (held === null || io.alive(held.pid)) return false;
+  releaseWriterLock(root, tokenOf(held));
+  return true;
+}
+
+/** Wait up to boundMs while a live writer holds the lock. Returns the pid of one still running after that, or null. */
+export async function waitForWriter(root: string, io: LockIo, boundMs: number): Promise<number | null> {
+  for (let waited = 0; ; waited += POLL_MS) {
+    const held = readHolder(root);
+    if (held === null || !io.alive(held.pid)) return null;
+    if (waited >= boundMs) return held.pid;
+    await io.sleep(POLL_MS);
+  }
 }
 
 export class LockBusyError extends Error {}
@@ -459,7 +480,7 @@ export function withUnlockedSync<T>(root: string, fn: () => T, options: WithUnlo
   // Signal handlers cannot run while a synchronous writer blocks the event loop, and registering one would swallow the
   // default kill, so the sync variant registers none unless a caller asks. The exit listener relocks when the process ends
   // through process.exit or an uncaught error; a signal kill skips it and leaves the set open and the writer lock held,
-  // which the doctor reports and the user's `lock --force` repairs (a dead holder is never taken over automatically).
+  // which the doctor reports and the user's `lock --force` repairs (only the container start takes over from a dead holder).
   const handle = options.signals === true;
   const onSignal = (signal: NodeJS.Signals): void => {
     section.finish();
@@ -505,11 +526,11 @@ function beginUnlocked(root: string, io: LockIo, token: string): { finish(): Tal
 /**
  * The final lock of a container start: the user's unlock marker goes first (a forgotten unlock must not persist),
  * then the set is locked under the writer lock. When a writer is still running after waitMs it is named and left to
- * relock, which it does because the marker is gone.
+ * relock, which it does because the marker is gone. A writer that is no longer running cannot, so its lock is cleared.
  */
 export async function finalLock(root: string, io: LockIo, waitMs: number = STARTUP_WAIT_MS): Promise<{ locked: boolean; tally: Tally; message?: string }> {
   rmSync(markerFile(root), { force: true });
-  const took = await takeWriterLock(root, io, waitMs);
+  const took = await takeWriterLock(root, io, waitMs, true);
   if (took.kind !== "took") {
     const held = readHolder(root);
     return { locked: false, tally: { changed: 0, foreign: [], failed: [] }, message: held === null ? "a writer is still running; it will relock the set when it finishes" : `a writer (pid ${held.pid}) is still running; it will relock the set when it finishes` };

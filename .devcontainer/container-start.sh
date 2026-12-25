@@ -271,6 +271,17 @@ if [ -f "$toolbox_root/.devcontainer/tool-versions.bash" ]; then
     fi
 fi
 
+# Warn when the toolbox is still open. It runs after everything else that prints,
+# so that nothing scrolls it away. Always returns 0: it must not fail the start.
+report_toolbox_lock() {
+    local step="$toolbox_root/tools/ts/setup-steps/guard-lock.ts"
+    command -v node >/dev/null 2>&1 || return 0
+    [ -f "$step" ] || return 0
+    DEVENV_TOOLBOX_ROOT="$toolbox_root" node "$step" report || true
+    return 0
+}
+report_toolbox_lock
+
 # Last, so that nothing scrolls it away.
 if [ -n "$bootstrap_ran" ] && bootstrap_completed; then
     restart_notice

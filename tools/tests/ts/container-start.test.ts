@@ -414,6 +414,35 @@ describe("container-start behavior", () => {
     expect(failed.out).toContain("Startup running");
   });
 
+  // A stand-in for the lock step: names the mode it was called with.
+  function stubLockStep(exit: number): void {
+    mkdirSync(join(TOOLBOX, "tools/ts/setup-steps"), { recursive: true });
+    writeFileSync(join(TOOLBOX, "tools/ts/setup-steps/guard-lock.ts"), `console.log("lock step:" + process.argv[2]); process.exit(${exit});\n`);
+  }
+
+  it.each([0, 3])("the lock check is the last output of a start and never fails it (step exit %i)", (exit) => {
+    markCompleted();
+    stubLockStep(exit);
+    writeFileSync(join(TOOLBOX, ".devcontainer/tool-versions.bash"), 'ensure_tool_versions() { echo "versions checked"; }\n');
+    const r = runContainerStart();
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("versions checked");
+    expect(r.out.trimEnd().split("\n").at(-1)).toBe("lock step:report");
+  });
+
+  it("after setup the lock check comes before the restart command", () => {
+    writeFileSync(join(TOOLBOX, ".devcontainer/bootstrap.sh"), COMPLETES);
+    stubLockStep(0);
+    const r = runContainerStart();
+    expect(r.out).toContain("lock step:report");
+    expect(r.out.indexOf("NOW RESTART")).toBeGreaterThan(r.out.indexOf("lock step:report"));
+  });
+
+  it("startup.sh leaves the lock check to container-start.sh", () => {
+    expect(grepBash(["-q", "guard-lock.ts\" report", join(ROOT, ".devcontainer/startup.sh")])).toBe(1);
+    expect(grepBash(["-q", "guard-lock.ts\" final", join(ROOT, ".devcontainer/startup.sh")])).toBe(0);
+  });
+
   it("the sweep is skipped without node on the path", () => {
     stubSweep(0);
     const fn = spawnSync("sed", ["-n", "/^sweep_temp()/,/^}/p", CS], { encoding: "utf8" }).stdout;

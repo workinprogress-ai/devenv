@@ -52,29 +52,32 @@ pull_copilot_side_repo_on_container_start() {
     if declare -F provider_secret_get >/dev/null; then
         token=$(provider_secret_get token 2>/dev/null) || true
     fi
+    # setsid: the start script's terminal closes when the script ends and hangs up everything still attached to it.
+    # nohup alone does not cover the lock tool, because Node resets SIGHUP to its default action.
     if [ -n "$token" ]; then
         # Accepted-risk: header transits git argv (ps-visible)
         # and the nohup env keeps it for the fetch duration — same
         # container-local mitigations as the bootstrap sync site.
         local header
         header=$(build_provider_git_auth_header "$token")
-        nohup env REPO_DIR="$repo_dir" BRANCH="$branch" HEADER="$header" LOCK_TOOL="$lock_tool" TOOLBOX="$toolbox_root" bash -c '
+        setsid nohup env REPO_DIR="$repo_dir" BRANCH="$branch" HEADER="$header" LOCK_TOOL="$lock_tool" TOOLBOX="$toolbox_root" bash -c '
             git -C "$REPO_DIR" -c http.extraheader="$HEADER" fetch --prune origin >/dev/null 2>&1 || exit 0
-            # The pull changes the toolbox'\''s read-only trees: it runs with them open. This process is detached, so it
-            # never inherits a nesting token that could outlive its holder.
+            # The merge changes the toolbox'\''s read-only trees: it runs with them open, so it must not contact the remote,
+            # where a stalled network would keep them open. This process is detached, so it never inherits a nesting token
+            # that could outlive its holder.
             if [ -n "$LOCK_TOOL" ]; then
-                env -u DEVENV_GUARD_LOCK_HELD DEVENV_TOOLBOX_ROOT="$TOOLBOX" node "$LOCK_TOOL" exec-unlocked -- git -C "$REPO_DIR" -c http.extraheader="$HEADER" pull --ff-only origin "$BRANCH" >/dev/null 2>&1 || true
+                env -u DEVENV_GUARD_LOCK_HELD DEVENV_TOOLBOX_ROOT="$TOOLBOX" node "$LOCK_TOOL" exec-unlocked -- git -C "$REPO_DIR" merge --ff-only "origin/$BRANCH" >/dev/null 2>&1 || true
             else
-                git -C "$REPO_DIR" -c http.extraheader="$HEADER" pull --ff-only origin "$BRANCH" >/dev/null 2>&1 || true
+                git -C "$REPO_DIR" merge --ff-only "origin/$BRANCH" >/dev/null 2>&1 || true
             fi
         ' >/dev/null 2>&1 &
     else
-        nohup env REPO_DIR="$repo_dir" BRANCH="$branch" LOCK_TOOL="$lock_tool" TOOLBOX="$toolbox_root" bash -c '
+        setsid nohup env REPO_DIR="$repo_dir" BRANCH="$branch" LOCK_TOOL="$lock_tool" TOOLBOX="$toolbox_root" bash -c '
             git -C "$REPO_DIR" fetch --prune origin >/dev/null 2>&1 || exit 0
             if [ -n "$LOCK_TOOL" ]; then
-                env -u DEVENV_GUARD_LOCK_HELD DEVENV_TOOLBOX_ROOT="$TOOLBOX" node "$LOCK_TOOL" exec-unlocked -- git -C "$REPO_DIR" pull --ff-only origin "$BRANCH" >/dev/null 2>&1 || true
+                env -u DEVENV_GUARD_LOCK_HELD DEVENV_TOOLBOX_ROOT="$TOOLBOX" node "$LOCK_TOOL" exec-unlocked -- git -C "$REPO_DIR" merge --ff-only "origin/$BRANCH" >/dev/null 2>&1 || true
             else
-                git -C "$REPO_DIR" pull --ff-only origin "$BRANCH" >/dev/null 2>&1 || true
+                git -C "$REPO_DIR" merge --ff-only "origin/$BRANCH" >/dev/null 2>&1 || true
             fi
         ' >/dev/null 2>&1 &
     fi

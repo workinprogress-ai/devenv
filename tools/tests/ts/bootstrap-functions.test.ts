@@ -652,7 +652,8 @@ describe("bootstrap: provisioning (copilot)", () => {
   it("startup knowledge pull is non-blocking background pull", () => {
     const s = src(COPILOT_KNOWLEDGE);
     expect(s).toContain("pull_copilot_knowledge_on_container_start");
-    expect(s).toContain("pull --ff-only origin");
+    expect(s).toContain("fetch --prune origin");
+    expect(s).toContain('merge --ff-only "origin/$BRANCH"');
     expect(s).toContain("nohup env REPO_DIR=");
   });
 

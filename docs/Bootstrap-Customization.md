@@ -91,9 +91,12 @@ at fixed points, always in this order:
 - **Bootstrap (create or rebuild):** node comes with the container image (its node feature) and the
   bootstrap puts it on PATH just before it starts the setup tool; if node is missing the tool never starts, so
   neither lock step runs and the toolbox is left as it was. Then `setup --all` runs `guard-open` first, every install and provisioning step in the unlocked toolbox, and `guard-lock` last.
-  A rebuilt container needs `guard-open` because file modes outlive the container.
-- **Every container start (`startup.sh`):** `guard-lock clear` first (removes a stale writer lock), then the start-up
-  writers (each unlocks around its own write), then `guard-lock final` last, and `guard-lock report`.
+  A rebuilt container needs `guard-open` because file modes outlive the container. When a container start runs the
+  bootstrap, `guard-lock clear` comes before it, so your own earlier `devenv-guard-lock unlock` does not outlive a rebuild.
+- **Every container start (`startup.sh`):** `guard-lock clear` first (removes a stale writer lock and your own unlock), then the start-up
+  writers (each unlocks around its own write), then `guard-lock final` last.
+- **The end of every start (`container-start.sh`), also after a bootstrap:** `guard-lock report` waits up to 10 seconds for a
+  writer that is still running, then prints a large warning if the toolbox is open. It never fails the start.
 - **A writer after that:** `git-update` and the other toolbox writers unlock around their own write and lock again
   when they finish.
 

@@ -3,6 +3,7 @@
 // command with them open. Needs a terminal and a typed word to unlock; the guard refuses every agent call to it.
 // The logic is in lib/domain/guard-lock-ctl.ts.
 import { spawn } from "node:child_process";
+import { constants as osConstants } from "node:os";
 import { fileURLToPath } from "node:url";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
@@ -45,7 +46,15 @@ try {
 }
 
 const child = { current: null as ReturnType<typeof spawn> | null };
-for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => child.current?.kill(signal));
+// SIGHUP too: Node resets it to the default action at start, so nohup does not keep a closing terminal from ending this
+// process, which would leave the set open and the writer lock held.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const) {
+  process.on(signal, () => {
+    if (child.current !== null) child.current.kill(signal);
+    // Still waiting for the writer lock: there is nothing to forward to.
+    else process.exit(128 + osConstants.signals[signal]);
+  });
+}
 
 process.exit(
   await runGuardLock(
@@ -66,7 +75,7 @@ process.exit(
             console.error(`devenv-guard-lock: cannot run ${command}: ${e.message}`);
             resolve(127);
           });
-          c.on("exit", (code, signal) => resolve(code ?? 128 + (signal === "SIGINT" ? 2 : 15)));
+          c.on("exit", (code, signal) => resolve(code ?? 128 + (signal === null ? 0 : osConstants.signals[signal])));
         }),
     },
   ),

@@ -4,18 +4,21 @@
 //
 // Three modes, one module:
 //   (no argument)  converge to locked, unless the user opened the set with `devenv-guard-lock unlock`
-//   clear          container start, before any writer: remove a writer lock left by the previous run
+//   clear          container start, before any writer: remove a writer lock and the user's unlock marker left by the previous run
 //   final          container start, last: drop the user's unlock marker and lock the set
-//   report         container start, after final: one warning line when the set drifted; never fails
+//   report         container start, after final: a loud warning when the set is open, one line when files changed; never fails
 //
 // The lock applies to the toolbox instance only; the step skips itself, successfully, when the root is a
 // clone under repos/. Idempotent: a locked set is left as it is.
 import { toolbox } from "./lib.ts";
 import { EXIT_MISUSE } from "../../lib/core/exit-codes.ts";
-import { STARTUP_WAIT_MS, clearStaleLock, finalLock, lockUnlessUserUnlocked, realLockIo, realSetFs, LockBusyError, withUnlockedSync, writeToolboxSync } from "../../lib/domain/guard-lock.ts";
+import { STARTUP_WAIT_MS, clearDeadLock, clearStaleLock, finalLock, lockUnlessUserUnlocked, realLockIo, realSetFs, LockBusyError, withUnlockedSync, writeToolboxSync } from "../../lib/domain/guard-lock.ts";
 import { resolveToolboxLockRoot } from "../../lib/domain/guard-lock-set.ts";
-import { checkDrift, driftSummary } from "../../lib/domain/guard-drift.ts";
+import { startReport } from "../../lib/domain/guard-drift.ts";
 import { ensureRuntimeDirs, ensureStateParent, missingRuntimeDirs } from "../../lib/domain/runtime-layout.ts";
+
+/** How long the report waits for a running writer, such as a start-up pull. */
+const REPORT_WAIT_MS = 10_000;
 
 const mode = process.argv[2] ?? "converge";
 if (!["converge", "clear", "final", "report"].includes(mode)) {
@@ -36,11 +39,13 @@ try {
     process.exit(0);
   }
   if (mode === "report") {
-    // One line at container start, and only when there is something to say; never a failure.
-    const line = driftSummary(checkDrift(root));
-    if (line !== "") console.error(`guard-lock: ${line}`);
+    // Only when there is something to say; never a failure.
+    const text = await startReport(root, realLockIo(), REPORT_WAIT_MS);
+    if (text !== "") console.error(text);
     process.exit(0);
   }
+  // The directory step below waits for whoever holds the writer lock, and one that is gone never lets go.
+  if (mode === "final") clearDeadLock(root, realLockIo());
   // A locked root refuses new entries, so a runtime directory that is missing now could not be created later.
   if (missingRuntimeDirs(root).length > 0) {
     try {

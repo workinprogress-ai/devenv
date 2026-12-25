@@ -2,7 +2,7 @@
 // the way the active provider expects (header shape: GitHub vs Azure).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -80,4 +80,65 @@ describe("copilot knowledge sync auth", () => {
     expect(spawnSync("grep", ["-q", `AUTHORIZATION: Basic ${azure}`, GIT_ARGS_LOG]).status).toBe(0);
     expect(spawnSync("grep", ["-F", github ?? "", GIT_ARGS_LOG]).status).not.toBe(0);
   });
+});
+
+// The start script runs in a terminal that closes when it ends, which sends a hangup to everything still attached to it.
+describe("a pull that is still running when the start script ends", () => {
+  it.each([["with a token", "sekret"], ["without a token", ""]])("finishes and leaves the toolbox locked (%s)", async (_name, token) => {
+    const toolbox = join(TMP, "toolbox");
+    const code = join(toolbox, "tools", "ts", "t.ts");
+    const started = join(TMP, "pull-started");
+    const finished = join(TMP, "pull-finished");
+    const lock = join(toolbox, ".runtime", "guard-lock", "writer.lock.d");
+    const remote = join(TMP, "remote-call-while-open");
+    mkdirSync(join(toolbox, "tools", "ts"), { recursive: true });
+    mkdirSync(join(toolbox, "copilot", "knowledge", ".git"), { recursive: true });
+    mkdirSync(join(toolbox, ".runtime"));
+    writeFileSync(code, "x");
+    symlinkSync(join(TOOLS, "ts", "devenv-guard-lock.ts"), join(toolbox, "tools", "ts", "devenv-guard-lock.ts"));
+    writeFileSync(join(DEVENV_ROOT, "devenv.config"), "[organization]\nname=t\norg=acme\n");
+    // The real nohup, and a pull slow enough to outlive the script.
+    rmSync(join(TMP, "bin", "nohup"));
+    writeFileSync(join(TMP, "bin", "git"), `#!/bin/bash\ncase "$*" in\n*" merge "*) touch '${started}'; sleep 1; touch '${finished}';;\n*" fetch "* | *" pull "*) [ -d '${lock}' ] && touch '${remote}';;\nesac\nexit 0\n`);
+    const start = join(TMP, "start.sh");
+    writeFileSync(
+      start,
+      `source '${TOOLS}/lib/copilot-knowledge.bash'\n` +
+        `provider_secret_get() { printf '%s' '${token}'; }\n` +
+        `pull_copilot_side_repo_on_container_start '${join(toolbox, "copilot", "knowledge")}' x\n` +
+        `for _ in $(seq 300); do [ -e '${started}' ] && exit 0; sleep 0.1; done\nexit 1\n`,
+    );
+    const r = spawnSync("script", ["-qec", `bash '${start}'`, "/dev/null"], {
+      encoding: "utf8",
+      input: "",
+      env: { ...process.env, DEVENV_ROOT, DEVENV_ROOT_SET: "1", DEVENV_TOOLS: TOOLS, PATH: `${join(TMP, "bin")}:${process.env.PATH ?? ""}` },
+    });
+    expect(r.status, r.stdout).toBe(0);
+
+    for (let i = 0; i < 100 && existsSync(lock); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(existsSync(finished)).toBe(true);
+    // A stalled network must not keep the toolbox open.
+    expect(existsSync(remote)).toBe(false);
+    expect(existsSync(lock)).toBe(false);
+    expect(statSync(code).mode & 0o222).toBe(0);
+  });
+});
+
+it("the start-up pull brings a side repo up to date with its remote", () => {
+  const sh = [
+    "set -e",
+    "export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t",
+    `cd '${TMP}'`,
+    "git init -q -b trunk upstream; echo one > upstream/f; git -C upstream add f; git -C upstream commit -qm one",
+    "git clone -q upstream side",
+    "echo two > upstream/f; git -C upstream commit -qam two",
+    `source '${TOOLS}/lib/copilot-knowledge.bash'`,
+    "provider_secret_get() { :; }",
+    `pull_copilot_side_repo_on_container_start '${join(TMP, "side")}' x`,
+    "wait",
+    "cat side/f",
+  ].join("\n");
+  writeFileSync(join(DEVENV_ROOT, "devenv.config"), "[organization]\nname=t\norg=acme\n");
+  const r = spawnSync("bash", ["-c", sh], { encoding: "utf8", env: { ...process.env, DEVENV_ROOT, DEVENV_ROOT_SET: "1", DEVENV_TOOLS: TOOLS } });
+  expect(r.stdout, r.stderr).toBe("two\n");
 });

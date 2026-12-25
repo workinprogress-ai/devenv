@@ -1,12 +1,12 @@
 // Drift detection against real temporary git checkouts: write bits left on, tracked files changed against HEAD,
 // untracked files, the two copilot imports as their own checkouts, and git failures as notes.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkDrift, driftSummary } from "../../lib/domain/guard-drift.ts";
-import { lockTrees, unlockTrees } from "../../lib/domain/guard-lock.ts";
+import { checkDrift, driftSummary, startReport } from "../../lib/domain/guard-drift.ts";
+import { lockTrees, stateDir, unlockTrees, type LockIo } from "../../lib/domain/guard-lock.ts";
 
 let root: string;
 
@@ -143,5 +143,116 @@ describe("checkDrift", () => {
     const r = checkDrift(root, (_cwd, args) => (args[0] === "status" ? null : "true\n"));
     expect(r.notes[0]).toContain("git status failed");
     expect(r.changed).toEqual([]);
+  });
+});
+
+describe("startReport", () => {
+  const BANNER = "THE TOOLBOX IS NOT LOCKED";
+  let slept: number;
+  let alive: boolean;
+  let onSleep: () => void;
+  const io = (): LockIo => ({
+    pid: 1,
+    env: {},
+    now: () => 5,
+    alive: () => alive,
+    sleep: async (ms) => {
+      slept += ms;
+      onSleep();
+    },
+  });
+  const holder = (): string => join(stateDir(root), "writer.lock.d", "holder");
+
+  beforeEach(() => {
+    slept = 0;
+    alive = true;
+    onSleep = () => {};
+  });
+
+  it("has nothing to say about a locked, unchanged toolbox, and does not wait", async () => {
+    expect(await startReport(root, io(), 1000)).toBe("");
+    expect(slept).toBe(0);
+  });
+
+  it("warns loudly about an open toolbox, with the relock command", async () => {
+    unlockTrees(root);
+    const text = await startReport(root, io(), 1000);
+    expect(text).toContain(BANNER);
+    expect(text).toContain("devenv-guard-lock lock --force");
+    expect(text).toContain("the toolbox drifted");
+    expect(text.split("\n").length).toBeGreaterThan(5);
+  });
+
+  it("warns loudly about a single writable file", async () => {
+    chmodSync(join(root, "tools", "ts", "t.ts"), 0o644);
+    expect(await startReport(root, io(), 1000)).toContain(BANNER);
+  });
+
+  it("keeps to one line for a changed file in a locked toolbox", async () => {
+    unlockTrees(root);
+    writeFileSync(join(root, "tools", "ts", "t.ts"), "edited");
+    lockTrees(root);
+    const text = await startReport(root, io(), 1000);
+    expect(text).toMatch(/^guard-lock: the toolbox drifted: 1 file\(s\) changed against HEAD/);
+    expect(text).not.toContain("\n");
+  });
+
+  it("waits for a running writer, and says nothing once it has locked the toolbox", async () => {
+    unlockTrees(root);
+    put(holder(), "77 5\n");
+    onSleep = () => {
+      if (slept < 600) return;
+      lockTrees(root);
+      rmSync(join(holder(), ".."), { recursive: true, force: true });
+    };
+    expect(await startReport(root, io(), 1000)).toBe("");
+    expect(slept).toBe(600);
+  });
+
+  it("says one line when the writer is still running after the wait", async () => {
+    unlockTrees(root);
+    put(holder(), "77 5\n");
+    const text = await startReport(root, io(), 1000);
+    expect(slept).toBe(1000);
+    expect(text).toContain("pid 77");
+    expect(text).not.toContain(BANNER);
+    expect(text).not.toContain("\n");
+  });
+
+  it("does not wait for a dead writer", async () => {
+    unlockTrees(root);
+    put(holder(), "77 5\n");
+    alive = false;
+    expect(await startReport(root, io(), 1000)).toContain(BANNER);
+    expect(slept).toBe(0);
+  });
+
+  // The dead holder makes each look for a writer call alive(), so a test can act between the first look and the last.
+  it("says one line when a writer appears during the check", async () => {
+    unlockTrees(root);
+    put(holder(), "77 5\n");
+    let looks = 0;
+    const text = await startReport(root, { ...io(), alive: () => ++looks > 1 }, 1000);
+    expect(text).toContain("pid 77");
+    expect(text).not.toContain(BANNER);
+  });
+
+  it("does not warn when a writer locked the toolbox during the check", async () => {
+    unlockTrees(root);
+    put(holder(), "77 5\n");
+    let looks = 0;
+    const text = await startReport(
+      root,
+      {
+        ...io(),
+        alive: () => {
+          if (++looks === 2) lockTrees(root);
+          return false;
+        },
+      },
+      1000,
+    );
+    expect(text).toBe("");
+    expect(looks).toBe(2);
   });
 });

@@ -43,8 +43,6 @@ fi
 
 # Last: lock the toolbox's code and rule trees again (drops a user unlock; a writer still running relocks when it finishes).
 DEVENV_TOOLBOX_ROOT="$toolbox_root" node "$toolbox_root/tools/ts/setup-steps/guard-lock.ts" final || echo "guard-lock failed; the toolbox trees may still be writable: run setup guard-lock" >&2
-# One warning line when the locked trees drifted; never blocks (a background update may still be running, so a change can be in flight).
-DEVENV_TOOLBOX_ROOT="$toolbox_root" node "$toolbox_root/tools/ts/setup-steps/guard-lock.ts" report || true
 
 
 

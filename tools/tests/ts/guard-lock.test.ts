@@ -311,6 +311,32 @@ describe("start-up and the user's commands", () => {
     expect(userUnlockTime(root)).toBeNull();
   });
 
+  it("final lock clears a writer that is no longer running, then locks", async () => {
+    await takeWriterLock(root, io(5, []), 0);
+    unlockTrees(root);
+    const r = await finalLock(root, io(1), 0);
+    expect(r.locked).toBe(true);
+    expect(lockStatus(root, io(1)).lock.present).toBe(false);
+    expect(treeStatus(root).every((t) => t.state === "locked")).toBe(true);
+  });
+
+  it("final lock takes over from a writer that dies while it waits", async () => {
+    await takeWriterLock(root, io(5, [5]), 0);
+    unlockTrees(root);
+    let polls = 0;
+    const dying: LockIo = { ...io(1), alive: (p) => p === 1 || polls < 3, sleep: async () => void polls++ };
+    const r = await finalLock(root, dying, 60_000);
+    expect(r.locked).toBe(true);
+    expect(polls).toBe(3);
+    expect(treeStatus(root).every((t) => t.state === "locked")).toBe(true);
+  });
+
+  it("an ordinary writer never takes over from one that is no longer running", async () => {
+    await takeWriterLock(root, io(5, []), 0);
+    expect((await takeWriterLock(root, io(6), 400)).kind).toBe("busy");
+    expect(lockStatus(root, io(1)).lock.holder?.pid).toBe(5);
+  });
+
   it("lock --force clears a stuck lock and the marker, then locks", async () => {
     await takeWriterLock(root, io(5, []), 0);
     userUnlock(root, io(1));

@@ -1,7 +1,7 @@
 // Tests for .devcontainer/sanity-check.sh: the bootstrap run-time warning and the rebuild reminder.
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync, chmodSync, copyFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, chmodSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -136,6 +136,94 @@ describe("sanity-check", () => {
     setup();
     writeFileSync(join(homeDir, ".devenv_rebuild_required"), "");
     expect(sourceSanity().out).not.toContain("MUST BE REBUILT");
+  });
+
+  describe("the toolbox left open", () => {
+    const WARNING = "TOOLBOX IS NOT LOCKED";
+    const state = (): string => join(root, ".runtime", "guard-lock");
+    const modes = (rootMode: number, treeMode: number): void => {
+      chmodSync(join(root, ".devcontainer"), treeMode);
+      chmodSync(root, rootMode);
+    };
+    function hold(pid: number | undefined): void {
+      mkdirSync(join(state(), "writer.lock.d"), { recursive: true });
+      writeFileSync(join(state(), "writer.lock.d", "holder"), `${pid} 5\n`);
+    }
+
+    it("every new terminal warns with the relock command until it is locked", () => {
+      setup();
+      const first = openTerminal();
+      expect(first).toContain(WARNING);
+      expect(first).toContain("devenv-guard-lock lock --force");
+      expect(openTerminal({ DEVENV_SANITY_CHECKED: "1" })).toContain(WARNING);
+      modes(0o555, 0o555);
+      expect(openTerminal()).not.toContain(WARNING);
+      modes(0o755, 0o755);
+    });
+
+    it.each([["the root", 0o755, 0o555], ["a tree", 0o555, 0o755]])("warns when only %s is open, as a writer killed half way leaves it", (_name, rootMode, treeMode) => {
+      setup();
+      modes(rootMode, treeMode);
+      expect(openTerminal()).toContain(WARNING);
+      modes(0o755, 0o755);
+    });
+
+    it("says nothing while a writer is running, and warns once it is gone", () => {
+      setup();
+      hold(process.pid);
+      expect(openTerminal()).not.toContain(WARNING);
+      hold(spawnSync("true").pid);
+      expect(openTerminal()).toContain(WARNING);
+    });
+
+    it("says nothing when a writer locked it during the check", () => {
+      setup();
+      mkdirSync(join(root, "bin"));
+      // Answers like the real stat, then closes both folders, as a writer that finishes at that moment does.
+      writeFileSync(join(root, "bin", "stat"), `#!/bin/bash\n/usr/bin/stat "$@"\nchmod 555 '${root}/.devcontainer' '${root}'\n`);
+      chmodSync(join(root, "bin", "stat"), 0o755);
+      expect(openTerminal({ PATH: `${root}/bin:/usr/bin:/bin` })).not.toContain(WARNING);
+      modes(0o755, 0o755);
+    });
+
+    it("says nothing when the user unlocked it", () => {
+      setup();
+      mkdirSync(state(), { recursive: true });
+      writeFileSync(join(state(), "user-unlocked"), "5\n");
+      expect(openTerminal()).not.toContain(WARNING);
+    });
+
+    it.skipIf(spawnSync("zsh", ["--version"]).status !== 0)("works in zsh too", () => {
+      setup();
+      const zsh = (before = ""): string => {
+        const r = spawnSync("zsh", ["-f", "-i", "-c", `${before}source '${root}/.devcontainer/sanity-check.sh'`], {
+          encoding: "utf8",
+          env: { ...canaryEnv("/usr/bin:/bin"), HOME: homeDir, DEVENV_ROOT: root, DEVENV_SANITY_CHECKED: "1" },
+        });
+        return (r.stdout ?? "") + (r.stderr ?? "");
+      };
+      expect(zsh()).toContain(WARNING);
+      // This module replaces stat with a builtin that takes other options.
+      expect(zsh("zmodload zsh/stat; ")).toContain(WARNING);
+      hold(process.pid);
+      expect(zsh()).toBe("");
+      rmSync(state(), { recursive: true });
+      modes(0o555, 0o555);
+      expect(zsh()).toBe("");
+      modes(0o755, 0o755);
+    });
+
+    it("says nothing in a clone under repos/, or in a script", () => {
+      setup();
+      expect(sourceSanity().out).not.toContain(WARNING);
+      const outer = mkdtempSync(join(tmpdir(), "sanity-outer-"));
+      mkdirSync(join(outer, ".devcontainer"));
+      mkdirSync(join(outer, "repos"));
+      const clone = join(outer, "repos", "devenv");
+      spawnSync("cp", ["-r", root, clone]);
+      expect(openTerminal({ DEVENV_ROOT: clone })).not.toContain(WARNING);
+      rmSync(outer, { recursive: true, force: true });
+    });
   });
 
   it("the script has no backslash-escaped dollars (the eval-expansion pretense)", () => {
