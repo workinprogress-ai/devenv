@@ -10,7 +10,7 @@
 import { toolbox } from "./lib.ts";
 import { realSetFs, writeToolboxSync } from "../../lib/domain/guard-lock.ts";
 import { resolveToolboxLockRoot } from "../../lib/domain/guard-lock-set.ts";
-import { syncStandIns } from "../../lib/domain/guard-stand-ins.ts";
+import { syncFailure, syncStandIns } from "../../lib/domain/guard-stand-ins.ts";
 import { ensureStateParent } from "../../lib/domain/runtime-layout.ts";
 
 const resolved = resolveToolboxLockRoot(process.env, toolbox(), realSetFs);
@@ -25,6 +25,6 @@ try {
   });
   console.log(`guard-stand-ins: ${changed ? "wrote" : "unchanged"} ${names.length} stand-ins`);
 } catch (err) {
-  console.error(`guard-stand-ins: no stand-ins, every program runs unchecked by them — ${(err as Error).message}`);
+  console.error(`guard-stand-ins: ${syncFailure(resolved.root, err as Error)}`);
   process.exit(1);
 }

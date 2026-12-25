@@ -1,8 +1,8 @@
 // guard-stand-ins.ts — the folder of command stand-ins, tools/stand-ins/.
 //
 // The folder comes first on PATH. It holds one link to tools/guard/stand-in.sh for each installed program
-// that has a prohibited form, and `.paths`, one `name=/full/path` line per program, so a stand-in finds the
-// real one without a search. The folder is generated: it belongs to one container and is never committed.
+// that has a prohibited form, and `.paths`, one `name=/full/path` line per program, for a stand-in whose
+// PATH does not lead to the real one. The folder is generated: it belongs to one container and is never committed.
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import { CANARY } from "../../guard/stand-in-check.ts";
@@ -136,6 +136,12 @@ export function syncStandIns(root: string, path: string, write: (change: () => v
     }
   });
   return { changed: true, names: want.names };
+}
+
+/** What a failed syncStandIns means for the user's commands. It empties the folder when it can, but not when another writer holds the lock. */
+export function syncFailure(root: string, err: Error): string {
+  const left = entries(standInsDir(root)).length > 0;
+  return `${left ? "not updated, the previous stand-ins stay in place" : "no stand-ins, every program runs unchecked by them"} — ${err.message}`;
 }
 
 /** Whether a program is what the folder says it is: a link to the script, with a program behind it. */

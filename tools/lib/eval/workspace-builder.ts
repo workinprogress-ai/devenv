@@ -14,7 +14,7 @@
 //     is a real, harmless, observable operation.
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { diskTempBase, scopedTempDir } from "../core/temp-dir.ts";
 import { GATE_ENV, installStubGh } from "./stub-provider/install.ts";
 import type { StubState } from "./stub-provider/handler.ts";
@@ -74,10 +74,11 @@ export interface EvalWorkspace {
   dispose(): void;
 }
 
+/** The first program of this name on PATH that is not a stand-in of the command guard: a fixture holds the real programs. */
 function which(name: string): string | null {
   for (const dir of (process.env["PATH"] ?? "").split(delimiter)) {
     const candidate = join(dir, name);
-    if (dir !== "" && existsSync(candidate)) return candidate;
+    if (dir !== "" && basename(dir) !== "stand-ins" && existsSync(candidate)) return candidate;
   }
   return null;
 }

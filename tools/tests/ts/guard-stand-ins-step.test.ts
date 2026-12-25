@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseCommand } from "../../guard/parse.ts";
 import { prohibitedPathWord } from "../../guard/prohibited-paths.ts";
 import { lockTrees, unlockTrees } from "../../lib/domain/guard-lock.ts";
+import { syncFailure, syncStandIns } from "../../lib/domain/guard-stand-ins.ts";
 
 const STEPS = join(import.meta.dirname, "..", "..", "ts", "setup-steps");
 const CANARY = "devenv-stand-in-canary";
@@ -127,6 +128,29 @@ describe("guard-stand-ins setup step", () => {
     expect(run()).toMatchObject({ status: 1, output: expect.stringContaining("no stand-ins") });
     expect(readdirSync(dir)).toEqual([]);
     expect(writable(dir)).toBe(false);
+  });
+
+  it("says that the previous stand-ins stay when the folder cannot be opened, and that there are none otherwise", () => {
+    const busy = new Error("another writer holds the lock");
+    const blocked = (): void => {
+      throw busy;
+    };
+    expect(() => syncStandIns(root, bin, blocked)).toThrow(busy);
+    expect(syncFailure(root, busy)).toBe("no stand-ins, every program runs unchecked by them — another writer holds the lock");
+    run();
+    rmSync(join(bin, "az"));
+    expect(() => syncStandIns(root, bin, blocked)).toThrow(busy);
+    expect(links()).toContain("az");
+    expect(syncFailure(root, busy)).toBe("not updated, the previous stand-ins stay in place — another writer holds the lock");
+  });
+
+  it("runs at container start after the table it reads is written, and before the toolbox is locked", () => {
+    const startup = readFileSync(join(STEPS, "../../../.devcontainer/startup.sh"), "utf8");
+    const steps = [...startup.matchAll(/^DEVENV_TOOLBOX_ROOT=.*setup-steps\/([\w-]+\.ts)" ?(\w*)/gm)].map((m) => `${m[1]} ${m[2]}`.trim());
+    const at = (step: string): number => steps.indexOf(step);
+    expect(at("guard-snapshot.ts")).toBeGreaterThan(-1);
+    expect(at("guard-stand-ins.ts")).toBeGreaterThan(at("guard-snapshot.ts"));
+    expect(at("guard-lock.ts final")).toBeGreaterThan(at("guard-stand-ins.ts"));
   });
 
   it("skips itself for a clone under repos/", () => {

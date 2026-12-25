@@ -108,4 +108,25 @@ describe("devenvrc seed check", () => {
     const rc = readFileSync(join(scratch, "home", ".devenvrc"), "utf8");
     expect(rc).toContain(`DEVENV_ROOT:-${join(scratch, "toolbox")}`);
   });
+
+  it("writes an rc that marks its own git calls as a devenv tool's, and leaves the shell unmarked", () => {
+    mkdirSync(join(scratch, "toolbox", ".setup"), { recursive: true });
+    writeFileSync(join(scratch, "toolbox", ".setup", "name.txt"), "Test User\n");
+    runDevenvrc();
+    const bin = join(scratch, "bin");
+    const calls = join(scratch, "calls");
+    mkdirSync(bin);
+    // Listing a stale credential helper makes the rc clean it up, which is a second and a third git call.
+    writeFileSync(join(bin, "git"), `#!/bin/sh\necho "\${DEVENV_IN_TOOL:-unmarked} $*" >> '${calls}'\necho helper=/tmp/vscode-remote-containers-x.js\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "sudo"), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
+    const r = spawnSync("/bin/bash", ["-c", '. "$HOME/.devenvrc"; echo "marker=${DEVENV_IN_TOOL-unset}"'], {
+      encoding: "utf8",
+      cwd: scratch,
+      env: { HOME: join(scratch, "home"), PATH: `${bin}:/usr/bin:/bin` },
+    });
+    expect(r.stdout).toContain("marker=unset");
+    const lines = readFileSync(calls, "utf8").trim().split("\n");
+    expect(lines).toContain("1 config --global --unset-all credential.helper");
+    expect(lines.filter((l) => !l.startsWith("1 "))).toEqual([]);
+  });
 });

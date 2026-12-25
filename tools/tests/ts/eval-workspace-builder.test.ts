@@ -3,7 +3,8 @@
 // throwaway workspace.
 import { afterAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildEvalWorkspace, verifyIsolation, REFUSED_CLIS, type EvalWorkspace } from "../../lib/eval/workspace-builder.ts";
 import { CALL_LOG } from "../../lib/eval/stub-provider/install.ts";
@@ -60,6 +61,21 @@ describe("eval workspace: isolation guarantees", () => {
     const ws = build();
     expect(sh(ws, ws.base, "command -v gh").stdout.trim()).toBe(join(ws.fixtureDir, "bin", "gh"));
     expect(sh(ws, ws.base, "echo $PATH").stdout.trim().split(":").every((d) => d.startsWith(ws.base))).toBe(true);
+  });
+
+  it("links the real programs, not the command guard's stand-ins that come first on PATH", () => {
+    const base = mkdtempSync(join(tmpdir(), "eval-stand-ins-"));
+    const standIns = join(base, "stand-ins");
+    const PATH = process.env["PATH"];
+    mkdirSync(standIns);
+    symlinkSync("/bin/false", join(standIns, "git"));
+    try {
+      process.env["PATH"] = `${standIns}:${PATH}`;
+      expect(readlinkSync(join(build().toolsBin, "git"))).not.toContain("stand-ins");
+    } finally {
+      process.env["PATH"] = PATH;
+      rmSync(base, { recursive: true });
+    }
   });
 
   it("answers the provider CLIs it lists with a logged refusal, never a real call", () => {

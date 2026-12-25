@@ -22,8 +22,8 @@ DEVENV_TOOLBOX_ROOT="$toolbox_root" node "$toolbox_root/tools/ts/setup-steps/ins
 # Regenerate the command-guard tier snapshot so manifest changes from pulled
 # repos are live at start; a failed regeneration keeps the previous snapshot.
 DEVENV_TOOLBOX_ROOT="$toolbox_root" node "$toolbox_root/tools/ts/setup-steps/guard-snapshot.ts" || echo "guard-snapshot failed; the previous tier snapshot stays in place" >&2
-# Match the command stand-ins to the snapshot and to the programs this container has; a failure leaves none, and every program runs.
-DEVENV_TOOLBOX_ROOT="$toolbox_root" node "$toolbox_root/tools/ts/setup-steps/guard-stand-ins.ts" || echo "guard-stand-ins failed; commands run without the stand-ins' check" >&2
+# Match the command stand-ins to the snapshot and to the programs this container has; a failure leaves none, or the previous ones when the toolbox lock is busy, and every program runs.
+DEVENV_TOOLBOX_ROOT="$toolbox_root" node "$toolbox_root/tools/ts/setup-steps/guard-stand-ins.ts" || echo "guard-stand-ins failed; the line above says whether commands still pass through stand-ins" >&2
 nohup $toolbox_root/.devcontainer/load-docker.sh &>/dev/null &
 nohup $toolbox_root/.devcontainer/background-check-devenv-updates.sh > /dev/null 2>&1 &
 

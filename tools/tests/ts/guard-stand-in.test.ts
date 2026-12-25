@@ -89,17 +89,15 @@ describe("stand-in: what is refused", () => {
   it("runs an allowed form of the same program with its arguments, input and exit code", () => {
     expect(typed(`git log '--format=%h %s' '' '*'`)).toEqual(ran("REAL git [log] [--format=%h %s] [] [*]"));
     expect(typed("git log", { env: { FAKE_EXIT: "42" } }).status).toBe(42);
-    writeExecutable(join(bin, "reads"), "#!/bin/sh\ncat\n");
-    recordPaths({ node: process.execPath, git: join(bin, "reads") });
-    expect(typed("git log", { input: "a\nb" }).stdout).toBe("a\nb");
+    writeExecutable(join(base, "reads/git"), "#!/bin/sh\ncat\n");
+    expect(typed("git log", { input: "a\nb", env: { PATH: `${standIns}:${join(base, "reads")}:/usr/bin:/bin` } }).stdout).toBe("a\nb");
   });
 
   it("passes the environment on unchanged and does not run BASH_ENV", () => {
-    writeExecutable(join(bin, "prints-env"), "#!/usr/bin/env node\nconst { _, ...env } = process.env;\nconsole.log(JSON.stringify(env));\n");
+    writeExecutable(join(base, "prints-env/git"), "#!/usr/bin/env node\nconst { _, ...env } = process.env;\nconsole.log(JSON.stringify(env));\n");
     writeFileSync(join(base, "bash-env"), "echo BASH_ENV ran >&2\n");
-    recordPaths({ node: process.execPath, git: join(bin, "prints-env") });
-    const env = { NODE_OPTIONS: "--no-warnings", FOO: "a\nb" };
-    const direct = JSON.parse(typed(`${join(bin, "prints-env")} log`, { env }).stdout);
+    const env = { PATH: `${standIns}:${join(base, "prints-env")}:${bin}:/usr/bin:/bin`, NODE_OPTIONS: "--no-warnings", FOO: "a\nb", name: "web", folder: "infra", found: "yes", path: "p", dir: "d", REFUSED: "r" };
+    const direct = JSON.parse(typed(`${join(base, "prints-env/git")} log`, { env }).stdout);
     expect(JSON.parse(typed("git log", { env }).stdout)).toEqual(direct);
     expect(typed(`BASH_ENV=${join(base, "bash-env")} git log`).stderr).toBe("");
   });
@@ -218,6 +216,34 @@ describe("stand-in: whose command it is", () => {
     expect(typed(line())).toEqual(COMMIT_RAN);
   });
 
+  describe("a script that leaves no process of its own", () => {
+    const wrap = (name: string, text: string): string => {
+      writeExecutable(join(bin, name), text);
+      return join(bin, name);
+    };
+    const inShell = (command: string): string => `/bin/bash -c 'eval "${command}"; exit $?'`;
+    const SCRIPTS: [string, () => string][] = [
+      ["ends in exec", () => wrap("ends-in-exec", `#!/bin/bash\nexec ${COMMIT}\n`)],
+      ["has no #! line", () => wrap("no-interpreter", `${COMMIT}\n`)],
+      ["is read with source", () => `source ${wrap("sourced", `${COMMIT}\n`)}`],
+    ];
+
+    it.each(SCRIPTS)("runs its command when it %s", (_, line) => {
+      expect(typed(inShell(line()))).toEqual(COMMIT_RAN);
+      expect(typed(`bash -c '${inShell(line()).replaceAll("'", `'"'"'`)}; exit $?'`)).toEqual(COMMIT_RAN);
+    });
+
+    it("is taken for the agent's when the agent's text names the program too, or when there is no text", () => {
+      const script = wrap("ends-in-exec", `#!/bin/bash\nexec ${COMMIT}\n`);
+      expect(typed(inShell(`git log >/dev/null; ${script}`))).toMatchObject(REFUSED);
+      expect(typed(script)).toMatchObject(REFUSED);
+    });
+
+    it("still refuses a program name that a variable in the text holds", () => {
+      expect(typed(`/bin/bash -c 'g=git; $g commit -m x; exit $?'`)).toMatchObject(REFUSED);
+    });
+  });
+
   it("runs a command whose starter is no known host, or is gone", () => {
     expect(typed(COMMIT, { host: "node" })).toEqual(COMMIT_RAN);
     const out = join(base, "orphan");
@@ -289,6 +315,26 @@ describe("stand-in: a failure runs the real program", () => {
     rmSync(join(standIns, ".paths"));
     expect(typed("git log")).toEqual(ran("REAL git [log]"));
     expect(typed(COMMIT)).toMatchObject(REFUSED);
+  });
+
+  it("starts the program that PATH finds, not an older one recorded in the list", () => {
+    writeExecutable(join(base, "newer/git"), "#!/bin/sh\necho NEWER\n");
+    expect(typed("git log", { env: { PATH: `${standIns}:${join(base, "newer")}:${bin}:/usr/bin:/bin` } })).toEqual(ran("NEWER"));
+  });
+
+  it("uses the recorded program when PATH leads to no other one, also when started through a link in another folder", () => {
+    const linked = join(base, "linked");
+    mkdirSync(linked);
+    symlinkSync(join(standIns, "git"), join(linked, "git"));
+    for (const dir of [standIns, linked]) expect(typed("git log", { env: { PATH: dir } }), dir).toEqual(ran("REAL git [log]"));
+  });
+
+  it("does not call back a wrapper that comes earlier on PATH and has started the stand-in", () => {
+    const wrapper = join(base, "wrapper");
+    writeExecutable(join(wrapper, "git"), `#!/bin/sh\n[ -n "$WRAPPED" ] && { echo LOOP; exit 1; }\nWRAPPED=1 exec '${join(standIns, "git")}' "$@"\n`);
+    for (const rest of [`${standIns}:${bin}:/usr/bin:/bin`, "/usr/bin:/bin"]) {
+      expect(typed("git log", { env: { PATH: `${wrapper}:${rest}` } }), rest).toEqual(ran("REAL git [log]"));
+    }
   });
 
   it("never takes a stand-in for the real program, its own or another workspace's", () => {
