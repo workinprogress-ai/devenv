@@ -2818,6 +2818,7 @@ install-extras --durable helm
 - **The entry uses the script's full file name** (`helm.sh`), so the filter match is exact and a bootstrap run never opens a menu.
 - **A failing extra only warns.** The setup step aborts the whole bootstrap when `user-custom-bootstrap.sh` fails, so each entry ends in a `|| echo "WARN: ..."` guard: one bad extra (a network blip, a retired download) cannot block the container, but the failure is still printed.
 - **The runner is called through `$DEVENV_TOOLS`**, because the bootstrap stage exports it but does not put `tools/` on `PATH`.
+- **Extras can call devenv tools and `~/.local/bin` programs by name.** The runner appends both folders to the `PATH` it gives each extra, so this also works during the bootstrap.
 - **Extras run on every bootstrap**, so they should be safe to repeat. Several installers skip a version that is already present (`claude.sh`, `python-tools.sh`, `postman.sh`, the pinned tools in `local-cluster-stack.sh`); the others simply install again, which costs bootstrap time.
 - To remove a durable extra, delete its line from `.runtime/user-custom/user-custom-bootstrap.sh`.
 

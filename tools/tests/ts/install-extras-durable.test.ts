@@ -121,6 +121,20 @@ describe("install-extras --durable", () => {
     expect(withoutRunner.stderr).toContain("WARN: durable extra a-ok.sh failed");
   });
 
+  // The bootstrap stage has neither tools/ nor ~/.local/bin on PATH; an extra may call programs from both.
+  it.each([
+    ["a devenv tool", "tools"],
+    ["a program in ~/.local/bin", "home/.local/bin"],
+  ])("an extra can call %s by name when PATH lacks its folder", (_label, dir) => {
+    const bin = join(root, dir);
+    mkdirSync(bin, { recursive: true });
+    stubCli(bin, "fixture-program", "#!/bin/bash\necho fixture-program-ran");
+    extra("d-calls.sh", "# durable: yes", "set -euo pipefail\nfixture-program");
+    const r = runTool("install-extras", ["d-calls"], { env: { ...env(), HOME: join(root, "home") } });
+    expect(r.status, r.output).toBe(0);
+    expect(r.output).toContain("fixture-program-ran");
+  });
+
   // The picker needs a TTY: space toggles a-ok and b-ok (the second after one step down), Enter submits.
   it("registers one entry per extra in multi-select mode", async () => {
     const r = await drivePty("node", [join(ROOT, "tools", "ts", "install-extras.ts"), "-m", "--durable"], {

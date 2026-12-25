@@ -6,7 +6,8 @@
 // An extra declares whether it can run durable in its own header ("# durable: yes").
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { homedir } from "node:os";
+import { basename, delimiter, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
@@ -171,11 +172,15 @@ function registerDurable(script: string): boolean {
   return true;
 }
 
+// Extras call devenv tools and freshly installed ~/.local/bin programs by name, but the bootstrap
+// stage has neither folder on PATH. Appended, so nothing already on PATH is shadowed.
+const extraPath = [process.env.PATH, join(devenvRoot, "tools"), join(homedir(), ".local", "bin")].filter(Boolean).join(delimiter);
+
 // Execute selections in order.
 let exitCode = 0;
 for (const script of chosen) {
   console.log(`• Running: ${basename(script)}`);
-  const r = spawnSync("bash", [script], { stdio: "inherit" });
+  const r = spawnSync("bash", [script], { stdio: "inherit", env: { ...process.env, PATH: extraPath } });
   if (r.status !== 0) {
     console.error(`❌ Script exited with code ${r.status}: ${script}`);
     exitCode = r.status ?? 1;
