@@ -1,6 +1,8 @@
 // harness/pty.ts — drive a tool's clack pickers and /dev/tty read prompts
-// through a pseudo-terminal from vitest. Keys are paced ~0.6s apart so clack's
-// raw-mode reader has its listener attached; `W` waits 2.5s before a
+// through a pseudo-terminal from vitest. An `Answer` waits until its clack prompt
+// is on screen; use it wherever the tool works before or between prompts, because
+// an Enter typed while no prompt is open is lost. Plain keys go by the clock
+// alone: paced ~0.6s apart, and `W` waits 2.5s before a
 // /dev/tty read (the terminal line discipline batches input that arrives
 // before the read starts); the pty stays open up to 20s after the last key so
 // the tool never sees EOF mid-run — but only while the tool is still running:
@@ -19,9 +21,20 @@ export type Key =
   | "W"   // 2.5s wait (before a /dev/tty read opens)
   | (string & {});  // any other key + CR
 
-export interface DriveOptions {
-  /** Keys fed to the pty, in order. */
+/** The keys that answer one clack prompt, sent once that prompt is on screen. */
+export interface Answer {
+  /** The start of the prompt's message. */
+  prompt: string;
+  /** Sent together; they must close the prompt. `W` has no meaning here. */
   keys: Key[];
+  /** Runs while the tool waits at the prompt, before the keys are sent. */
+  before?: () => void;
+}
+
+export interface DriveOptions {
+  /** Keys and answers fed to the pty, in order. The drive fails when the tool
+   * ends without asking the prompt of an answer. */
+  keys: (Key | Answer)[];
   /** Per-key pacing in ms (default 600 — clack's listener needs the delay). */
   paceMs?: number;
   /** Initial delay before the first key (default 800). */
@@ -60,7 +73,15 @@ function normalize(raw: string): string {
     .replace(/ {2,}/g, " ");
 }
 
-/** Run `command` under a pty, feeding the paced key sequence. */
+const CURSOR_SHOWN = "\x1b[?25h";
+
+/** What is on screen without escapes, guide bars and whitespace: a pty without a
+ * size makes clack wrap a message after every character. */
+const compact = (s: string): string => s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "").replace(/[│\s]/g, "");
+
+const keyBytes = (k: Key): string => KEY_BYTES[k] ?? `${k}\r`;
+
+/** Run `command` under a pty, feeding the key sequence. */
 export async function drivePty(command: string, args: string[], options: DriveOptions): Promise<DriveResult> {
   const paceMs = options.paceMs ?? 600;
   const initialDelayMs = options.initialDelayMs ?? 800;
@@ -75,15 +96,20 @@ export async function drivePty(command: string, args: string[], options: DriveOp
   });
 
   let raw = "";
-  child.stdout!.on("data", (d) => { raw += d.toString(); });
-  child.stderr!.on("data", (d) => { raw += d.toString(); });
+  let onOutput: () => void = () => undefined;
+  for (const stream of [child.stdout!, child.stderr!]) {
+    // Decoded as a stream, so that a character split over two chunks stays whole.
+    stream.setEncoding("utf8");
+    stream.on("data", (d: string) => { raw += d; onOutput(); });
+  }
 
   // Sleeps end early once the child has exited, so pacing and the tail hold
   // never outlive the tool they exist for.
   let exited = false;
   let markExited: () => void = () => undefined;
   const exitedP = new Promise<void>((r) => { markExited = r; });
-  child.once("exit", () => { exited = true; markExited(); });
+  // `close` comes after the last output, `exit` can come before it.
+  child.once("close", () => { exited = true; markExited(); });
   const sleep = (ms: number): Promise<void> => new Promise((r) => {
     const t = setTimeout(r, ms);
     void exitedP.then(() => { clearTimeout(t); r(); });
@@ -93,21 +119,47 @@ export async function drivePty(command: string, args: string[], options: DriveOp
   const write = (s: string): Promise<void> =>
     new Promise((r) => { if (exited) r(); else child.stdin!.write(s, () => r()); });
 
+  // Clack listens for keys before it draws a prompt, so an open prompt (`◆`) on
+  // screen is ready. It shows the cursor again when the prompt closes.
+  let from = 0;
+  const until = async (seen: () => boolean, what: string): Promise<void> => {
+    while (!seen()) {
+      if (exited) throw new Error(`the tool ended ${what}:\n${normalize(raw)}`);
+      await Promise.race([exitedP, new Promise<void>((r) => { onOutput = r; })]);
+    }
+  };
+  const answer = async ({ prompt, keys, before }: Answer): Promise<void> => {
+    await until(() => compact(raw.slice(from)).includes(compact(`◆${prompt}`)), `without asking "${prompt}"`);
+    before?.();
+    from = raw.length;
+    await write(keys.map(keyBytes).join(""));
+    // The same question can be asked again; the next answer is for a new prompt.
+    await until(() => raw.includes(CURSOR_SHOWN, from), `while "${prompt}" was open`);
+    from = raw.indexOf(CURSOR_SHOWN, from);
+  };
+
+  let failure: unknown;
   const run = (async (): Promise<void> => {
-    await sleep(initialDelayMs);
+    if (typeof options.keys[0] !== "object") await sleep(initialDelayMs);
     for (const k of options.keys) {
+      if (typeof k === "object") {
+        await answer(k);
+        continue;
+      }
       if (exited) break;
       if (k === "W") {
         await sleep(2500);
         continue;
       }
-      const bytes = KEY_BYTES[k] ?? `${k}\r`;
-      await write(bytes);
+      await write(keyBytes(k));
       await sleep(paceMs);
     }
     await sleep(tailHoldMs);
     if (!exited) child.stdin!.end();
-  })();
+  })().catch((err: unknown) => {
+    failure = err;
+    child.kill("SIGKILL");
+  });
 
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -116,13 +168,14 @@ export async function drivePty(command: string, args: string[], options: DriveOp
   }, timeoutMs);
 
   const status: number = await new Promise((resolve) => {
-    child.on("exit", (code, signal) => {
+    child.on("close", (code, signal) => {
       if (signal === "SIGKILL" && timedOut) resolve(124);
       else resolve(code ?? 1);
     });
   });
   clearTimeout(timer);
-  await run.catch(() => undefined);
+  await run;
+  if (failure !== undefined) throw failure;
 
   return { status, out: normalize(raw) };
 }

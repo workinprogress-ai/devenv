@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createChannelFixture, type ChannelFixture } from "./harness/channel-promote-fixtures.ts";
-import { drivePty, type Key } from "./harness/pty.ts";
+import { drivePty, type Answer, type Key } from "./harness/pty.ts";
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 60_000 });
 
@@ -61,8 +61,24 @@ function betaHotfix(): void {
 
 const repairBranches = (): string => fx.git(["for-each-ref", "--format=%(refname:short)", "refs/heads/repair/"]).out.trim();
 
-const run = (keys: Key[]): Promise<{ status: number; out: string }> =>
-  drivePty("node", [SCRIPT, "canary", "beta", "--fix"], { keys, cwd: fx.clone, paceMs: 1200, initialDelayMs: 2000 });
+const at = (prompt: string) => (...keys: Key[]): Answer => ({ prompt, keys });
+const repair = at("Repair it?");
+const whichFiles = at("Which files should canary have?");
+const firstLine = at("First line of the new commit");
+const betaChanges = at(`Is it right for ${BETA} to change in those files?`);
+const push = at(`Push ${CANARY}?`);
+const resolved = at("Continue when the files are resolved");
+const edited = at("Continue when the files are as you want them");
+
+const run = (keys: Answer[]): Promise<{ status: number; out: string }> =>
+  drivePty("node", [SCRIPT, "canary", "beta", "--fix"], { keys, cwd: fx.clone, timeoutMs: 80_000 });
+
+/** The one folder the tool made for the user to work in. */
+function workFolder(scratch: string, prefix: string): string {
+  const names = readdirSync(scratch).filter((n) => n.startsWith(prefix));
+  expect(names).toHaveLength(1);
+  return join(scratch, names[0] ?? "");
+}
 const local = (ref: string): string => fx.git(["rev-parse", "--verify", "--quiet", ref]).out.trim();
 const backupName = (): string => `backup/canary-${original.slice(0, 12)}`;
 
@@ -72,7 +88,7 @@ describe("--fix", () => {
     const beta = fx.originTip(BETA);
     const head = fx.git(["symbolic-ref", "HEAD"]).out;
 
-    const r = await run(["y", "r", "y"]);
+    const r = await run([repair("y"), whichFiles("r"), push("y")]);
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("paired, but not the same patch:");
     expect(r.out).toContain("Repaired: channels/canary");
@@ -88,10 +104,10 @@ describe("--fix", () => {
     expect(fx.originTip(CANARY)).toBe(original);
   });
 
-  it.each<[string, Key[], boolean]>([
-    ["consent is not given", ["r"], false],
-    ["Quit is chosen", ["y", "d", "d", "d", "r"], true],
-    ["the push is not confirmed", ["y", "r", "r"], true],
+  it.each<[string, Answer[], boolean]>([
+    ["consent is not given", [repair("r")], false],
+    ["Quit is chosen", [repair("y"), whichFiles("d", "d", "d", "r")], true],
+    ["the push is not confirmed", [repair("y"), whichFiles("r"), push("r")], true],
   ])("changes nothing on origin when %s", async (_when, keys, backedUp) => {
     amendedPick();
     const refs = fx.git(["for-each-ref"], fx.origin).out;
@@ -107,7 +123,7 @@ describe("--fix", () => {
   it("asks only about the push when beta gets no different file", async () => {
     amendedPick();
     betaHotfix();
-    const r = await run(["y", "r", "y"]);
+    const r = await run([repair("y"), whichFiles("r"), push("y")]);
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("Repaired: channels/canary");
     expect(r.out).not.toContain("changes these files on");
@@ -124,7 +140,7 @@ describe("--fix", () => {
     writeFileSync(hook, `#!/bin/sh\n[ "$1" = committed ] && grep -q refs/heads/backup/ && git -C "${fx.origin}" update-ref refs/heads/${CANARY} ${newer}\nexit 0\n`);
     chmodSync(hook, 0o755);
 
-    const r = await run(["y", "r", "y"]);
+    const r = await run([repair("y"), whichFiles("r"), push("y")]);
     expect(r.status, r.out).toBe(4);
     expect(r.out).toContain("push refused");
     expect(fx.originTip(CANARY)).toBe(newer);
@@ -153,29 +169,23 @@ describe("--fix at a conflict", () => {
     vi.stubEnv("TMPDIR", scratch);
   }
 
-  /** Resolve the conflict as soon as the tool's worktree shows it. */
-  function resolveWhenAsked(content: string, unadded?: string, file = "base"): () => void {
-    const timer = setInterval(() => {
-      // The trial build's worktree, removed at once, comes before the backup.
-      if (local(backupName()) === "") return;
-      for (const name of readdirSync(scratch).filter((n) => n.startsWith("channel-replay-"))) {
-        const dir = join(scratch, name);
-        if (!existsSync(join(dir, file)) || fx.git(["diff", "--name-only", "--diff-filter=U"], dir).out.trim() === "") continue;
-        writeFileSync(join(dir, file), content);
-        if (unadded !== undefined) writeFileSync(join(dir, unadded), "new\n");
-        fx.git(["add", file], dir);
-        clearInterval(timer);
-      }
-    }, 100);
-    return () => clearInterval(timer);
-  }
+  /** Resolve the conflict while the tool waits for it, then continue. */
+  const resolveAs = (content: string, unadded?: string, file = "base"): Answer => ({
+    ...resolved("r"),
+    before: () => {
+      const dir = workFolder(scratch, "channel-replay-");
+      expect(fx.git(["diff", "--name-only", "--diff-filter=U"], dir).out.trim()).toBe(file);
+      writeFileSync(join(dir, file), content);
+      if (unadded !== undefined) writeFileSync(join(dir, unadded), "new\n");
+      expect(fx.git(["add", file], dir).status).toBe(0);
+    },
+  });
 
   const worktrees = (): number => fx.git(["worktree", "list"]).out.trim().split("\n").length;
 
   it("goes on with the resolved commit, keeping its message and author", async () => {
     conflicting();
-    const done = resolveWhenAsked("both\n");
-    const r = await run(["y", "W", "r", "r", "y", "y"]).finally(done);
+    const r = await run([repair("y"), resolveAs("both\n"), whichFiles("r"), betaChanges("y"), push("y")]);
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("Conflict applying");
     const tip = fx.originTip(CANARY);
@@ -188,8 +198,7 @@ describe("--fix at a conflict", () => {
   it("asks before beta loses its hotfix to a resolution, and No pushes nothing", async () => {
     conflicting();
     const refs = fx.git(["for-each-ref"], fx.origin).out;
-    const done = resolveWhenAsked("canary\n");
-    const r = await run(["y", "W", "r", "r", "r"]).finally(done);
+    const r = await run([repair("y"), resolveAs("canary\n"), whichFiles("r"), betaChanges("r")]);
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("Not verified:");
     expect(r.out).toContain("changes these files on channels/beta: base");
@@ -221,8 +230,7 @@ describe("--fix at a conflict", () => {
     vi.stubEnv("TMPDIR", scratch);
     const refs = fx.git(["for-each-ref"], fx.origin).out;
 
-    const done = resolveWhenAsked(lines("canary"), undefined, "y.txt");
-    const r = await run(["y", "W", "r", "r", "r"]).finally(done);
+    const r = await run([repair("y"), resolveAs(lines("canary"), undefined, "y.txt"), whichFiles("r"), betaChanges("r")]);
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("changes these files on channels/beta: y.txt");
     expect(fx.git(["for-each-ref"], fx.origin).out).toBe(refs);
@@ -231,8 +239,7 @@ describe("--fix at a conflict", () => {
   it("does not take a new file that an ignore rule would leave behind", async () => {
     conflicting();
     writeFileSync(join(fx.clone, ".git", "info", "exclude"), "*.log\n");
-    const done = resolveWhenAsked("both\n", "extra.log");
-    const r = await run(["y", "W", "r", "d", "r"]).finally(done);
+    const r = await run([repair("y"), resolveAs("both\n", "extra.log"), resolved("d", "r")]);
     expect(r.out).toContain("untracked files");
     expect(r.out).toContain("extra.log");
     expect(fx.originTip(CANARY)).toBe(original);
@@ -241,8 +248,7 @@ describe("--fix at a conflict", () => {
   it("goes on and prints the commit when the result cannot be kept on a branch", async () => {
     conflicting();
     fx.git(["branch", "repair", "master"]);
-    const done = resolveWhenAsked("both\n");
-    const r = await run(["y", "W", "r", "r", "r"]).finally(done);
+    const r = await run([repair("y"), resolveAs("both\n"), whichFiles("r"), betaChanges("r")]);
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("Could not create the branch repair/canary-");
     expect(r.out).toMatch(/The result is commit [0-9a-f]{40}\./);
@@ -250,8 +256,7 @@ describe("--fix at a conflict", () => {
 
   it("does not go on while a new file is not added", async () => {
     conflicting();
-    const done = resolveWhenAsked("both\n", "extra.txt");
-    const r = await run(["y", "W", "r", "d", "r"]).finally(done);
+    const r = await run([repair("y"), resolveAs("both\n", "extra.txt"), resolved("d", "r")]);
     expect(r.out).toContain("untracked files");
     expect(r.out).toContain("extra.txt");
     expect(fx.originTip(CANARY)).toBe(original);
@@ -260,7 +265,7 @@ describe("--fix at a conflict", () => {
   it("does not go on while files are unmerged, and quitting removes the worktree", async () => {
     conflicting();
     const refs = fx.git(["for-each-ref"], fx.origin).out;
-    const r = await run(["y", "r", "d", "r"]);
+    const r = await run([repair("y"), resolved("r"), resolved("d", "r")]);
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("still unmerged: base");
     expect(r.out).toContain("nothing was changed on origin");
@@ -271,8 +276,7 @@ describe("--fix at a conflict", () => {
 
   it("does not take a file that still has conflict markers", async () => {
     conflicting();
-    const done = resolveWhenAsked("<<<<<<< HEAD\nhotfix\n=======\ncanary\n>>>>>>> theirs\n");
-    const r = await run(["y", "W", "r", "d", "r"]).finally(done);
+    const r = await run([repair("y"), resolveAs("<<<<<<< HEAD\nhotfix\n=======\ncanary\n>>>>>>> theirs\n"), resolved("d", "r")]);
     expect(r.out).toContain("conflict markers remain in: base");
     expect(fx.originTip(CANARY)).toBe(original);
   });
@@ -282,10 +286,16 @@ describe("--fix when the results differ", () => {
   const message = (ref: string): string => fx.git(["log", "-1", "--format=%B", ref], fx.origin).out;
   const content = (name: string): string => fx.git(["show", `${CANARY}:${name}`], fx.origin).out;
 
+  /** Edit the files while the tool waits for it, then continue. */
+  const editing = (scratch: string, edit: (dir: string) => void): Answer => ({
+    ...edited("r"),
+    before: () => edit(workFolder(scratch, "channel-edit-")),
+  });
+
   it("adds canary's version as one new commit with its own Change-Id", async () => {
     amendedPick();
     const beta = fx.originTip(BETA);
-    const r = await run(["y", "d", "r", "r", "y", "y"]);
+    const r = await run([repair("y"), whichFiles("d", "r"), firstLine("r"), betaChanges("y"), push("y")]);
     expect(r.status, r.out).toBe(0);
     expect(content("f.txt")).toBe("amended\n");
     expect(fx.git(["rev-parse", `${CANARY}^`], fx.origin).out.trim()).toBe(beta);
@@ -295,7 +305,7 @@ describe("--fix when the results differ", () => {
 
   it("asks again for a first line without a type, and takes a typed one", async () => {
     amendedPick();
-    const r = await run(["y", "d", "r", "no type here", "patch: canary wins", "y", "y"]);
+    const r = await run([repair("y"), whichFiles("d", "r"), firstLine("no type here"), firstLine("patch: canary wins"), betaChanges("y"), push("y")]);
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("Give a first line like");
     expect(message(CANARY).split("\n")[0]).toBe("patch: canary wins");
@@ -308,14 +318,11 @@ describe("--fix when the results differ", () => {
     const scratch = join(TMP, "tmp");
     mkdirSync(scratch);
     vi.stubEnv("TMPDIR", scratch);
-    const timer = setInterval(() => {
-      for (const name of readdirSync(scratch).filter((n) => n.startsWith("channel-edit-"))) {
-        if (!existsSync(join(scratch, name, "only.txt"))) continue;
-        rmSync(join(scratch, name, "only.txt"));
-        clearInterval(timer);
-      }
-    }, 100);
-    const r = await run(["y", "d", "d", "r", "W", "r", "r", "r"]).finally(() => clearInterval(timer));
+    const edit = editing(scratch, (dir) => {
+      expect(existsSync(join(dir, "only.txt"))).toBe(true);
+      rmSync(join(dir, "only.txt"));
+    });
+    const r = await run([repair("y"), whichFiles("d", "d", "r"), edit, firstLine("r"), betaChanges("r")]);
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("changes these files on channels/beta: only.txt");
     expect(fx.git(["for-each-ref"], fx.origin).out).toBe(refs);
@@ -339,7 +346,7 @@ describe("--fix when the results differ", () => {
     fx.checkout("master");
     const refs = fx.git(["for-each-ref"], fx.origin).out;
 
-    const r = await run(["y", "d", "r", "r", "r"]);
+    const r = await run([repair("y"), whichFiles("d", "r"), firstLine("r"), betaChanges("r")]);
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("changes these files on channels/beta: dup");
     expect(fx.git(["for-each-ref"], fx.origin).out).toBe(refs);
@@ -351,14 +358,11 @@ describe("--fix when the results differ", () => {
     const scratch = join(TMP, "tmp");
     mkdirSync(scratch);
     vi.stubEnv("TMPDIR", scratch);
-    const timer = setInterval(() => {
-      for (const name of readdirSync(scratch).filter((n) => n.startsWith("channel-edit-"))) {
-        if (!existsSync(join(scratch, name, "f.txt"))) continue;
-        writeFileSync(join(scratch, name, "extra.log"), "new\n");
-        clearInterval(timer);
-      }
-    }, 100);
-    const r = await run(["y", "d", "d", "r", "W", "r", "d", "r"]).finally(() => clearInterval(timer));
+    const edit = editing(scratch, (dir) => {
+      expect(existsSync(join(dir, "f.txt"))).toBe(true);
+      writeFileSync(join(dir, "extra.log"), "new\n");
+    });
+    const r = await run([repair("y"), whichFiles("d", "d", "r"), edit, edited("d", "r")]);
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("untracked files");
     expect(r.out).toContain("extra.log");
@@ -370,14 +374,11 @@ describe("--fix when the results differ", () => {
     const scratch = join(TMP, "tmp");
     mkdirSync(scratch);
     vi.stubEnv("TMPDIR", scratch);
-    const timer = setInterval(() => {
-      for (const name of readdirSync(scratch).filter((n) => n.startsWith("channel-edit-"))) {
-        if (!existsSync(join(scratch, name, "f.txt"))) continue;
-        writeFileSync(join(scratch, name, "f.txt"), "edited\n");
-        clearInterval(timer);
-      }
-    }, 100);
-    const r = await run(["y", "d", "d", "r", "W", "r", "r", "y", "y"]).finally(() => clearInterval(timer));
+    const edit = editing(scratch, (dir) => {
+      expect(existsSync(join(dir, "f.txt"))).toBe(true);
+      writeFileSync(join(dir, "f.txt"), "edited\n");
+    });
+    const r = await run([repair("y"), whichFiles("d", "d", "r"), edit, firstLine("r"), betaChanges("y"), push("y")]);
     expect(r.status, r.out).toBe(0);
     expect(content("f.txt")).toBe("edited\n");
     expect(message(CANARY)).toContain("fix: settle the files when reconciling canary with beta");
@@ -403,10 +404,10 @@ describe("--fix, then the promotion", () => {
     return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
   };
 
-  const choices: [string, Key[], string][] = [
-    ["keep", ["y", "r", "y"], "beta"],
-    ["canary's version", ["y", "d", "r", "r", "y", "y"], "canary"],
-    ["an edit that changes nothing", ["y", "d", "d", "r", "r", "y"], "beta"],
+  const choices: [string, Answer[], string][] = [
+    ["keep", [repair("y"), whichFiles("r"), push("y")], "beta"],
+    ["canary's version", [repair("y"), whichFiles("d", "r"), firstLine("r"), betaChanges("y"), push("y")], "canary"],
+    ["an edit that changes nothing", [repair("y"), whichFiles("d", "d", "r"), edited("r"), push("y")], "beta"],
   ];
   const picks: [string, () => void, Record<string, string>][] = [
     ["an amended pick", amendedPick, { beta: "first\n", canary: "amended\n" }],
@@ -473,7 +474,7 @@ describe("--fix when only the check conflicts", () => {
     fx.git(["push", "-q", "origin", `canary-work:${CANARY}`]);
     fx.checkout("master");
 
-    const r = await run(["y", "r", "y", "y"]);
+    const r = await run([repair("y"), whichFiles("r"), betaChanges("y"), push("y")]);
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain("only beta has onto canary conflicts at");
     expect(r.out).toContain("Not verified:");
