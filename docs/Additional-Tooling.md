@@ -3050,15 +3050,15 @@ devenv-add-custom-startup "echo 'Container started'" "export MY_VAR=value"
 
 ### Function-backed commands (function vs script)
 
-`key-update-provider`, `key-update-do`, and `key-update-tailscale` are **bash functions** defined by bootstrap (`tools/ts/setup-steps/bash-functions.ts` emits the shell functions): `key-update-do` and `key-update-tailscale` wrap `tools/ts/_key-update-*.ts`, `key-update-provider` dispatches to the active provider's `tools/lib/providers/<name>/key-update.ts` (bootstrap also generates one `key-update-<provider>` command per provider that ships a script, for example `key-update-azure`, to rotate that provider's credential regardless of which is active), and all of them re-source `.runtime/env-vars.sh` afterward, so the current shell sees refreshed values. The underscore-prefixed scripts have no depth-1 `tools/` entry by design — always invoke the bare function name. (`repo-get` is the deliberate counter-example: its depth-1 stub has real value for non-interactive use, so it is a plain script plus stub.)
+`devenv-update-provider-token`, `key-update-do`, and `key-update-tailscale` are **bash functions** defined by bootstrap (`tools/ts/setup-steps/bash-functions.ts` emits the shell functions): `key-update-do` and `key-update-tailscale` wrap `tools/ts/_key-update-*.ts`, `devenv-update-provider-token` dispatches to the active provider's `tools/lib/providers/<name>/key-update.ts`, and all of them re-source `.runtime/env-vars.sh` afterward, so the current shell sees refreshed values. The underscore-prefixed scripts have no depth-1 `tools/` entry by design — always invoke the bare function name. (`repo-get` is the deliberate counter-example: its depth-1 stub has real value for non-interactive use, so it is a plain script plus stub.)
 
-### `key-update-provider`
+### `devenv-update-provider-token`
 
 Rotates the git provider credential: imports the new token through the provider auth seam into the keychain (the single source of truth) and re-wires the git credential helper. No token is written to env files, remote URLs, or `.setup/` — the seed file `.setup/provider_token.txt` is a bootstrap-input one-shot, not the store.
 
 ```bash
-key-update-provider              # prompts for the token (hidden input)
-key-update-provider < token-file # or pipe it on stdin
+devenv-update-provider-token              # prompts for the token (hidden input)
+devenv-update-provider-token < token-file # or pipe it on stdin
 ```
 
 The token is never accepted as an argument: it would appear in the process list and in shell history.
@@ -3611,7 +3611,7 @@ The following convenience aliases are available in the dev container:
 
 - `get-public-ip` - Get current public IP
 - `devenv-get-provider-token` - Print the git provider token for a program that needs it (refused to AI sessions without a grant)
-- `key-update-provider` - Rotate the git provider credential (keychain import + credential helper)
+- `devenv-update-provider-token` - Rotate the git provider credential (keychain import + credential helper)
 - `key-update-tailscale` - Update Tailscale auth key
 - `key-update-do` - Update Digital Ocean API token
 - `devenv-vscode-fix-sockets` - Fix stale VS Code IPC sockets (see [Troubleshooting](./Dev-container-environment.md#troubleshooting))
@@ -4145,7 +4145,7 @@ guard is active inside the worker.
 
 The following environment variables should be configured for full functionality:
 
-- `GH_TOKEN`: not required day-to-day — tokens live in the keychain, imported via `key-update-provider` or the provider auth seam. When you mint a token (bootstrap provisioning or rotation), give it these scopes:
+- `GH_TOKEN`: not required day-to-day — tokens live in the keychain, imported via `devenv-update-provider-token` or the provider auth seam. When you mint a token (bootstrap provisioning or rotation), give it these scopes:
   - `repo` (full control of private repositories)
   - `workflow` (update CI pipeline workflows)
   - `read:packages` (download packages from the provider package registry)

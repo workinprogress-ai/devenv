@@ -16,7 +16,7 @@ export function githubExplain(): ProviderExplain {
         repoTarget: { reads: "required", writes: "required" },
         resolution:
           "DEVENV_REPO env, else the git remote of the current directory, else the --repo/devenv argument the wrapper accepts.",
-        credentials: "gh authenticated (key-update-git); the wrapper probes auth and names key-update-git on failure.",
+        credentials: "gh authenticated (devenv-update-provider-token); the wrapper probes auth and names devenv-update-provider-token on failure.",
         wrapperGates: [
           "checkTargetRepo: must run inside a git repository; refuses to target the devenv repo itself unless --devenv/DEVENV_REPO exempts it.",
         ],
@@ -32,7 +32,7 @@ export function githubExplain(): ProviderExplain {
         repoTarget: { reads: "required", writes: "required" },
         resolution:
           "DEVENV_REPO env, else the current repo's remote; thread tools also accept owner/repo#number specs.",
-        credentials: "gh authenticated (key-update-git).",
+        credentials: "gh authenticated (devenv-update-provider-token).",
         wrapperGates: [
           "checkTargetRepo (repo targeting + devenv refusal) on every repo-targeted verb.",
         ],
@@ -48,7 +48,7 @@ export function githubExplain(): ProviderExplain {
         repoTarget: { reads: "optional", writes: "optional" },
         resolution:
           "Org from devenv.config [organization] org / DEVENV_REPO owner; the project itself by number or exact title.",
-        credentials: "gh authenticated (key-update-git).",
+        credentials: "gh authenticated (devenv-update-provider-token).",
         wrapperGates: ["checkTargetRepo where the call touches a repo's issue."],
         notes: [
           "item-add requires the project NUMBER; both name and number are accepted and resolved.",
@@ -61,7 +61,7 @@ export function githubExplain(): ProviderExplain {
           "Pipeline/run ids are repo-scoped.",
         repoTarget: { reads: "required", writes: "required" },
         resolution: "DEVENV_REPO env, else the current repo's remote.",
-        credentials: "gh authenticated (key-update-git).",
+        credentials: "gh authenticated (devenv-update-provider-token).",
         wrapperGates: ["checkTargetRepo."],
         notes: [],
       },
@@ -73,7 +73,7 @@ export function githubExplain(): ProviderExplain {
         repoTarget: { reads: "optional", writes: "optional" },
         resolution:
           "Explicit argument first; create/config verbs resolve org from devenv.config [organization] org.",
-        credentials: "gh authenticated (key-update-git); repo creation and ruleset writes need sufficient org role.",
+        credentials: "gh authenticated (devenv-update-provider-token); repo creation and ruleset writes need sufficient org role.",
         wrapperGates: [
           "isDevenvRepoGated/refusals on devenv-repo targeting for mutating verbs.",
         ],
@@ -88,7 +88,7 @@ export function githubExplain(): ProviderExplain {
           "Artifacts are issue-scoped comment markers; issues are per-repository.",
         repoTarget: { reads: "required", writes: "required" },
         resolution: "Same chain as the issues family.",
-        credentials: "gh authenticated (key-update-git).",
+        credentials: "gh authenticated (devenv-update-provider-token).",
         wrapperGates: ["checkTargetRepo."],
         notes: [],
       },

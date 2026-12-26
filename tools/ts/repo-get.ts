@@ -247,7 +247,7 @@ requireWorkspace();
 const org = providerOrgGet();
 if (org === "") process.exit(EXIT_GENERAL_ERROR);
 if (!(await authStatusOk())) {
-  console.error("ERROR: provider CLI is not authenticated. Run 'key-update-provider' first.");
+  console.error("ERROR: provider CLI is not authenticated. Run 'devenv-update-provider-token' first.");
   process.exit(EXIT_GENERAL_ERROR);
 }
 

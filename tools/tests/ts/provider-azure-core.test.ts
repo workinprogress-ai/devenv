@@ -1,5 +1,5 @@
 // Tests for the azure provider foundation — PAT file lifecycle (auth module), config-driven
-// provider detection, and key-update-azure. All credential tests run against
+// provider detection, and devenv-update-provider-token. All credential tests run against
 // a temp PAT file (AZURE_PAT_FILE override) — nothing here reads or writes
 // the user's real devenv config area.
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -128,10 +128,10 @@ describe("provider detection via devenv.config", () => {
 });
 
 // ===========================================================================
-// key-update-azure
+// devenv-update-provider-token
 // ===========================================================================
 
-describe("key-update-azure", () => {
+describe("devenv-update-provider-token", () => {
   const KEY_UPDATE = join(TOOLS, "lib/providers/azure/key-update.ts");
   const keyUpdateRun = (args: string[], input?: string) => {
     // The rotation also re-wires the NuGet source through dotnet: a stub on
@@ -160,7 +160,7 @@ describe("key-update-azure", () => {
   it("--help explains usage and never prompts", () => {
     const r = keyUpdateRun(["--help"]);
     expect(r.status).toBe(0);
-    expect(r.out).toContain("Usage: key-update-azure");
+    expect(r.out).toContain("Usage: devenv-update-provider-token");
     expect(r.out).toContain("Azure DevOps personal access token");
   });
 

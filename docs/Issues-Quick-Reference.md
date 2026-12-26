@@ -398,7 +398,7 @@ Use `alias` in shell to see all available aliases.
 
 ## Environment Variables
 
-- `GH_TOKEN` - Not used day-to-day: tokens live in the keychain (via `key-update-provider`), and an exported `GH_TOKEN` is honored only when the provider allowlist opts in. Never required.
+- `GH_TOKEN` - Not used day-to-day: tokens live in the keychain (via `devenv-update-provider-token`), and an exported `GH_TOKEN` is honored only when the provider allowlist opts in. Never required.
 - `DEVENV_REPO` - Target repo override (`owner/repo`); auto-detected from the cwd when unset
 
 ## Get Help

@@ -54,7 +54,7 @@ AzureHelper_token() {
     local pat_file mode
     pat_file="$(AzureHelper_pat_file)"
     if [ ! -f "$pat_file" ]; then
-        echo "ERROR: azure PAT file not found: $pat_file (run key-update-azure)" >&2
+        echo "ERROR: azure PAT file not found: $pat_file (run devenv-update-provider-token)" >&2
         return 1
     fi
     mode="$(stat -L -c '%a' "$pat_file" 2>/dev/null || stat -L -f '%Lp' "$pat_file" 2>/dev/null)"

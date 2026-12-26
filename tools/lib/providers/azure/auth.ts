@@ -3,7 +3,7 @@
 //
 // The seam contract holds as in the github port: the credential STORE stays
 // with the provider (the 0600 PAT file + AZURE_PAT env leg, written only by
-// key-update-azure); this module reads it for API calls and reports status —
+// devenv-update-provider-token); this module reads it for API calls and reports status —
 // it never writes, moves, or displays the token. The git credential-helper
 // wiring lives here (azureSetupGit); the container bootstrap's own import
 // still wires it through auth.bash.
@@ -54,7 +54,7 @@ export function authStatusOk(): boolean {
 export function ensureAzureAuth(): void {
   if (authStatusOk()) return;
   console.error(
-    "Error: the Azure DevOps credential is missing or unusable. Run: key-update-azure",
+    "Error: the Azure DevOps credential is missing or unusable. Run: devenv-update-provider-token",
   );
   process.exit(1);
 }
@@ -65,7 +65,7 @@ export function requireAzureCredential(): string {
   const pat = azurePatGet();
   if (pat === "") {
     throw new ProviderError(
-      "no stored azure credential — run key-update-azure",
+      "no stored azure credential — run devenv-update-provider-token",
     );
   }
   return pat;

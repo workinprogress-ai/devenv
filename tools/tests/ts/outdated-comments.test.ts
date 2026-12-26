@@ -34,7 +34,7 @@ describe("outdated comments", () => {
   });
 
   it("scripts have no stale Azure DevOps references outside the azure provider", () => {
-    // Azure is a supported provider (#40): key-update-azure legitimately
+    // Azure is a supported provider (#40): devenv-update-provider-token legitimately
     // references it. Forbidden: Azure vocabulary in provider-unrelated scripts.
     expectNoMatch(
       `grep -ril 'Azure DevOps\\|azure-devops\\|AzDO' '${ROOT}/tools/ts/' '${ROOT}/tools/lib/domain/' '${ROOT}/tools/lib/core/' 2>/dev/null | grep -vE 'providers/azure|providers/github|domain/fork/'`,

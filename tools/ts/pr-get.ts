@@ -81,7 +81,7 @@ async function main(argv: string[]): Promise<number> {
 
   if (!(await authStatusOk())) {
     logError("Not authenticated with the active provider");
-    logInfo("Run: key-update-provider");
+    logInfo("Run: devenv-update-provider-token");
     return EXIT_API_FAILURE;
   }
 

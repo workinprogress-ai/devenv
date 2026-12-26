@@ -1458,18 +1458,18 @@ describe("bootstrap: docs, helpers, robustness", () => {
     expect(src(CUSTOMIZATION_DOC)).not.toMatch(/\.devcontainer\/custom-bootstrap\.sh/);
   });
 
-  it("key-update-provider reads the provider name with spaces around =, or with CRLF (the bash-functions file keeps the reader)", () => {
+  it("devenv-update-provider-token reads the provider name with spaces around =, or with CRLF (the bash-functions file keeps the reader)", () => {
     // The key-update shell functions moved verbatim into the
     // bash-functions step module's generated file; the reader contract is
     // pinned on that artifact's source (provision.bash's old home).
     const bf = src(join(PROVISION, "bash-functions.ts"));
-    expect(bf).toContain("key-update-provider");
+    expect(bf).toContain("devenv-update-provider-token");
     expect(bf).toContain("_key_update_run");
     // The tolerant INI reader the shell function uses is still the one lib.
     expect(existsSync(CONFIG_READER)).toBe(true);
   });
 
-  it("the generated key-update-<provider> commands are defined for TypeScript providers and dispatch to key-update.ts", () => {
+  it("the generated devenv-update-provider-token dispatches to the provider's key-update.ts and defines no per-provider commands", () => {
     // Fixture tools root: the generated file is written by the real step into
     // a scratch root, then sourced by bash with a scrubbed environment.
     const root = tmpPath("keyupdate_root");
@@ -1478,8 +1478,6 @@ describe("bootstrap: docs, helpers, robustness", () => {
       mkdirSync(join(providers, name), { recursive: true });
       writeFileSync(join(providers, name, "key-update.ts"), `console.log("ran ${name} " + process.argv.slice(2).join(","));\n`);
     }
-    // A provider directory without a script must not get a command.
-    mkdirSync(join(providers, "facade"), { recursive: true });
     const step = spawnSync("node", [join(PROVISION, "bash-functions.ts")], {
       env: { PATH: process.env.PATH ?? "", HOME: root, DEVENV_TOOLBOX_ROOT: root },
       encoding: "utf8",
@@ -1490,12 +1488,12 @@ describe("bootstrap: docs, helpers, robustness", () => {
       "bash",
       [
         "-c",
-        `source "${generated}"; type -t key-update-azure; type -t key-update-github; type -t key-update-facade || echo none; key-update-azure --x; _key_update_run nope 2>&1 || echo rc=$?`,
+        `source "${generated}"; type -t devenv-update-provider-token; for n in key-update-provider key-update-azure key-update-github; do type -t $n || echo none; done; DEVENV_KEY_UPDATE_PROVIDER=azure devenv-update-provider-token --x; DEVENV_KEY_UPDATE_PROVIDER=nope devenv-update-provider-token 2>&1 || echo rc=$?`,
       ],
       { env: { PATH: process.env.PATH ?? "", HOME: root, DEVENV_ROOT: root }, encoding: "utf8" },
     );
     const lines = r.stdout.trim().split("\n");
-    expect(lines.slice(0, 4)).toEqual(["function", "function", "none", "ran azure --x"]);
+    expect(lines.slice(0, 5)).toEqual(["function", "none", "none", "none", "ran azure --x"]);
     expect(r.stdout).toContain("provider 'nope' has no key-update script");
     expect(r.stdout).toContain("azure");
     expect(r.stdout).toContain("rc=1");

@@ -33,11 +33,11 @@ const die = (msg: string, code = EXIT_GENERAL_ERROR): never => {
 };
 
 function usage(): never {
-  console.log("Usage: key-update-azure | --help");
+  console.log("Usage: devenv-update-provider-token | --help");
   console.log("");
   console.log("Rotate the Azure DevOps personal access token used by the azure");
   console.log("Prompts for the token on the terminal (hidden input); a piped stdin");
-  console.log("token also works: key-update-azure < token-file.");
+  console.log("token also works: devenv-update-provider-token < token-file.");
   console.log("The token needs Work Items (Read/Write), Code (Read/Write), and");
   console.log("Build (Read/Execute) scopes for the org's pipelines and repos.");
   process.exit(0);
@@ -45,7 +45,7 @@ function usage(): never {
 
 try {
   const cli = toolCli({
-    name: "key-update-azure",
+    name: "devenv-update-provider-token",
     version: SCRIPT_VERSION,
     argv: process.argv.slice(2),
     noDryRun: true,
@@ -54,7 +54,7 @@ try {
   // The token is never an argument (process list / shell history).
   if (cli.positionals.length > 0) {
     die(
-      "the token is not accepted as an argument (it would appear in the process list); paste it at the prompt or pipe it on stdin: key-update-azure < token-file",
+      "the token is not accepted as an argument (it would appear in the process list); paste it at the prompt or pipe it on stdin: devenv-update-provider-token < token-file",
       EXIT_MISUSE,
     );
   }

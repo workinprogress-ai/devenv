@@ -31,14 +31,14 @@ Credential verbs (provider seam — wrappers call these; do not call gh directly
 
 - `provider_auth_import_token <<< "$TOKEN"` — store a credential and wire the git
   credential helper; the token is read from stdin by contract (an argv token
-  would land in process listings). Used by `key-update-provider` (bash function dispatching to `tools/lib/providers/github/key-update.ts`) and the bootstrap seed-file
+  would land in process listings). Used by `devenv-update-provider-token` (bash function dispatching to `tools/lib/providers/github/key-update.ts`) and the bootstrap seed-file
   import.
 - `provider_auth_status` — authenticated check (exit code only). Used by
   `repo-get.sh` gates.
 - `provider_secret_get token` — print the resolved token. Used by bootstrap
   (nuget/npmrc/copilot syncs).
 
-Rotation: `key-update-provider` (token at the prompt or on stdin, never an argument;
+Rotation: `devenv-update-provider-token` (token at the prompt or on stdin, never an argument;
 dispatches to the provider's key-update script; manual path: `gh auth login --with-token` then
 `gh auth setup-git --hostname github.com`).
 

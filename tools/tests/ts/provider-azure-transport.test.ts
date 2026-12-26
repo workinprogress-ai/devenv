@@ -146,7 +146,7 @@ describe("azure failure wording", () => {
   });
 });
 
-describe("key-update-azure", () => {
+describe("devenv-update-provider-token", () => {
   /** A fixture checkout (a copy of tools/lib) under a directory whose name
    * holds a single quote, with recording stand-ins for the setup step modules. */
   function fixtureCheckout(): { script: string; log: string; checkout: string } {

@@ -74,7 +74,7 @@ describe("ensureProviderAuth probe contract", () => {
     const { status, out } = runProbe(env);
     expect(status).toBe(1);
     expect(out).toContain("not authenticated");
-    expect(out).toContain("key-update-provider");
+    expect(out).toContain("devenv-update-provider-token");
   });
 
   it("an argv-drifted probe shape is caught by gh itself (the -h regression)", () => {

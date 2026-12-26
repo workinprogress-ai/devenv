@@ -256,7 +256,7 @@ function parseParentRef(raw: string): ParentRef | null {
 async function checkAuth(): Promise<void> {
   if (!(await authStatusOk())) {
     logError("Not authenticated with the active provider");
-    logInfo("Run: key-update-provider");
+    logInfo("Run: devenv-update-provider-token");
     process.exit(EXIT_GENERAL_ERROR);
   }
 }

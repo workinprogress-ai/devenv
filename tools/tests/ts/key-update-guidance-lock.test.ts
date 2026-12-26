@@ -1,6 +1,7 @@
 // Guidance-currency lock: auth-failure instructions must name a command the
 // environment actually defines. The credential-rotation entry point is
-// `key-update-provider`; the historical `key-update-git` name was retired.
+// `devenv-update-provider-token`; the `key-update-git`, `key-update-provider`,
+// `key-update-azure` and `key-update-github` names were retired.
 import { describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -12,23 +13,23 @@ const ROOT = dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url)))));
 const TOOLS = join(ROOT, "tools");
 
 function grepOffenders(args: string[]): string {
-  const r = spawnSync("grep", ["-rn", "key-update-git", ...args], { encoding: "utf8" });
+  const r = spawnSync("grep", ["-rnE", "key-update-(git|github|provider|azure)\\b", ...args], { encoding: "utf8" });
   return (r.stdout ?? "").trim();
 }
 
 describe("scripts/key-update-guidance-lock", () => {
-  it("no retired key-update-git name remains in shipped code", () => {
+  it("no retired command name remains in shipped code", () => {
     const offenders = grepOffenders([
       join(TOOLS, "scripts"),
       join(TOOLS, "ts"),
       join(TOOLS, "lib", "provider-loader.bash"),
-      join(TOOLS, "lib", "providers", "github", "key-update.sh"),
+      join(TOOLS, "lib", "providers"),
       join(ROOT, ".devcontainer", "bootstrap.bash"),
     ]);
     expect(offenders).toBe("");
   });
 
-  it("no retired key-update-git name remains in the docs or the skill/protocol references", () => {
+  it("no retired command name remains in the docs or the skill/protocol references", () => {
     const offenders = grepOffenders([join(ROOT, "docs"), join(ROOT, "copilot")]);
     expect(offenders).toBe("");
   });

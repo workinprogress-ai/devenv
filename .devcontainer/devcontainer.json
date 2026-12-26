@@ -15,6 +15,7 @@
 	// get them too. The same values are generated into .runtime/env-vars.sh by
 	// tools/ts/setup-steps/env-vars.ts; keep the two in step.
 	"containerEnv": {
+        "NVM_SYMLINK_CURRENT": "false",
 		"DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE": "false",
 		"DOTNET_USE_POLLING_FILE_WATCHER": "true",
 		"DOTNET_CLI_TELEMETRY_OPTOUT": "1",
@@ -104,7 +105,7 @@
 				"ms-vsliveshare.vsliveshare",
 				"ms-vscode-remote.remote-ssh",
 				"ms-azuretools.vscode-docker",
-				
+
 				"rafistatar.addlocalnetreferences",
 				"rogalmic.bash-debug",
 				"alefragnani.bookmarks",
@@ -137,7 +138,7 @@
                 "dbaeumer.vscode-eslint",
                 "gurayyarar.dummytextgenerator",
 				"davidanson.vscode-markdownlint",
-				
+
 				"github.copilot",
 				"github.copilot-chat",
 				"github.vscode-pull-request-github",
@@ -169,11 +170,14 @@
                 },
                 "chat.tools.terminal.autoApprove": {
                     "/^agent-list --help$/": true,
+                    "/^agent-model --help$/": true,
+                    "/^agent-next --help$/": true,
                     "/^agent-open --help$/": true,
                     "/^agent-report --help$/": true,
                     "/^agent-send --help$/": true,
                     "/^agent-start --help$/": true,
                     "/^agent-stop --help$/": true,
+                    "/^agent-trust --help$/": true,
                     "/^agent-wait --help$/": true,
                     "/^artifact-clean --help$/": true,
                     "/^artifact-header --help$/": true,

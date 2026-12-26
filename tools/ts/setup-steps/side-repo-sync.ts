@@ -239,7 +239,7 @@ export function syncCopilotSideRepo(
 ): number {
   const token = providerSecretToken();
   if (token === "") {
-    console.error(`WARNING: provider credentials are not available; skipping ${label} sync (run 'key-update-provider')`);
+    console.error(`WARNING: provider credentials are not available; skipping ${label} sync (run 'devenv-update-provider-token')`);
     return 0;
   }
 

@@ -369,7 +369,7 @@ require_provider_token() {
     if ! _bootstrap_is_interactive; then
         {
             echo "ERROR: no provider token is available and there is no terminal to ask for one."
-            echo "Run 'key-update-provider' (paste the token at the prompt), or put the token in $setup_dir/provider_token.txt, then re-run bootstrap."
+            echo "Run 'devenv-update-provider-token' (paste the token at the prompt), or put the token in $setup_dir/provider_token.txt, then re-run bootstrap."
         } >&2
         return 1
     fi

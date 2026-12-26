@@ -159,7 +159,7 @@ export async function azureHttp<T = unknown>(
   const pat = azurePatGet();
   if (pat === "") {
     throw new ProviderError(
-      "no stored azure credential — run key-update-azure",
+      "no stored azure credential — run devenv-update-provider-token",
     );
   }
   const wantHeaders = opts.withHeaders === true;
@@ -369,7 +369,7 @@ async function oneAttempt(
 
 function authError(code: number): never {
   throw new ProviderError(
-    `Azure DevOps did not accept the stored credential (HTTP ${code}) — run key-update-azure to store a valid token`,
+    `Azure DevOps did not accept the stored credential (HTTP ${code}) — run devenv-update-provider-token to store a valid token`,
     code,
   );
 }
@@ -411,7 +411,7 @@ export async function azureHttpPaginate<T = unknown>(
 ): Promise<T[]> {
   const pat = azurePatGet();
   if (pat === "") {
-    throw new ProviderError("no stored azure credential — run key-update-azure");
+    throw new ProviderError("no stored azure credential — run devenv-update-provider-token");
   }
   const items: T[] = [];
   let continuation = "";
@@ -516,7 +516,7 @@ export async function azureHttpDownload(url: string, dest: string): Promise<void
   }
   const pat = azurePatGet();
   if (pat === "") {
-    throw new ProviderError("no stored azure credential — run key-update-azure");
+    throw new ProviderError("no stored azure credential — run devenv-update-provider-token");
   }
   // The URL is used exactly as the API returned it: a PipelineArtifact's
   // download URL is on another host that refuses an added api-version.

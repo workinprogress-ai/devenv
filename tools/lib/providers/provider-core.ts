@@ -397,7 +397,7 @@ export function ensureProviderAuth(): void {
   const name: string = providerDetect();
   const authed = name === "azure" ? azureAuthStatusOk() : ghAuthProbe();
   if (authed) return;
-  console.error("Error: provider CLI is not authenticated. Run: key-update-provider");
+  console.error("Error: provider CLI is not authenticated. Run: devenv-update-provider-token");
   process.exit(EXIT_GENERAL_ERROR);
 }
 

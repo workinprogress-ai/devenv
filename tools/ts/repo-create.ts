@@ -459,7 +459,7 @@ if (org === "") {
   process.exit(EXIT_MISUSE);
 }
 if (!(await authStatusOk())) {
-  logError("Provider CLI is not authenticated. Run 'key-update-provider' first.");
+  logError("Provider CLI is not authenticated. Run 'devenv-update-provider-token' first.");
   process.exit(EXIT_GENERAL_ERROR);
 }
 await createRepo(repoName, visibility, description, repoType, skipProtection, skipTemplate, skipClone, skipPostCreation, config);

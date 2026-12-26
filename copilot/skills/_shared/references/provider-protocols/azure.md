@@ -33,14 +33,14 @@ Credential verbs (provider seam — wrappers call these; do not call the
 provider CLI directly; Azure has none):
 
 - `provider_auth_import_token` (stdin) — write the PAT file at 0600. Used
-  by `key-update-azure` (prompt with hidden input, or piped stdin; argv
+  by `devenv-update-provider-token` (prompt with hidden input, or piped stdin; argv
   form warns).
 - `provider_auth_status` — authenticated check (exit code only).
 - `provider_secret_get token` — print the resolved token (env-if-allowlisted
   → PAT file). Used by bootstrap syncs; the azure transport also
   self-heals through it when `AZURE_PAT` is not pre-set.
 
-Rotation: `key-update-azure` (token over stdin/prompt — never argv).
+Rotation: `devenv-update-provider-token` (token over stdin/prompt — never argv).
 
 PAT scopes: Work Items (Read/Write), Code (Read/Write), Build
 (Read/Execute); **Packaging (Read)** additionally for Artifacts feeds

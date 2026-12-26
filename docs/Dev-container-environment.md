@@ -422,7 +422,7 @@ entials are **never** stored in the container image itself — they're only load
 
 **Re-authenticating (the keychain path):**
 
-Credential rotation is provider-dispatched: run `key-update-provider` and paste the token at the prompt (or pipe it on
+Credential rotation is provider-dispatched: run `devenv-update-provider-token` and paste the token at the prompt (or pipe it on
 stdin; the token is never an argument), using the container function bootstrap generates. Provider-specific transport
 steps — the exact CLI commands for GitHub or any other provider — live in the
 [provider protocol reference](../copilot/skills/_shared/references/provider-protocols/)
@@ -434,14 +434,14 @@ Note: `~/.config/gh` lives on the container's filesystem, so the keychain is
 consume: if the keychain is empty and `.setup/provider_token.txt` exists, it
 imports the token and **deletes the file** (plaintext must not linger). If
 the keychain is empty and no seed exists, bootstrap finishes with an
-**ACTION REQUIRED** banner — run `key-update-provider` to authenticate. An authenticated keychain leaves the seed
+**ACTION REQUIRED** banner — run `devenv-update-provider-token` to authenticate. An authenticated keychain leaves the seed
 untouched with an info message.
 
 Trade-off (accepted): convenience over at-rest minimization — the seed gives zero-touch recovery on the first bootstrap after a re-create, at the cost of one plaintext token on the workspace mount until consumed (the same exposure family as issue #31).
 
 **To update credentials:**
 
-- Git host credential: Run `key-update-provider` (prompts for the token; rotates the keychain and
+- Git host credential: Run `devenv-update-provider-token` (prompts for the token; rotates the keychain and
   re-wires the git credential helper), or run `gh auth login` manually
 - Digital Ocean Token: Run `./setup` and choose the Digital Ocean setup option
 - SSH Key: Configure via the initial setup or re-run the setup script

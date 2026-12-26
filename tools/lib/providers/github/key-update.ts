@@ -27,17 +27,17 @@ const die = (msg: string, code = EXIT_GENERAL_ERROR): never => {
 };
 
 function usage(): never {
-  console.log("Usage: key-update-provider | --help");
+  console.log("Usage: devenv-update-provider-token | --help");
   console.log("");
   console.log("Rotate the provider credential-store token used for git https auth.");
   console.log("Prompts for the token on the terminal (hidden input); a piped stdin");
-  console.log("token also works: key-update-provider < token-file.");
+  console.log("token also works: devenv-update-provider-token < token-file.");
   process.exit(0);
 }
 
 try {
   const cli = toolCli({
-    name: "key-update-provider",
+    name: "devenv-update-provider-token",
     version: SCRIPT_VERSION,
     argv: process.argv.slice(2),
     noDryRun: true,
@@ -47,7 +47,7 @@ try {
   // and in shell history.
   if (cli.positionals.length > 0) {
     die(
-      "the token is not accepted as an argument (it would appear in the process list); paste it at the prompt or pipe it on stdin: key-update-provider < token-file",
+      "the token is not accepted as an argument (it would appear in the process list); paste it at the prompt or pipe it on stdin: devenv-update-provider-token < token-file",
       EXIT_MISUSE,
     );
   }

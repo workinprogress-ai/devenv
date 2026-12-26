@@ -129,7 +129,7 @@ describe("azure credential helper registration value", () => {
 
 // The git credential-helper wiring exists twice: the bash impl the container
 // bootstrap's token import runs, and the TypeScript azureSetupGit that
-// key-update-azure runs. Both must leave git configured the same way.
+// devenv-update-provider-token runs. Both must leave git configured the same way.
 const AUTH_TS = pathToFileURL(join(TOOLS, "lib/providers/azure/auth.ts")).href;
 
 /** Wire the helper with the given implementation `times` times, then run AFTER
@@ -269,7 +269,7 @@ describe("auth import + key-update seam", () => {
     expect(gitCfg("--get credential.https://test-org.visualstudio.com.helper").status).toBe(0);
   });
 
-  it("key-update-azure leaves the git helper wiring to the credential import", () => {
+  it("devenv-update-provider-token leaves the git helper wiring to the credential import", () => {
     // The import verb wires the helper (see the import test above); the
     // rotation script must not wire it a second time.
     const keyUpdate = readFileSync(join(TOOLS, "lib/providers/azure/key-update.ts"), "utf8");

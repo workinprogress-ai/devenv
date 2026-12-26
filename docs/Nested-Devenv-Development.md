@@ -193,7 +193,7 @@ changes, temporarily copy them into the running tree — and revert afterwards.
   to the running environment (`/workspaces/<REPO>`), not your clone.
 - **Credentials stay out of clone remotes.** Clones made by the environment's
   tooling use clean remote URLs; the token comes from the provider's credential
-  helper (`key-update-provider` wires it), so `.git/config` holds no secret.
+  helper (`devenv-update-provider-token` wires it), so `.git/config` holds no secret.
 - **Never set a global `core.hooksPath`** pointing at devenv's tools — it
   overrides every repo's own hooks. Repos opt into the wip-gate via the block
   in their own `.husky/pre-commit` instead.

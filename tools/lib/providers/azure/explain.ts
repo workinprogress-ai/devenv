@@ -16,7 +16,7 @@ export function azureExplain(): ProviderExplain {
         repoTarget: { reads: "never", writes: "never" },
         resolution:
           "Org + project from AZURE_DEVOPS_ORG/AZURE_DEVOPS_PROJECT env, else devenv.config [provider] azure_org/azure_project. The repo argument wrappers accept is voided by the verbs.",
-        credentials: "Azure PAT stored via key-update-azure (0600 credential file; AZURE_PAT env overrides).",
+        credentials: "Azure PAT stored via devenv-update-provider-token (0600 credential file; AZURE_PAT env overrides).",
         wrapperGates: [
           "checkTargetRepo: must run inside a git repository; refuses to target the devenv repo itself (the wrapper gate — not the provider API, which never sees a repo for issues).",
         ],
@@ -32,7 +32,7 @@ export function azureExplain(): ProviderExplain {
         repoTarget: { reads: "required", writes: "required" },
         resolution:
           "Org + project from env/config; the repo by its project-relative name.",
-        credentials: "Azure PAT (key-update-azure).",
+        credentials: "Azure PAT (devenv-update-provider-token).",
         wrapperGates: ["checkTargetRepo (repo targeting + devenv refusal)."],
         notes: [
           "Completion is async — poll before assuming the merge landed.",
@@ -45,7 +45,7 @@ export function azureExplain(): ProviderExplain {
           "Boards are project-scoped by name.",
         repoTarget: { reads: "optional", writes: "optional" },
         resolution: "Org + project from env/config.",
-        credentials: "Azure PAT (key-update-azure).",
+        credentials: "Azure PAT (devenv-update-provider-token).",
         wrapperGates: ["checkTargetRepo where the call touches a repo's work item."],
         notes: [],
       },
@@ -56,7 +56,7 @@ export function azureExplain(): ProviderExplain {
           "Pipeline/run ids are project-scoped.",
         repoTarget: { reads: "optional", writes: "optional" },
         resolution: "Org + project from env/config; definitions by name or id.",
-        credentials: "Azure PAT (key-update-azure).",
+        credentials: "Azure PAT (devenv-update-provider-token).",
         wrapperGates: [],
         notes: [],
       },
@@ -67,7 +67,7 @@ export function azureExplain(): ProviderExplain {
           "Repositories are project-scoped by name.",
         repoTarget: { reads: "optional", writes: "optional" },
         resolution: "Org + project from env/config.",
-        credentials: "Azure PAT (key-update-azure); policy/ACL writes need project admin.",
+        credentials: "Azure PAT (devenv-update-provider-token); policy/ACL writes need project admin.",
         wrapperGates: [],
         notes: [],
       },
@@ -78,7 +78,7 @@ export function azureExplain(): ProviderExplain {
           "Artifacts are work-item-scoped comment markers; work items are project-global.",
         repoTarget: { reads: "never", writes: "never" },
         resolution: "Org + project from env/config.",
-        credentials: "Azure PAT (key-update-azure).",
+        credentials: "Azure PAT (devenv-update-provider-token).",
         wrapperGates: ["checkTargetRepo (the wrapper gate)."],
         notes: [],
       },
