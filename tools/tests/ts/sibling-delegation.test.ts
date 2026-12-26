@@ -146,30 +146,6 @@ describe("sibling delegation without generated stubs", () => {
     expect(calls().map((c) => c.tool)).toEqual(["git-wip"]);
   });
 
-  it("key-update-do hands the token to devenv-add-env-vars", () => {
-    makeCheckout(["_key-update-do"], ["devenv-add-env-vars"]);
-    const token = "d".repeat(40);
-    // A failing sibling stops the tool right after the delegation.
-    const r = run("_key-update-do", [token], { env: { SIBLING_EXIT_DEVENV_ADD_ENV_VARS: "7" } });
-    expect(r.status).toBe(7);
-    expect(calls()).toEqual([{ tool: "devenv-add-env-vars", argv: [`DIGITALOCEAN_API_TOKEN=${token}`], cwd: root }]);
-  });
-
-  it("key-update-tailscale hands the key to devenv-add-env-vars", () => {
-    makeCheckout(["_key-update-tailscale"], ["devenv-add-env-vars"]);
-    const key = "tskey-auth-fake";
-    const bin = join(root, "bin");
-    mkdirSync(bin);
-    // No real tailscale/sudo may ever run: the tool must stop at the failing sibling.
-    stubCli(bin, "tailscale", "#!/usr/bin/env bash\nexit 1\n");
-    stubCli(bin, "sudo", "#!/usr/bin/env bash\nexit 1\n");
-    const r = run("_key-update-tailscale", [key], {
-      env: { SIBLING_EXIT_DEVENV_ADD_ENV_VARS: "7", PATH: pathWithStubs(bin) },
-    });
-    expect(r.status).toBe(7);
-    expect(calls()).toEqual([{ tool: "devenv-add-env-vars", argv: [`TS_AUTHKEY=${key}`], cwd: root }]);
-  });
-
   it("cs-references-update-wizard runs cs-references-update on the repo", () => {
     makeCheckout(["cs-references-update-wizard"], ["cs-references-update", "pr-create", "pr-merge"]);
     const repo = join(root, "test-repo");

@@ -325,9 +325,8 @@ describe("setup seam (fixture toolbox)", () => {
     expect(execGit("push.useForceIfIncludes")).toBe("true");
   }, 60_000);
 
-  it("credentials + env-vars: the generated file carries the seed identity and token, not empty values", () => {
+  it("credentials + env-vars: the generated file carries the seed identity, not empty values", () => {
     const { root, home } = makeToolbox();
-    writeFileSync(join(root, ".setup", "digitalocean_token.txt"), "do-fixture-token\n");
     const r = runInToolbox(["credentials", "env-vars", "--json"], root, home);
     expect(r.status).toBe(0);
     const sourced = (name: string) =>
@@ -336,7 +335,6 @@ describe("setup seam (fixture toolbox)", () => {
         env: { PATH: process.env["PATH"] ?? "", HOME: home },
       });
     expect(sourced("USER_EMAIL")).toBe("fixture@example.com");
-    expect(sourced("DIGITALOCEAN_API_TOKEN")).toBe("do-fixture-token");
   }, 60_000);
 
   it("--json keeps step noise off stdout: the full stdout parses as pure JSON", () => {

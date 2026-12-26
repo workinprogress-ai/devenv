@@ -285,8 +285,8 @@ install_yq() {
 
 # Fail fast and loudly when the host `setup` answers are missing: nothing below
 # can build a usable environment without them, and discovering that after the
-# long install tasks wastes the whole run. timezone.txt and digitalocean_token.txt
-# are optional and not checked here.
+# long install tasks wastes the whole run. timezone.txt
+# is optional and not checked here.
 require_setup_files() {
     local required=(name.txt email.txt provider_org.txt provider_user.txt)
     local missing=() f

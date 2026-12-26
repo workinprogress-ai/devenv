@@ -1,23 +1,16 @@
-// key-update family behavioral tests. Locks: non-interactive invocation without an
-// argument refuses (non-zero, no hang on the read prompt); the DO script
-// persists token files with 600 permissions and calls the updater with the
-// value; --help/-h must never be consumed as a token/key. The provider
-// (github) script's own tests live in the provider suite.
-//
-// The tools invoke the env-var updater by exact tools-root path, so PATH
-// stubbing cannot intercept it — tests point DEVENV_ROOT at a sandbox and
-// stub `devenv-add-env-vars` acceptance indirectly via the updater stub on
-// the tools depth-1 entry. tailscale needs PATH stubs for sudo and the
-// tailscale CLI.
+// Behavioral tests for the key commands the doctl and tailscale install extras
+// install. Locks: closed stdin refuses without hanging, the DO token is saved
+// only after doctl accepts it and never travels in argv, and --help/-h is never
+// consumed as a token or key. doctl, sudo and tailscale are PATH stubs.
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync, chmodSync, readFileSync, symlinkSync, existsSync, statSync, cpSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync, chmodSync, readFileSync, existsSync, statSync, cpSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 const PROJECT_ROOT = join(__dirname, "../../..");
-const DO_TOOL = join(PROJECT_ROOT, "tools/ts/_key-update-do.ts");
-const TS_TOOL = join(PROJECT_ROOT, "tools/ts/_key-update-tailscale.ts");
+const DO_TOOL = join(PROJECT_ROOT, ".devcontainer/install-extras/doctl/digital-ocean-key-update.sh");
+const TS_TOOL = join(PROJECT_ROOT, ".devcontainer/install-extras/tailscale/tailscale-key-update.sh");
 
 let root: string;      // sandbox root
 let binDir: string;    // PATH stubs
@@ -30,32 +23,31 @@ function stub(name: string, body: string): void {
   chmodSync(p, 0o755);
 }
 
-// The updaters invoke the sibling depth-1 stub `tools/devenv-add-env-vars` by
-// exact path, and a clean clone has no generated stubs. The tools run from a
-// fixture checkout (copied ts + lib) that carries a minimal hand-written stub.
+// Each script runs from tools/custom/ of a fixture checkout, where install-extras puts it. The
+// checkout carries the real env-var updater behind a hand-written stub.
 let fixtureCheckout: string;
 
 function buildFixtureCheckout(): string {
   const co = join(root, "checkout");
-  mkdirSync(join(co, "tools"), { recursive: true });
+  mkdirSync(join(co, "tools", "custom"), { recursive: true });
   cpSync(join(PROJECT_ROOT, "tools/ts"), join(co, "tools/ts"), { recursive: true });
   cpSync(join(PROJECT_ROOT, "tools/lib"), join(co, "tools/lib"), { recursive: true });
   const stubPath = join(co, "tools", "devenv-add-env-vars");
   writeFileSync(stubPath, '#!/bin/bash\nexec node "$(dirname "$0")/ts/devenv-add-env-vars.ts" "$@"\n');
   chmodSync(stubPath, 0o755);
+  for (const tool of [DO_TOOL, TS_TOOL]) cpSync(tool, join(co, "tools", "custom", basename(tool)));
   return co;
 }
 
-function runTool(tool: string, args: string[], input: string | null, usePathStubs = true): { status: number; out: string } {
-  const script = join(fixtureCheckout, "tools/ts", tool.split("/").pop() ?? tool);
-  const r = spawnSync("node", [script, ...args], {
+function runTool(tool: string, args: string[], input: string | null): { status: number; out: string } {
+  const r = spawnSync("bash", [join(fixtureCheckout, "tools", "custom", basename(tool)), ...args], {
     encoding: "utf8",
     input: input ?? "",
     env: {
-      ...process.env,
+      HOME: root,
       DEVENV_ROOT: devenvRoot,
       CALL_LOG: callLog,
-      PATH: usePathStubs ? `${binDir}:${process.env["PATH"]}` : process.env["PATH"],
+      PATH: `${binDir}:${process.env["PATH"]}`,
     },
   });
   return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
@@ -78,6 +70,7 @@ beforeEach(() => {
   writeFileSync(join(devenvRoot, ".runtime", "env-vars.sh"), "#!/bin/bash\n# generated\n");
   writeFileSync(callLog, "");
   fixtureCheckout = buildFixtureCheckout();
+  cpSync(join(fixtureCheckout, "tools"), join(devenvRoot, "tools"), { recursive: true });
 
   // PATH stubs for the tailscale path.
   stub("sudo", 'echo "sudo $*" >> "${CALL_LOG:?}"\nexec "$@"');
@@ -91,69 +84,77 @@ case "$1 $2" in
     *) exit 0 ;;
 esac`,
   );
-
-  // Updater recording stub on the depth-1 entry the tools invoke by exact
-  // path (tools root = the real project tools; the stub intercepts via PATH
-  // is impossible for exact paths, so instead we assert on the real updater's
-  // effect: the env-vars file in the sandbox DEVENV_ROOT gains the export).
-  void symlinkSync;
 });
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-describe("key-update-do", () => {
-  it("no argument with closed stdin refuses without hanging", () => {
+describe("digital-ocean-key-update", () => {
+  const TOKEN = "d0token1234567890abcdef1234567890";
+  const tokenFile = (): string => join(devenvRoot, ".setup", "digitalocean_token.txt");
+  const doctl = (status: number): void =>
+    stub("doctl", `echo "doctl $* env=\${DIGITALOCEAN_ACCESS_TOKEN:-}" >> "\${CALL_LOG:?}"\nexit ${status}`);
+
+  it("no token refuses without hanging and never calls doctl", () => {
+    doctl(0);
     const r = runTool(DO_TOOL, [], "");
     expect(r.status).not.toBe(0);
-    expect(r.out).toContain("No token provided");
-    expect(readCalls()).not.toContain("sudo ");
-    expect(existsSync(join(devenvRoot, ".setup", "digitalocean_token.txt"))).toBe(false);
+    expect(r.out).toContain("no token provided");
+    expect(readCalls()).toBe("");
+    expect(existsSync(tokenFile())).toBe(false);
   });
 
-  it("argument path stores token with 600 and persists via the updater", () => {
-    const r = runTool(DO_TOOL, ["d0token1234567890abcdef1234567890"], "");
-    expect(r.status).toBe(0);
-    expect(r.out).toContain("Success");
-    const tokenFile = join(devenvRoot, ".setup", "digitalocean_token.txt");
-    expect(statSync(tokenFile).mode & 0o777).toBe(0o600);
-    expect(readFileSync(tokenFile, "utf8")).toContain("d0token1234567890abcdef1234567890");
-    // The updater ran against the sandbox root and persisted the value.
-    const envFile = join(devenvRoot, ".runtime", "env-vars.user.sh");
-    expect(readFileSync(envFile, "utf8")).toContain("export DIGITALOCEAN_API_TOKEN=d0token1234567890abcdef1234567890");
+  it("a piped token logs doctl in through the environment and is saved 0600", () => {
+    doctl(0);
+    const r = runTool(DO_TOOL, [], TOKEN);
+    expect(r.status, r.out).toBe(0);
+    expect(readCalls()).toBe(`doctl auth init env=${TOKEN}\n`);
+    expect(statSync(tokenFile()).mode & 0o777).toBe(0o600);
+    expect(readFileSync(tokenFile(), "utf8")).toBe(`${TOKEN}\n`);
+    expect(existsSync(join(devenvRoot, ".runtime", "env-vars.user.sh"))).toBe(false);
   });
 
-  it("--help exits 0 without prompting", () => {
-    const r = runTool(DO_TOOL, ["--help"], "");
-    expect(r.status).toBe(0);
-    expect(r.out).toContain("Usage: key-update-do");
+  it("a token doctl rejects is not saved", () => {
+    doctl(1);
+    const r = runTool(DO_TOOL, [], `${TOKEN}\n`);
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("nothing was saved");
+    expect(existsSync(tokenFile())).toBe(false);
   });
 
-  it("-h short flag also exits 0", () => {
-    const r = runTool(DO_TOOL, ["-h"], "");
+  it("a token given as an argument is refused", () => {
+    doctl(0);
+    const r = runTool(DO_TOOL, [TOKEN], "");
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("not accepted as an argument");
+    expect(readCalls()).toBe("");
+  });
+
+  it.each(["--help", "-h"])("%s exits 0 without prompting", (flag) => {
+    const r = runTool(DO_TOOL, [flag], "");
     expect(r.status).toBe(0);
-    expect(r.out).toContain("Usage:");
+    expect(r.out).toContain("Usage: digital-ocean-key-update");
   });
 });
 
-describe("key-update-tailscale", () => {
+describe("tailscale-key-update", () => {
   it("closed stdin refuses without hanging", () => {
     const r = runTool(TS_TOOL, [], "");
     expect(r.status).not.toBe(0);
-    expect(r.out).toContain("No key provided");
+    expect(r.out).toContain("no key provided");
     expect(readCalls()).not.toContain("sudo tailscale up");
   });
 
   it("non-tskey input refuses before any daemon call", () => {
     const r = runTool(TS_TOOL, [], "not-a-tskey\n");
     expect(r.status).not.toBe(0);
-    expect(r.out).toContain("Invalid key format");
+    expect(r.out).toContain("invalid key format");
     expect(readCalls()).not.toContain("sudo tailscale up");
   });
 
   it("valid key re-auths the daemon and persists the value", () => {
     const r = runTool(TS_TOOL, [], "tskey-abc123def456\n");
     expect(r.status).toBe(0);
-    expect(r.out).toContain("Success");
+    expect(r.out).toContain("re-connected");
     expect(readCalls()).toContain("sudo tailscale up --authkey=tskey-abc123def456");
     const envFile = join(devenvRoot, ".runtime", "env-vars.user.sh");
     expect(readFileSync(envFile, "utf8")).toContain("export TS_AUTHKEY=tskey-abc123def456");
@@ -162,7 +163,7 @@ describe("key-update-tailscale", () => {
   it("a positional key is used without prompting, even if stdin never answers", () => {
     const r = runTool(TS_TOOL, ["tskey-posarg123"], null);
     expect(r.status).toBe(0);
-    expect(r.out).toContain("Success");
+    expect(r.out).toContain("re-connected");
     expect(readCalls()).toContain("sudo tailscale up --authkey=tskey-posarg123");
   });
 
@@ -182,14 +183,14 @@ describe("key-update-tailscale", () => {
   it("a positional key is validated like a prompted one", () => {
     const r = runTool(TS_TOOL, ["not-a-tskey"], "");
     expect(r.status).not.toBe(0);
-    expect(r.out).toContain("Invalid key format");
+    expect(r.out).toContain("invalid key format");
     expect(readCalls()).not.toContain("sudo tailscale up");
   });
 
   it("--help exits 0 without prompting", () => {
     const r = runTool(TS_TOOL, ["--help"], "");
     expect(r.status).toBe(0);
-    expect(r.out).toContain("Usage: key-update-tailscale");
+    expect(r.out).toContain("Usage: tailscale-key-update");
   });
 
   it("-h short flag also exits 0", () => {

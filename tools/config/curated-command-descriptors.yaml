@@ -669,6 +669,12 @@ commands:
   - name: doctl
     tier: mutating
     note: DigitalOcean CLI — cloud changes
+  - name: digital-ocean-key-update
+    tier: mutating
+    note: replaces the stored DigitalOcean token (doctl extra)
+  - name: tailscale-key-update
+    tier: mutating
+    note: replaces the Tailscale auth key and reconnects (tailscale extra)
   - name: telepresence
     tier: mutating
     note: cluster traffic interception

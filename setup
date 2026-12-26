@@ -108,37 +108,6 @@ validate_provider_token() {
   done
 }
 
-validate_digitalocean_token() {
-  local token_file="$SETUP_DIR/digitalocean_token.txt"
-
-  while true; do
-    if [ ! -s "$token_file" ]; then
-      echo "Paste your Digital Ocean API token (from https://cloud.digitalocean.com/account/api/tokens):"
-      read -r new_token
-      if [ -n "$new_token" ]; then
-        echo "$new_token" > "$token_file"
-        chmod 600 "$token_file"
-      else
-          echo "Token is required. Skipping Digital Ocean token setup."
-        return
-      fi
-    fi
-
-    DO_API_TOKEN=$(cat "$token_file")
-
-    # Test the token by making a simple API call
-    if curl -s -X GET -H "Content-Type: application/json" -H "Authorization: Bearer $DO_API_TOKEN" "https://api.digitalocean.com/v2/account" > /dev/null 2>&1; then
-      echo "Digital Ocean API token validated successfully."
-      chmod 600 "$token_file"
-      break
-    else
-      echo "Invalid Digital Ocean API token. Please check and try again."
-      : > "$token_file"
-      continue
-    fi
-  done
-}
-
 script_path=$(get_script_path)
 echo "Script path: $script_path"
 toolbox_root=$(dirname "$script_path")
@@ -174,12 +143,6 @@ provider_setup_token_help
 save_response "$(provider_setup_token_prompt)" "provider_token.txt"
 validate_provider_token
 
-echo ""
-echo "Optionally, configure your Digital Ocean API token for infrastructure operations."
-read -p "Do you want to set up Digital Ocean API token? (yes/no) " setup_do
-if [[ "$setup_do" == "yes" ]] || [[ "$setup_do" == "y" ]]; then
-  validate_digitalocean_token
-fi
 
 # /etc/timezone exists on Debian-style Linux only; macOS and others expose the
 # zone through the /etc/localtime symlink.
@@ -454,7 +417,6 @@ echo "Setup directory: $SETUP_DIR"
 [ -f "$SETUP_DIR/provider_user.txt" ] && echo "✓ $provider_user_label user configured"
 [ -f "$SETUP_DIR/provider_token.txt" ] && echo "✓ $provider_user_label token configured"
 [ -f "$SETUP_DIR/provider_org.txt" ] && echo "✓ $provider_user_label organization configured"
-[ -f "$SETUP_DIR/digitalocean_token.txt" ] && echo "✓ Digital Ocean token configured"
 [ -f "$SETUP_DIR/email.txt" ] && echo "✓ Email configured"
 [ -f "$SETUP_DIR/timezone.txt" ] && echo "✓ Timezone configured"
 

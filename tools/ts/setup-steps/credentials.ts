@@ -4,7 +4,7 @@
 // Steps run as separate
 // processes, so nothing is passed on through the environment: the env-vars
 // and git-config steps (and the provider accessors) read the seeds
-// themselves. The optional DigitalOcean token seed is only checked here.
+// themselves.
 //
 // Idempotent by nature (reads only).
 
@@ -26,10 +26,5 @@ for (const f of [emailFile, nameFile]) {
 
 const email = readFileSync(emailFile, "utf8").trim();
 const name = readFileSync(nameFile, "utf8").trim();
-
-const doTokenFile = join(setupDir(), "digitalocean_token.txt");
-if (!existsSync(doTokenFile)) {
-  console.error(`WARNING: No Digital Ocean API token found in ${doTokenFile} (optional)`);
-}
 
 console.log(`credentials: loaded identity for ${name} <${email}> (${toolbox()})`);

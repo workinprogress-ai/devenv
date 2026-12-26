@@ -122,11 +122,10 @@ const tz = existsSync(tzFile)
   : (process.env.TZ || "UTC");
 
 // Steps run as separate processes, so the values come from the seeds.
-const doToken = seed("digitalocean_token.txt");
 const userEmail = seed("email.txt");
 
 // The content below is the bash heredoc verbatim: only the timezone, root,
-// DigitalOcean token and USER_EMAIL slots are resolved here;
+// and USER_EMAIL slots are resolved here;
 // every other ${VAR} the bash source escaped (\${...}) is kept escaped so
 // the file expands at SHELL runtime, exactly as before.
 const content = `#!/bin/bash
@@ -174,7 +173,6 @@ export MESSAGE_BROKER_SERVER="\${MESSAGE_BROKER_SERVER:-nats://localhost:4222}"
 export GIT_TERMINAL_PROMPT=1
 
 # Cloud / registry
-export DIGITALOCEAN_API_TOKEN=${bashQuote(doToken)}
 export DIGITALOCEAN_REGISTRY="\${DIGITALOCEAN_REGISTRY:-}"
 export DO_APP_NAME="\${DO_APP_NAME:-}"
 export DO_REGION="\${DO_REGION:-}"

@@ -5,7 +5,7 @@
 // custom bootstrap so it is installed again whenever the container is rebuilt.
 // An extra declares whether it can run durable in its own header ("# durable: yes").
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -46,6 +46,9 @@ match auto-runs.
 --durable also registers every extra that installed successfully in
 .runtime/user-custom/user-custom-bootstrap.sh (via devenv-add-custom-bootstrap), so it
 is installed again on every container rebuild. Re-running adds no duplicate.
+An extra with a folder of the same name (doctl.sh, doctl/) has the files in it
+copied to tools/custom/ after it installs, which makes them commands.
+
 Each extra declares whether it can run durable in its header ("# durable: yes"
 or "# durable: no — <reason>"); a selection containing one that cannot, or that
 declares nothing, is refused before anything is installed.
@@ -172,6 +175,26 @@ function registerDurable(script: string): boolean {
   return true;
 }
 
+// An extra can ship commands of its own in a folder named after it (doctl.sh -> doctl/). After a
+// successful install they are copied to tools/custom/ and get their tools/ entries.
+function installCommands(script: string): boolean {
+  const source = script.replace(/\.sh$/, "");
+  if (source === script || !statSync(source, { throwIfNoEntry: false })?.isDirectory()) return true;
+  const target = join(devenvRoot, "tools", "custom");
+  mkdirSync(target, { recursive: true });
+  for (const name of readdirSync(source)) {
+    copyFileSync(join(source, name), join(target, name));
+    chmodSync(join(target, name), 0o755);
+    console.log(`• Installed command file: tools/custom/${name}`);
+  }
+  const sync = spawnSync("bash", [join(devenvRoot, ".devcontainer", "entry-stubs-sync.sh")], { stdio: "inherit" });
+  if (sync.status !== 0) {
+    console.error(`❌ Could not create the command entries for ${basename(script)}`);
+    return false;
+  }
+  return true;
+}
+
 // Extras call devenv tools and freshly installed ~/.local/bin programs by name, but the bootstrap
 // stage has neither folder on PATH. Appended, so nothing already on PATH is shadowed.
 const extraPath = [process.env.PATH, join(devenvRoot, "tools"), join(homedir(), ".local", "bin")].filter(Boolean).join(delimiter);
@@ -184,7 +207,7 @@ for (const script of chosen) {
   if (r.status !== 0) {
     console.error(`❌ Script exited with code ${r.status}: ${script}`);
     exitCode = r.status ?? 1;
-  } else if (durable && !registerDurable(script)) {
+  } else if (!installCommands(script) || (durable && !registerDurable(script))) {
     exitCode = exitCode || 1;
   }
 }

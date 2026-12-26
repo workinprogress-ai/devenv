@@ -45,9 +45,6 @@ describe("provision functions", () => {
       // Runtime-sourced shell libs: resolved from $DEVENV_ROOT at shell
       // startup (devenvrc), not from the repo tree of this checkout.
       if (/tools\/lib\/(config-reader|git-operations|self-root|error-handling|scratchpad)\.bash$/.test(path)) continue;
-      // _key-update-* are invoked by absolute path from the generated shell
-      // functions in the real toolbox (their depth-1 names are the contract).
-      if (/tools\/ts\/_key-update/.test(path)) continue;
       // Prefix-only refs (the provider modules dir, composed at runtime).
       if (/tools\/lib\/providers\/$/.test(path)) continue;
       if (/tools\/repo-get$/.test(path)) continue;

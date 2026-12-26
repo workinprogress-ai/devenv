@@ -2800,6 +2800,8 @@ install-extras --durable -m
 - `claude.sh` - Claude Code CLI (pinned npm global; a working `claude` already on the PATH is left alone)
 - `az-cli.sh` - Azure CLI (`az`), pinned package from Microsoft's apt repo; the signing key is accepted only with the pinned fingerprint, an `az` already at the pinned version is left alone
 
+**Commands an extra adds.** An extra that needs commands of its own keeps them in a folder named after it (`doctl.sh` and `doctl/`). After the extra installs successfully, `install-extras` copies the files in that folder to `tools/custom/` and creates their `tools/` entries. They must be `.sh` or `.ts` files, a file of the same name in `tools/custom/` is replaced, and they stay there across rebuilds.
+
 **Architecture support.** Every extra installs on both x86_64 and aarch64, or exits non-zero with an `ERROR:` line naming the architecture it cannot do — never a silent success. `mongo-compass.sh` is x86_64-only and refuses aarch64 that way. Scripts with no architecture logic of their own (apt, npm or a vendor installer picks the right build) are `chromium.sh`, `firefox.sh`, `flatpak.sh`, `zsh.sh`, `dns-hijack.sh`, `claude.sh`, `tailscale.sh` and `kubernetes-tools.sh`. `tools/tests/ts/install-extras-arch.test.ts` enforces the rule: a new extra must reject an unknown `uname -m` before it downloads anything or calls `sudo`, or be added to that test's `ARCH_INDEPENDENT` list.
 
 #### Durable installs
@@ -3050,7 +3052,7 @@ devenv-add-custom-startup "echo 'Container started'" "export MY_VAR=value"
 
 ### Function-backed commands (function vs script)
 
-`devenv-update-provider-token`, `key-update-do`, and `key-update-tailscale` are **bash functions** defined by bootstrap (`tools/ts/setup-steps/bash-functions.ts` emits the shell functions): `key-update-do` and `key-update-tailscale` wrap `tools/ts/_key-update-*.ts`, `devenv-update-provider-token` dispatches to the active provider's `tools/lib/providers/<name>/key-update.ts`, and all of them re-source `.runtime/env-vars.sh` afterward, so the current shell sees refreshed values. The underscore-prefixed scripts have no depth-1 `tools/` entry by design — always invoke the bare function name. (`repo-get` is the deliberate counter-example: its depth-1 stub has real value for non-interactive use, so it is a plain script plus stub.)
+`devenv-update-provider-token` is a **bash function** defined by bootstrap (`tools/ts/setup-steps/bash-functions.ts` emits the shell functions): it dispatches to the active provider's `tools/lib/providers/<name>/key-update.ts` and re-sources `.runtime/env-vars.sh` afterward, so the current shell sees refreshed values. Invoke the bare function name. (`repo-get` is the deliberate counter-example: its depth-1 stub has real value for non-interactive use, so it is a plain script plus stub.)
 
 ### `devenv-update-provider-token`
 
@@ -3063,23 +3065,20 @@ devenv-update-provider-token < token-file # or pipe it on stdin
 
 The token is never accepted as an argument: it would appear in the process list and in shell history.
 
-### `key-update-tailscale`
+### `tailscale-key-update`
 
-Updates the Tailscale auth key and re-authenticates the daemon without requiring a container restart.
+Updates the Tailscale auth key and re-authenticates the daemon without requiring a container restart. Added to `tools/custom/` by `install-extras tailscale`.
 
 ```bash
-key-update-tailscale
-# Or use the bash function:
-key-update-tailscale
+tailscale-key-update
 ```
 
 **Features:**
 
 - Prompts for new reusable auth key (input is hidden)
 - Validates key format (must start with `tskey-`)
-- Updates `TS_AUTHKEY` in `.runtime/env-vars.user.sh`
+- Updates `TS_AUTHKEY` in `.runtime/env-vars.user.sh` (open a new terminal to see it)
 - Re-authenticates the Tailscale daemon immediately
-- Sources the updated environment variables in the current shell
 
 **When to use:**
 
@@ -3089,39 +3088,16 @@ key-update-tailscale
 
 **Note:** This script preserves your container's hostname and route settings during re-authentication.
 
-### `key-update-do`
+### `digital-ocean-key-update`
 
-Updates the Digital Ocean API token and reloads the environment.
-
-```bash
-key-update-do [new-token]
-```
-
-**Interactive mode:** If no token is provided, prompts for input (hidden).
-
-**Features:**
-
-- Accepts token as command-line argument or interactive prompt
-- Warns when a token looks shorter than the typical format (proceeds anyway)
-- Stores token persistently in `.setup/digitalocean_token.txt` with secure permissions
-- Updates the `DIGITALOCEAN_API_TOKEN` environment variable (persisted in `.runtime/env-vars.user.sh`)
-- Reloads environment variables in the current shell
-
-**When to use:**
-
-- Your Digital Ocean API token has been rotated
-- You need to switch to a different Digital Ocean account or organization
-- Updating token after regeneration for security reasons
-
-**Note:** No container restart required after updating the token.
-
-Or manually update the token file:
+Updates the Digital Ocean API token used by `doctl`. Added to `tools/custom/` by `install-extras doctl`.
 
 ```bash
-echo "your_new_token_here" > .setup/digitalocean_token.txt
+digital-ocean-key-update              # prompts for the token (hidden input)
+digital-ocean-key-update < token-file # or pipe it on stdin
 ```
 
-The token is loaded into the `DIGITALOCEAN_API_TOKEN` environment variable in the dev container (generated into `env-vars.sh` from the seed file), making it available to infrastructure and deployment scripts like `terraform-plan` and `doctl` commands.
+The token is never accepted as an argument. `doctl` checks it before saving it, and a copy is kept in `.setup/digitalocean_token.txt` (mode 0600). The extra logs `doctl` in from that copy, so `install-extras --durable doctl` restores the login after a rebuild.
 
 ### `debug-sync-services-config`
 
@@ -3612,8 +3588,8 @@ The following convenience aliases are available in the dev container:
 - `get-public-ip` - Get current public IP
 - `devenv-get-provider-token` - Print the git provider token for a program that needs it (refused to AI sessions without a grant)
 - `devenv-update-provider-token` - Rotate the git provider credential (keychain import + credential helper)
-- `key-update-tailscale` - Update Tailscale auth key
-- `key-update-do` - Update Digital Ocean API token
+- `tailscale-key-update` - Update Tailscale auth key (tailscale extra)
+- `digital-ocean-key-update` - Update Digital Ocean API token (doctl extra)
 - `devenv-vscode-fix-sockets` - Fix stale VS Code IPC sockets (see [Troubleshooting](./Dev-container-environment.md#troubleshooting))
 
 ## Markdown and Plan Tools

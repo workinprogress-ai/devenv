@@ -45,18 +45,18 @@ beforeEach(() => {
 afterEach(() => rmSync(box, { recursive: true, force: true }));
 
 describe("env-vars step", () => {
-  it("fills USER_EMAIL and the DigitalOcean token from the seeds, not the ambient env", () => {
+  it("fills USER_EMAIL from the seed, not the ambient env, and writes no DigitalOcean token", () => {
     writeFileSync(join(box, ".setup", "email.txt"), "dev@example.com\n");
     writeFileSync(join(box, ".setup", "digitalocean_token.txt"), "do-seed-token\n");
     expect(runStep().status).toBe(0);
     expect(sourced("USER_EMAIL")).toBe("dev@example.com");
-    expect(sourced("DIGITALOCEAN_API_TOKEN")).toBe("do-seed-token");
+    expect(readFileSync(envFile, "utf8")).not.toContain("DIGITALOCEAN_API_TOKEN");
+    expect(readFileSync(envFile, "utf8")).not.toContain("do-seed-token");
   });
 
   it("missing seeds produce empty values", () => {
     expect(runStep().status).toBe(0);
     expect(sourced("USER_EMAIL")).toBe("");
-    expect(sourced("DIGITALOCEAN_API_TOKEN")).toBe("");
   });
 
   it("exports MSBUILDENSURESTDOUTFORTASKPROCESSES=1 with its explanatory comment", () => {
@@ -79,20 +79,20 @@ describe("env-vars step", () => {
 
   it("a seed with quotes and substitutions is stored literally and never executed", () => {
     const hostile = `a"b'c$(touch ${box}/RAN)\`touch ${box}/RAN2\``;
-    writeFileSync(join(box, ".setup", "digitalocean_token.txt"), `${hostile}\n`);
+    writeFileSync(join(box, ".setup", "email.txt"), `${hostile}\n`);
     expect(runStep().status).toBe(0);
-    expect(sourced("DIGITALOCEAN_API_TOKEN")).toBe(hostile);
+    expect(sourced("USER_EMAIL")).toBe(hostile);
     expect(existsSync(join(box, "RAN"))).toBe(false);
     expect(existsSync(join(box, "RAN2"))).toBe(false);
   });
 
   it("variables in env-vars.user.sh survive regeneration and win over generated ones", () => {
     mkdirSync(join(box, ".runtime"), { recursive: true });
-    writeFileSync(userFile, "export MY_VAR='kept'\nexport DIGITALOCEAN_API_TOKEN='rotated'\n");
-    writeFileSync(join(box, ".setup", "digitalocean_token.txt"), "stale-seed\n");
+    writeFileSync(userFile, "export MY_VAR='kept'\nexport USER_EMAIL='rotated'\n");
+    writeFileSync(join(box, ".setup", "email.txt"), "stale-seed\n");
     expect(runStep().status).toBe(0);
     expect(sourced("MY_VAR")).toBe("kept");
-    expect(sourced("DIGITALOCEAN_API_TOKEN")).toBe("rotated");
+    expect(sourced("USER_EMAIL")).toBe("rotated");
     expect(readFileSync(userFile, "utf8")).toContain("export MY_VAR='kept'");
   });
 

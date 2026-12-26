@@ -413,7 +413,6 @@ Other credentials are stored in the `.setup` folder on your host machine:
 
 - **Provider username** (`.setup/provider_user.txt`): Your username on the git host (GitHub today). Not exported as an environment variable — tools resolve identity through the provider accessors (config-first).
 - **Provider organization** (`.setup/provider_org.txt`): The organization on the git host that owns your repositories. Not exported — resolved through the provider org accessor (config `[organization] org` first, then the `.setup/provider_org.txt` seed).
-- **Digital Ocean API Token** (`.setup/digitalocean_token.txt`): Used for infrastructure operations via Digital Ocean. Automatically loaded as `DIGITALOCEAN_API_TOKEN` en
 vironment variable.
 - **SSH Key** (`.setup/ssh_key_path.txt`): Path to your SSH private key for secure repository access.
 
@@ -443,7 +442,7 @@ Trade-off (accepted): convenience over at-rest minimization — the seed gives z
 
 - Git host credential: Run `devenv-update-provider-token` (prompts for the token; rotates the keychain and
   re-wires the git credential helper), or run `gh auth login` manually
-- Digital Ocean Token: Run `./setup` and choose the Digital Ocean setup option
+- Digital Ocean Token: Run `digital-ocean-key-update` (installed by `install-extras doctl`)
 - SSH Key: Configure via the initial setup or re-run the setup script
 
 ## Troubleshooting

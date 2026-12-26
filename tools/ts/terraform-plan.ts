@@ -15,7 +15,6 @@ function usage(): never {
   console.log(`Usage: terraform-plan [path] [-- additional terraform args]
 
 Runs \`terraform init\` (if needed) and \`terraform plan\` in the given path (default: current directory).
-If DIGITALOCEAN_API_TOKEN is set, it will be exported as TF_VAR_digitalocean_token for modules that expect it.
 
 Options:
 ${usageCommonFlags({ noDryRun: true, noDevenv: true })}`);
@@ -64,11 +63,6 @@ if (!existsSync(tfDir)) {
 }
 
 const env = { ...process.env };
-if (env.DIGITALOCEAN_API_TOKEN) {
-  env.TF_VAR_digitalocean_token = env.DIGITALOCEAN_API_TOKEN;
-  logInfo("Exported TF_VAR_digitalocean_token from DIGITALOCEAN_API_TOKEN");
-}
-
 if (!existsSync(`${tfDir}/.terraform`)) {
   logInfo("Running terraform init");
   const init = spawnSync("terraform", ["init"], { stdio: "inherit", cwd: tfDir, env });

@@ -75,6 +75,15 @@ fi
 echo "doctl installed successfully"
 doctl version
 
+DEVENV_ROOT="${DEVENV_ROOT:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
+
+# A saved token logs doctl in again, so a rebuild does not ask for it.
+TOKEN_FILE="$DEVENV_ROOT/.setup/digitalocean_token.txt"
+if [ -s "$TOKEN_FILE" ]; then
+  DIGITALOCEAN_ACCESS_TOKEN="$(cat "$TOKEN_FILE")" doctl auth init \
+    || echo "WARN: the saved DigitalOcean token was not accepted; run digital-ocean-key-update" >&2
+fi
+
 echo ""
-echo "To authenticate with DigitalOcean, run:"
-echo "  doctl auth init"
+echo "To set or change the DigitalOcean API token, run:"
+echo "  digital-ocean-key-update"

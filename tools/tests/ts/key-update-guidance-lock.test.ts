@@ -1,7 +1,8 @@
 // Guidance-currency lock: auth-failure instructions must name a command the
 // environment actually defines. The credential-rotation entry point is
 // `devenv-update-provider-token`; the `key-update-git`, `key-update-provider`,
-// `key-update-azure` and `key-update-github` names were retired.
+// `key-update-azure`, `key-update-github`, `key-update-do` and
+// `key-update-tailscale` names were retired.
 import { describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -13,7 +14,7 @@ const ROOT = dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url)))));
 const TOOLS = join(ROOT, "tools");
 
 function grepOffenders(args: string[]): string {
-  const r = spawnSync("grep", ["-rnE", "key-update-(git|github|provider|azure)\\b", ...args], { encoding: "utf8" });
+  const r = spawnSync("grep", ["-rnE", "key-update-(git|github|provider|azure|do|tailscale)\\b", ...args], { encoding: "utf8" });
   return (r.stdout ?? "").trim();
 }
 
