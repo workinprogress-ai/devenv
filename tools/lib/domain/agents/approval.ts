@@ -131,6 +131,15 @@ export function planApproval(planContent: string, agendaLine: string): PlanAppro
   return { ok: true, fingerprint, targetRepos: repos, phases };
 }
 
+/**
+ * What a worker's request for approval stands for right now: the content of the
+ * file, or, for an agenda, the scope that the agenda and its plan describe.
+ */
+export function requestFingerprint(kind: "approve" | "approve-agenda", text: string, fileContent: string): { ok: true; fingerprint: string } | { ok: false; errors: string[] } {
+  if (kind === "approve-agenda") return planApproval(fileContent, text);
+  return { ok: true, fingerprint: `sha256-${createHash("sha256").update(fileContent).digest("hex").slice(0, 20)}` };
+}
+
 export interface RecordedApproval {
   agenda: string;
   fingerprint: string;

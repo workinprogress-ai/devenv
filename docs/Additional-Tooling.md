@@ -3881,22 +3881,28 @@ issue/PR.
 
 ## Orchestrated Workers
 
-Seven tools let one session start and follow worker sessions of a coding CLI:
+These tools let one session start and follow worker sessions of a coding CLI:
 each worker works on one ticket with one skill. The tools hold the rules that
 must not depend on a model remembering them; the orchestrating skill decides
 what to start and talks to the user. Workers follow the
 [worker contract](../copilot/skills/common/references/worker-contract.md).
 `<tool> --help` has the complete call shape of each tool.
 
-| Tool | What it does |
-|---|---|
-| `agent-start` | Checks whether a worker may start, starts it with its launch brief, records it |
-| `agent-list` | Lists the workers of a run with their state and the reports that still wait for an answer |
-| `agent-wait` | Waits until a worker reports or falls silent, and prints why as JSON |
-| `agent-report` | Called by a worker: writes its report for the orchestrator |
-| `agent-send` | Gives a worker its next message, marked as the orchestrator's or the user's words |
-| `agent-open` | Stops a worker so that the user can open its session, and says how |
-| `agent-stop` | Ends workers for good and releases a ticket's place |
+| Tool | For | What it does |
+|---|---|---|
+| `agent-trust` | User; the orchestrating session runs only `agent-trust check` | Trusts the repos of a run in one step, so that workers can start in them |
+| `agent-start` | Orchestrating session | Checks whether a worker may start, starts it with its launch brief, records it |
+| `agent-list` | Both; `--follow` only the user | Lists the workers of a run with their state, the reports that still wait for an answer, and the models in use; `--follow` keeps the list on the user's screen |
+| `agent-wait` | Orchestrating session | Waits until a worker reports or falls silent, and prints why as JSON |
+| `agent-report` | Worker | Writes a worker's report for the orchestrator |
+| `agent-send` | Orchestrating session | Gives a worker its next message, marked as the orchestrator's or the user's words |
+| `agent-model` | Both, at the user's request | Puts workers on another model at the user's request, with their conversation |
+| `agent-next` | User | Opens the worker that has waited longest, in the terminal or in VS Code, then the next |
+| `agent-open` | Orchestrating session | Stops a worker so that the user can open its session in the VS Code panel, and says how |
+| `agent-stop` | Orchestrating session | Ends workers for good and releases a ticket's place |
+
+The user can run the tools of the orchestrating session as well. A worker can run
+only `agent-report` and the read-only `agent-list`.
 
 **A typical round:**
 
@@ -3906,7 +3912,7 @@ agent-start --run sprint-12 --ticket acme/app#41 --skill devenv-plan \
 agent-wait --run sprint-12                         # returns when a worker reports
 agent-send --run sprint-12 --worker plan-41 --relay "Keep the old endpoint name."
 agent-wait --run sprint-12 --handled plan-41:1     # mark report 1 as handled, wait on
-agent-open --run sprint-12 --worker plan-41        # the user wants to work in it
+agent-open --run sprint-12 --worker plan-41        # the user wants to work in it, in the VS Code panel
 agent-send --run sprint-12 --worker plan-41 --take-back --message "The user is done; finish and report."
 agent-stop --run sprint-12 --worker plan-41
 ```
@@ -3949,14 +3955,29 @@ agent-stop --run sprint-12 --worker plan-41
 **Reports and waiting:**
 
 - A worker reports with `agent-report --state question | handback | user-present | done`.
+  `--where` names each document and result: an existing file or folder, a URL, or
+  a ticket. A file that does not exist is refused.
   Reports are numbered files; nothing is lost when the orchestrating session
   reloads or its wait is interrupted.
+- `--state note` with `--note "user: TICKET | WORDS | EFFECT"` or `"finding: …"`
+  reports something for another ticket. It says nothing about the worker's own
+  work: it answers no wait for a report, opens no question and ends no hold.
+  `agent-send --note WORKER:REPORT[:N]` and `agent-start --note` pass it on as
+  reported, and only to a worker of that ticket. `agent-start --run-sheet REF`
+  tells a worker where the run's other tickets are listed.
 - `agent-wait` first returns the reports that are not handled yet. Then it
   looks every few seconds, without a time limit, and returns when a report
   arrives, or when a worker ended its turn or lost its process without one
   (`no-report`), sits in a dialog nobody answers (`blocked`), counts as
   working while its log no longer changes (`stalled`), or was left by the user
-  without a report (`user-left`). Silence counts once two looks in a row see it.
+  without a report (`user-left`). That one comes at once when the user had opened
+  the worker with `agent-next`, else after two quiet minutes. A session the user
+  opened from Claude Code's own list of agents does not show as theirs, so it can
+  come while they still read there. Silence counts once two looks in a row see it.
+- A wait goes on for as long as the run has a worker that has not ended, because
+  the user can open any of them on their own; `"pending": 0` means that none is
+  left. While nobody works, it asks the CLI only once a minute and still notices
+  a new report within seconds.
 - An event is returned again until it is handled: `--handled WORKER:N` for the
   reports up to N, `--handled WORKER` for everything a wait has returned about
   that worker. `agent-send`, `agent-open` and `agent-stop` mark the same as
@@ -3965,7 +3986,65 @@ agent-stop --run sprint-12 --worker plan-41
 - When the CLI cannot be asked for its sessions, a worker's state is `unknown`
   and nothing is concluded from it. After five failed looks in a row the wait
   ends with exit 1.
+- **Opening a worker:** a question, a handback and an open dialog come with
+  `open`, the command with which the user opens the worker in a terminal
+  (`agent-next --run RUN --worker ID`). The worker keeps running. `agent-list --json` has it for every worker that has not
+  ended. While the user has it open, its state is `with-user`, and messages are
+  refused.
 - The state a CLI reports is a hint. What a worker has to say is in its reports.
+
+**Following a run:** `agent-list --run RUN --follow` is for the user, in a
+terminal of their own. It refreshes the list every five seconds until Ctrl+C.
+Workers that need the user come first, the longest waiting on top, with the
+command that opens them; then those that run, then the rest. It also shows when
+each worker was last active, and for a delegate worker the phase and how many of
+the plan's tasks are ticked. Workers send nothing for this: it is read from their
+logs and plans. An orchestrating session waits with `agent-wait` instead, and the
+live view refuses it.
+
+**Going through the waiting workers:** `agent-next [--run RUN]` is for the user, in
+a terminal, and refuses agents. It opens the worker that has waited longest for
+them: one with an open question or handback, a question dialog or a permission
+prompt. Nothing is stopped for it. When the user leaves the session, the next
+worker is shown for three seconds and then opened; Enter opens it at once, `s`
+skips it, `q` quits. A worker left without an answer goes to the back of the
+queue, and once only such workers are left, each is opened again only on Enter.
+With an empty queue the tool waits for the next one. `--worker ID` opens that one
+worker and ends.
+
+Several terminals can run it side by side. Each takes a worker for itself, and
+while it is open `agent-list` shows it as `with-user` and `agent-send`,
+`agent-model`, `agent-open` and `agent-stop` refuse it. That ends when the user
+leaves the session or closes the terminal. In Claude Code, leave with Ctrl+Z:
+`/exit` first shows Claude Code's own list of agents in the same terminal.
+
+**In VS Code:** `agent-open --vscode` stops the worker, runs `code REPO` to open a
+window on its repo, and prints how to open the session there: by its name in
+Claude Code's session list, or with a `vscode://` link. The link works only while
+that window is in front; in a window on another folder it starts an empty
+session. Where `code` does not work, as in the shell of a session in the VS Code
+panel, the tool prints that step too. `agent-next --vscode` does the same for the worker
+that has waited longest, and ends. With `--stay` it keeps running: it lists the
+workers that wait and the ones that are open, Enter hands over the next one, and
+a number brings the window of an open one to the front. A worker handed over
+this way is held by the user until it reports. Closing the tab ends a turn that
+is still running.
+
+**Models in use:** `agent-list` ends with one line per model and effort, with the
+workers on it. It comes from the last answer in each worker's log, so it is right
+for a worker on the CLI's default and after a change inside the session. Before a
+worker's first answer it shows what the worker was started with. `--json` has
+`model` and `effort` per worker.
+
+**Changing the model:** `agent-model --run RUN --worker ID... --model MODEL
+[--effort LEVEL]` is run by the user, or by the orchestrating session at their
+request. The worker keeps its conversation, its options and the questions it
+waits on. An idle worker changes at once and gets a one-line message about it. A
+worker that is busy or has a dialog open is not interrupted: the choice is noted,
+`agent-list` shows it, and it takes effect with the next message from
+`agent-send`. A change that fails leaves the worker on its model, unless the
+error says that a new session could not be recorded or found. A worker that
+the user has open is refused, because they can change the model there.
 
 **Messages:** `agent-send --relay TEXT` passes the user's own words on unchanged
 and the worker treats them as the user's answer; `--message TEXT` is the
@@ -3975,14 +4054,29 @@ that has just reported gets up to a minute to end its turn first. After
 `agent-open` the worker is the user's until it reports anything but
 `user-present`; `--take-back` ends that earlier, when the user says so.
 
+**Approvals:** a worker asks for the approval of a document with
+`agent-report --question "approve: WHAT | FILE"`, or for an agenda with
+`"approve-agenda: AGENDA LINE | PLAN FILE"`. The report records a fingerprint of the
+file; for an agenda it is the one of `plan-parse --approval`. `agent-send --relay
+"THE USER'S WORDS" --approve REPORT[:N]` passes the approval on. It is refused when
+the request is not open, was not yet returned by `agent-wait`, or the file has
+changed since. This protects against mistakes; it does not prove that the user
+wrote the words. Commits, permissions and changes of scope are approved in the
+worker's own session.
+
 **Stopping:** `agent-stop` leaves a worker alone (exit 3) while it is in the
-middle of a turn, the user has its session open, it asks a question in a dialog,
-or it is just being started, unless `--force` is given. A worker that has just
+middle of a turn, the user has it (also when it was handed over and has not
+reported since), a question dialog or permission prompt is open, or it is just
+being started, unless `--force` is given. A worker that has just
 reported gets up to a minute to end its turn first. `--release` also ends with exit 3 when a worker in
-another run still holds the ticket; nothing is released then.
+another run still holds the ticket; nothing is released then. When the CLI fails
+to stop a worker, `--force` ends it anyway, but only if the CLI then lists no
+process for it.
 
 Only the orchestrating session steers workers: inside a worker, `agent-start`,
-`agent-wait`, `agent-send`, `agent-open` and `agent-stop` are refused.
+`agent-wait`, `agent-send`, `agent-model`, `agent-open` and `agent-stop` are
+refused. Only one tool at a time can change a worker; a second one is refused
+until the first is done.
 
 **Files:**
 
@@ -4001,8 +4095,28 @@ a worker is a `claude --bg` session in permission mode `auto`, started with the
 setting that keeps its edits in the repo itself and, for a worker that runs
 alone, without the question dialog. The next message stops the session and
 resumes it by its full ID with no other option, because anything else makes
-Claude Code start a copy. Claude Code must trust the repo folder; the first
-`claude` in that folder asks for it.
+Claude Code start a copy. `agent-model` uses exactly that: the copy has the whole
+conversation and the new model, takes the worker's place under a new session ID,
+and the old session is taken off the list. Claude Code ends the process of a worker that was idle
+for about an hour. `agent-next` runs `claude attach <id>`, which the user can also
+do directly.
+Claude Code's own listing does not show that a session is attached, so the
+adapter looks for the running command. A worker opened from inside the
+`claude agents` view leaves no such sign: do not send it messages from the
+orchestrating session at the same time. The tools open, continue and end a worker whose process has ended as usual. Its
+background service exits with the last worker, and `claude rm` then answers "No
+session matching"; the sessions can be removed once another worker runs, or left
+in the list.
+
+**Trust:** Claude Code starts workers only in a repo folder that the user has
+trusted, each folder on its own. `agent-trust check DIR...` lists the ones that
+are missing; the orchestrating session runs it before a run starts. The user then
+runs `agent-trust DIR...` in a terminal: it shows the folders, asks once, and
+records the trust in Claude Code's own settings (`.claude.json`, under Claude
+Code's lock, so that sessions which run at the same time lose nothing). It refuses
+agent sessions, and the command guard prohibits it for them. Trust is not part of
+the setup, because repos are cloned later and each is the user's decision. A
+rebuild of the container is expected to clear it.
 
 **Live check:** `node tools/internal/agent-live-check.ts` runs the tools against
 the real Claude Code CLI, which the test suite replaces with a stand-in. It

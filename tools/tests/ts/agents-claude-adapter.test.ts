@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { AgentCliError, adapterFor } from "../../lib/domain/agents/adapter.ts";
-import { claudeAdapter, claudeLiveState, claudeLogPath, parseBackgrounded, parseSessions, type ClaudeSession } from "../../lib/domain/agents/claude-adapter.ts";
+import { attachReference, claudeAdapter, claudeLiveState, claudeLogPath, parseBackgrounded, parseSessions, withAttached, type ClaudeSession } from "../../lib/domain/agents/claude-adapter.ts";
 import { installClaudeStub, type ClaudeStub } from "./harness/agent-cli-stub.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -38,6 +38,21 @@ describe("claudeLiveState: every row of the state table", () => {
 
   it("keeps the CLI's own words as the detail", () => {
     expect(claudeLiveState([bg({ pid: 1, status: "waiting", state: "blocked", waitingFor: "input needed" })], SID).detail).toBe("waiting, blocked, input needed");
+  });
+});
+
+describe("sessions the user has attached to", () => {
+  it("reads the reference from the command line of claude attach only", () => {
+    expect(attachReference(["claude", "attach", "abc", ""])).toBe("abc");
+    expect(attachReference(["node", "/opt/bin/claude", "attach", "abc"])).toBe("abc");
+    for (const other of [["bash", "-c", "claude attach abc"], ["claude", "agents"], ["vim", "claude", "notes"], ["claude", "attach"], [""]]) expect(attachReference(other)).toBeNull();
+  });
+
+  it("matches an ID, the start of one, and a part of the name", () => {
+    const sessions = [bg({ id: "zz11", pid: 1, name: "run-a-plan-41", status: "idle" })];
+    for (const ref of [SID, SID.slice(0, 8), "zz11", "plan-41"]) expect(withAttached(sessions, ["other", ref], SID)).toMatchObject({ state: "with-user", hasProcess: true });
+    expect(withAttached(sessions, ["other"], SID).state).toBe("idle");
+    expect(withAttached([], [SID], SID).state).toBe("missing");
   });
 });
 
@@ -113,7 +128,7 @@ describe("the adapter against the stand-in CLI", () => {
 
   it("explains an untrusted folder", () => {
     stub.setUntrusted(true);
-    expect(() => start()).toThrow(/does not trust .* accept the trust question/s);
+    expect(() => start()).toThrow(/does not trust .* agent-trust /s);
   });
 
   it("sends by stopping first and resuming by the full ID with no other flag", () => {
@@ -131,7 +146,7 @@ describe("the adapter against the stand-in CLI", () => {
     expect(stub.sessions()).toHaveLength(1);
   });
 
-  it("stops a worker without a process too, because a killed one is about to restart", () => {
+  it("stops a killed worker, because it is about to restart, and leaves a retired one alone", () => {
     const sessionId = start();
     stub.patch(sessionId, (x) => { delete x.pid; delete x.status; });
     adapter.stop(sessionId);
@@ -139,6 +154,21 @@ describe("the adapter against the stand-in CLI", () => {
     expect(stub.sessions()[0]!.state).toBe("stopped");
     adapter.stop("unknown-session");
     expect(stub.calls().filter((c) => c.args[0] === "stop")).toHaveLength(1);
+    for (const state of ["done", "blocked", "stopped"]) {
+      stub.patch(sessionId, (x) => { x.state = state; });
+      stub.setServiceGone(true);
+      adapter.stop(sessionId);
+    }
+    expect(stub.calls().filter((c) => c.args[0] === "stop")).toHaveLength(1);
+  });
+
+  it("continues a retired worker under its own ID with the background service gone", () => {
+    const sessionId = start();
+    stub.patch(sessionId, (x) => { delete x.pid; delete x.status; x.state = "done"; });
+    stub.setServiceGone(true);
+    adapter.send(sessionId, dir, "go on", process.env);
+    expect(stub.sessions()).toHaveLength(1);
+    expect(stub.sessions()[0]).toMatchObject({ sessionId, status: "busy" });
   });
 
   it("ends a started worker that the CLI does not list, instead of leaving it to run unseen", () => {
@@ -187,9 +217,32 @@ describe("the adapter against the stand-in CLI", () => {
     expect(adapter.lastActivity("abc", "/some/repo")).toBeGreaterThan(Date.now() - 60_000);
   });
 
+  it("reads the model in use from the last real answer in the log", () => {
+    const log = claudeLogPath("abc", "/some/repo");
+    mkdirSync(dirname(log), { recursive: true });
+    const answer = (model: string, minute: number, over: object = {}): string => JSON.stringify({ type: "assistant", timestamp: `2026-01-01T00:0${minute}:00Z`, effort: "high", message: { model, content: [] }, ...over });
+    expect(adapter.modelInUse("abc", "/some/repo")).toBeNull();
+    writeFileSync(log, `${JSON.stringify({ type: "user", message: { content: "x" } })}\n`);
+    expect(adapter.modelInUse("abc", "/some/repo")).toBeNull();
+    const after = [answer("side", 3, { isSidechain: true }), answer("<synthetic>", 4), JSON.stringify({ type: "request", blob: `é"assistant"${"x".repeat(700_000)}` }), '{"type":"assistant","mess'];
+    writeFileSync(log, [answer("old", 1), answer("new", 2), ...after].join("\n"));
+    expect(adapter.modelInUse("abc", "/some/repo")).toEqual({ model: "new", effort: "high", at: Date.parse("2026-01-01T00:02:00Z") });
+  });
+
+  it("finds the last message the user typed, not what tools and commands wrote", () => {
+    const log = claudeLogPath("abc", "/some/repo");
+    mkdirSync(dirname(log), { recursive: true });
+    const said = (content: unknown, minute: number, over: object = {}): string => JSON.stringify({ type: "user", timestamp: `2026-01-01T00:0${minute}:00Z`, message: { role: "user", content }, ...over });
+    const others = [said("[orchestrator] go on", 3), said('[user, relayed] "yes"', 3), said("<command-name>/exit</command-name>", 4), said("caveat", 5, { isMeta: true }), said([{ type: "tool_result", content: "x" }], 6), said("sub agent", 7, { isSidechain: true }), said("This session is being continued", 8, { isCompactSummary: true }), said([{ type: "text", text: "[Request interrupted by user for tool use]" }], 9), said("[worker finding] Worker x found: y", 9)];
+    writeFileSync(log, `${[said("DEVENV WORKER BRIEF v1\nrun: x", 1), ...others].join("\n")}\n`);
+    expect(adapter.lastUserMessage("abc", "/some/repo")).toBeNull();
+    writeFileSync(log, `${[said([{ type: "text", text: "take A" }], 2), ...others].join("\n")}\n`);
+    expect(adapter.lastUserMessage("abc", "/some/repo")).toBe(Date.parse("2026-01-01T00:02:00Z"));
+  });
+
   it("names both ways to open a session", () => {
-    const hint = adapter.openHint({ sessionId: SID, name: "run-w1", repo: "/repos/app" });
+    const hint = adapter.openHint({ sessionId: SID, name: "run-w1", repo: "/repos/my app" }, { DEVENV_AGENT_RUN: "r" });
     expect(hint[0]).toMatch(/Claude Code panel .* "run-w1"/);
-    expect(hint[1]).toBe(`Terminal: cd /repos/app && claude --resume ${SID}`);
+    expect(hint[1]).toBe(`Terminal: cd '/repos/my app' && DEVENV_AGENT_RUN=r claude --resume ${SID}`);
   });
 });

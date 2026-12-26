@@ -59,6 +59,20 @@ export interface WorkerRecord {
   handledSilence: string;
   /** When the worker was handed to the user (ISO time); empty while the orchestrator has it. */
   heldSince: string;
+  /** The plan a delegate worker executes; empty for any other worker. */
+  plan: string;
+  /** When the model was last changed (ISO time); empty when it is still the one of the start. An older answer in the log does not show the model in use. */
+  modelSince: string;
+  /** A model chosen for the worker while it was busy; it takes effect with the next message. Empty for none. */
+  nextModel: string;
+  /** The effort to go with nextModel; empty keeps the one the worker has. */
+  nextEffort: string;
+  /** The process that is changing the worker or has it open right now, see claims.ts; empty for none. */
+  claim: string;
+  /** When the user last left the session that agent-next had opened for them (ISO time); empty when that never happened. */
+  leftAt: string;
+  /** What heldSince goes back to: "report" when the worker said that the user is there, empty when a tool handed it over. */
+  heldBy: string;
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -111,6 +125,10 @@ export function writeFileAtomic(path: string, content: string): void {
 const STRING_FIELDS = ["run", "worker", "orchestrator", "ticket", "skill", "repo", "cli", "cliVersion", "model", "effort", "sessionId", "name", "startedAt", "heldSince", "shownSilence", "handledSilence"] as const;
 const BOOLEAN_FIELDS = ["attended", "changesCode", "ended", "released"] as const;
 const COUNT_FIELDS = ["handledReports", "reportsAtSend", "shownReports"] as const;
+/** Fields that records written by an earlier version of the tools do not have, with the value that stands for that. */
+const LATER_FIELDS = { plan: "", modelSince: "", nextModel: "", nextEffort: "", claim: "", leftAt: "", heldBy: "" } as const;
+/** The later fields of a new record. */
+export const NO_LATER_FIELDS: { [K in keyof typeof LATER_FIELDS]: string } = LATER_FIELDS;
 
 function parseRecord(text: string, path: string): WorkerRecord {
   let raw: unknown;
@@ -120,8 +138,8 @@ function parseRecord(text: string, path: string): WorkerRecord {
     throw new AgentRecordError(`worker record ${path} is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
   }
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new AgentRecordError(`worker record ${path} is not an object`);
-  const o = raw as Record<string, unknown>;
-  for (const k of STRING_FIELDS) if (typeof o[k] !== "string") throw new AgentRecordError(`worker record ${path}: "${k}" is missing or not text`);
+  const o: Record<string, unknown> = { ...LATER_FIELDS, ...raw };
+  for (const k of [...STRING_FIELDS, ...(Object.keys(LATER_FIELDS) as (keyof typeof LATER_FIELDS)[])]) if (typeof o[k] !== "string") throw new AgentRecordError(`worker record ${path}: "${k}" is missing or not text`);
   for (const k of BOOLEAN_FIELDS) if (typeof o[k] !== "boolean") throw new AgentRecordError(`worker record ${path}: "${k}" is missing or not true/false`);
   for (const k of COUNT_FIELDS) {
     if (!Number.isInteger(o[k]) || (o[k] as number) < 0) throw new AgentRecordError(`worker record ${path}: "${k}" is missing or not a whole number`);

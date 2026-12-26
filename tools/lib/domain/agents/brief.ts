@@ -11,6 +11,10 @@ export interface BriefFields {
   orchestrator: string;
   ticket: string;
   repo: string;
+  /** Where the run-sheet is: a URL or a file. */
+  runSheet?: string;
+  /** What came up in other workers of the run for this ticket, as relayedNote gives it. */
+  notes?: string[];
   /** Skill directory name, e.g. devenv-plan. */
   skill: string;
   /** Absolute path of the skill's SKILL.md. */
@@ -43,6 +47,7 @@ export function buildBrief(f: BriefFields): string {
     `worker: ${f.worker}`,
     `orchestrator: ${oneLine(f.orchestrator)}`,
     `ticket: ${oneLine(f.ticket)}`,
+    ...(f.runSheet === undefined ? [] : [`run-sheet: ${oneLine(f.runSheet)} (the other tickets of this run and what depends on what)`]),
     `repo: ${f.repo}`,
     `skill: /${f.skill} (${f.skillFile})`,
     `kind: ${kind}`,
@@ -57,13 +62,22 @@ export function buildBrief(f: BriefFields): string {
     f.attended
       ? "The user will work with you in this session later. Until then: prepare, write your questions as text, report with agent-report, and end your turn. Do not open a question dialog before the user is here."
       : "You run alone. Do not open question dialogs. If something is unclear, report it with agent-report and end your turn; do not guess. Never commit, push or open a PR.",
-    "Messages that start with [orchestrator] come from the orchestrating session. Messages that start with [user, relayed] carry the user's own words. Do not start other workers.",
+    "A document you write is saved in .local-artifacts/ before you report, and named with --where. While a draft has open questions, look in the file for answers on lines that start with \">>\" at every message from the user.",
+    "Messages that start with [orchestrator] come from the orchestrating session. Messages that start with [user, relayed] carry the user's own words, and [user, relayed approval] says what they approve. Do not start other workers.",
+    ...(f.notes ?? []),
   );
   return `${lines.join("\n")}\n`;
 }
+
+/** Something that came up in the worker of another ticket and concerns this one. */
+export const relayedNote = (from: { worker: string; ticket: string }, n: { source: "user" | "finding"; text: string; effect: string }): string =>
+  `${n.source === "user" ? `[user, relayed note] The user said to worker ${from.worker} (${from.ticket}): "${n.text}"` : `[worker finding] Worker ${from.worker} (${from.ticket}) found: ${n.text}`}\nWhat it means for your ticket, in that worker's words: ${n.effect}`;
 
 /** A message from the orchestrator in its own words. */
 export const orchestratorMessage = (text: string): string => `[orchestrator] ${text.trim()}`;
 
 /** An answer the user gave the orchestrator, passed on word for word. */
 export const relayedAnswer = (text: string): string => `[user, relayed] "${text.trim()}"`;
+
+/** Says what the relayed words next to it approve: requests of the worker's own report, as it wrote them. */
+export const relayedApproval = (report: number, requests: string[]): string => `[user, relayed approval] With these words the user approves what you asked for in report ${report}:\n${requests.map((r) => `- ${r}`).join("\n")}`;

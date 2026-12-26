@@ -5,10 +5,13 @@
 //   the run folder, where agent-wait finds it.
 // Requirements: Node >= 23.6 (native type-stripping execution)
 
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { resolve } from "node:path";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
+import { requestFingerprint } from "../lib/domain/agents/approval.ts";
 import { listRecords, normalizeTicket, updateRecord, withAgentsLock } from "../lib/domain/agents/records.ts";
-import { parseQuestion, REPORT_STATES, validateReport, writeReport, type ReportInput, type ReportQuestion, type ReportState } from "../lib/domain/agents/reports.ts";
+import { parseNote, parseQuestion, REPORT_STATES, validateReport, writeReport, type ReportInput, type ReportNote, type ReportQuestion, type ReportState } from "../lib/domain/agents/reports.ts";
 import { agentContext, AgentRefusal, AgentUsageError, many, need, requireRecord, parsed, runAgentTool, text } from "../lib/domain/agents/tool-support.ts";
 
 assertNodeFloor();
@@ -19,6 +22,8 @@ const TOOL_NAME = "agent-report";
 function showUsage(): never {
   console.log(`Usage: ${TOOL_NAME} --state STATE [OPTIONS]
 
+For: a worker.
+
 Write a worker's report for its orchestrator. A worker calls this before it
 ends a turn in which it needs something, hands back, or is finished.
 
@@ -28,16 +33,27 @@ States:
                   user's words let it go on
     user-present  The user is now working in this session
     done          The commission is finished (needs --result, no questions)
+    note          Something for another ticket (needs --note, and nothing else). It
+                  says nothing about this worker's own work: go on after it
 
 Options:
     --state STATE               One of: ${REPORT_STATES.join(", ")}
     --question TEXT             "quick: <question>" (a short answer settles it and can
                                 be passed on) or "discuss: <topic>" (the user should
-                                open this session). Repeatable
+                                open this session). Repeatable. To ask for an approval:
+                                "approve: WHAT | FILE", for the file as it is now, or
+                                "approve-agenda: AGENDA LINE | PLAN FILE", with the full
+                                agenda table in --result
     --decision TEXT             A decision the worker made on its own. Repeatable
     --result TEXT               What was produced
-    --where PATH                Where a result is: a file, a ticket, a comment. Repeatable
+    --where PLACE               Where a result or a draft is. Repeatable: an existing
+                                file or folder, a URL, or a ticket (owner/repo#N). A
+                                commit or a branch goes into --result
     --not-checked TEXT          What was not verified. Repeatable
+    --note TEXT                 With --state note. "user: TICKET | THE USER'S WORDS |
+                                EFFECT" passes on what the user said about another
+                                ticket, "finding: TICKET | WHAT | EFFECT" what the
+                                worker found out. Repeatable
     --run RUN                   The run (default: DEVENV_AGENT_RUN)
     --worker ID                 The worker (default: DEVENV_AGENT_WORKER)
     --ticket TICKET             Instead of --worker: the run's current worker for this
@@ -57,7 +73,14 @@ Examples:
   process.exit(0);
 }
 
-runAgentTool(() => {
+/** The absolute path of something that exists, named from the current folder or the worker's repo. */
+function existing(path: string, repo: string, option: string): string {
+  const found = [resolve(path), resolve(repo, path)].find((p) => existsSync(p));
+  if (found === undefined) throw new AgentUsageError(`${option} names ${path}, which does not exist; save the file first`);
+  return found;
+}
+
+await runAgentTool(() => {
   const cli = parsed(() => toolCli({
     rejectEmptyValues: true,
     allowPositionals: false,
@@ -71,6 +94,7 @@ runAgentTool(() => {
       result: { type: "string" },
       where: { type: "string", multiple: true },
       "not-checked": { type: "string", multiple: true },
+      note: { type: "string", multiple: true },
       run: { type: "string" },
       worker: { type: "string" },
       ticket: { type: "string" },
@@ -85,6 +109,15 @@ runAgentTool(() => {
     if (typeof q === "string") throw new AgentUsageError(q);
     questions.push(q);
   }
+  const notes = many(cli, "note").map((raw): ReportNote => {
+    const n = parseNote(raw);
+    if (typeof n === "string") throw new AgentUsageError(n);
+    try {
+      return { ...n, ticket: normalizeTicket(n.ticket) };
+    } catch (e) {
+      throw new AgentUsageError(e instanceof Error ? e.message : String(e));
+    }
+  });
   const input: ReportInput = {
     state: state as ReportState,
     questions,
@@ -92,6 +125,7 @@ runAgentTool(() => {
     result: text(cli, "result"),
     where: many(cli, "where"),
     notChecked: many(cli, "not-checked"),
+    notes,
   };
   const problems = validateReport(input);
   if (problems.length > 0) throw new AgentUsageError(problems.join("; "));
@@ -111,18 +145,35 @@ runAgentTool(() => {
   }
   if (worker === "") worker = process.env["DEVENV_AGENT_WORKER"] ?? "";
   if (worker === "") throw new AgentUsageError("no worker: this session has no DEVENV_AGENT_WORKER, so pass --worker or --ticket");
+  let repo: string;
+  let own: string;
   try {
-    requireRecord(ctx.agents, run, worker);
+    ({ repo, ticket: own } = requireRecord(ctx.agents, run, worker));
   } catch (e) {
     throw new AgentRefusal(e instanceof Error ? e.message : String(e));
   }
+  if (notes.some((n) => n.ticket === own)) throw new AgentUsageError(`a note is for another ticket; ${own} is this worker's own`);
+  input.where = input.where.map((w) => (/^[a-z][a-z0-9+.-]*:\/\//i.test(w) || /^([\w.-]+\/[\w.-]+)?#\d+$/.test(w) ? w : existing(w, repo, "--where")));
+  for (const q of questions) {
+    if (q.kind !== "approve" && q.kind !== "approve-agenda") continue;
+    q.file = existing(q.file!, repo, `"${q.kind}"`);
+    if (!statSync(q.file).isFile()) throw new AgentUsageError(`"${q.kind}" names ${q.file}, which is not a file`);
+    const asked = requestFingerprint(q.kind, q.text, readFileSync(q.file, "utf8"));
+    if (!asked.ok) throw new AgentUsageError(`the agenda does not fit the plan: ${asked.errors.join("; ")}`);
+    q.fingerprint = asked.fingerprint;
+  }
 
   const written = writeReport(ctx.agents, run, worker, input);
+  if (input.state === "note") {
+    console.log(`report ${written.number} written: ${written.path}`);
+    console.log("The orchestrator passes it on. Go on with your work; this was not the report about it.");
+    return 0;
+  }
   // user-present starts the user's hold; any other report gives the worker back to the orchestrator.
   withAgentsLock(ctx.agents, () =>
     updateRecord(ctx.agents, run, worker, (r) => {
       if (input.state !== "user-present") r.heldSince = "";
-      else if (r.heldSince === "") r.heldSince = new Date().toISOString();
+      else if (r.heldSince === "") Object.assign(r, { heldSince: new Date().toISOString(), heldBy: "report" });
     }),
   );
   console.log(`report ${written.number} written: ${written.path}`);

@@ -602,6 +602,11 @@ commands:
     summary: "Give a worker its next message."
     note: continues the worker's session with a message that says who is speaking
     read-only-forms: ["--dry-run"]
+  - name: agent-model
+    tier: mutating
+    summary: "Change the model of workers."
+    note: continues the workers' conversations on another model, at the user's request; a busy worker changes with its next message
+    read-only-forms: ["--dry-run"]
   - name: agent-open
     tier: mutating
     summary: "Hand a worker's session to the user."
@@ -612,6 +617,19 @@ commands:
     summary: "End workers of a run and release their tickets."
     note: stops only sessions that the run's records name; the sessions stay on disk
     read-only-forms: ["--dry-run"]
+  - name: agent-next
+    tier: prohibited
+    summary: "Go through the workers that wait for the user."
+    route: "show the user the command; it opens a worker's session in their own terminal"
+    note: for the user's terminal only; opens the session of the worker that has waited longest, then the next one
+  - name: agent-trust
+    tier: prohibited
+    summary: "Trust the repos of a run in one step."
+    route: "agent-trust check DIR... (read-only), and show the user the command it prints"
+    note: records in the coding CLI's settings that the user trusts a repo folder, which is the user's decision; 'check' only lists the folders that are not trusted
+    forms:
+      - form: "check"
+        tier: read-only
   # --- config / provider / policy / releases ---
   - name: config-read
     tier: read-only

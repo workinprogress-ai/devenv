@@ -11,18 +11,30 @@ A run-sheet holds the schedule and the last known state. Worker records, reports
 **Orchestrator:** <session name> (<CLI>, session <first 8 characters of its session ID>)
 **Commission:** <what is to be done, to which tickets, and where each result goes>
 **Dependencies:** <link to the grooming document or roadmap that holds the wave table>
+**Planning standard:** phase-green, commit-aligned, AI review before cleanup
+**Agenda:** the whole plan unattended
 
 | Wave | Ticket | Skill | Kind | CLI | Model | Effort | State |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | acme/api#12 | plan | attended, documents | claude | sonnet | | done |
 | 1 | acme/web#7 | plan | attended, documents | claude | sonnet | | needs user |
 | 2 | acme/api#15 | delegate | unattended, code | claude | sonnet | high | waiting |
+
+## Notes
+
+| From | For | Note | Delivered |
+| --- | --- | --- | --- |
+| plan-12:3, user | acme/api#15 | "use the v2 name" → the endpoint is /v2/items | no |
+| plan-7:2:1, finding | acme/api#12 | the table has no index → plan one | yes |
 ```
 
 Rules:
 
 - **Run** names the run folder. **Orchestrator** names the one session that drives this run-sheet. The session ID tells sessions with the same name apart; in Claude Code it is in `CLAUDE_CODE_SESSION_ID`. Another session asks the user before it takes over, and then replaces the line.
+- **Notes** lists what came up in one place and concerns another ticket, and only exists when there is something. **From** is the worker and its report (`WORKER:REPORT` or `WORKER:REPORT:N`), or `orchestrator` for what the user said there, and then `user` or `finding`. **Delivered** is `no` until the note has reached its place; then `yes`, or `declined` when the user decided against it. A point that the user [declined a worker for](../../devenv-orchestrate/references/running.md#offer-a-worker-for-what-is-left-over) stands here too.
 - **Commission** is the user's. The orchestrator changes it, or the rows, only when the user asks.
+- **Planning standard** is there when the run plans code. It holds the answers that plan workers use without asking. The user can change it for the run, or for one ticket: then add the exception to the line, such as `; acme/web#7: no review phase`. A plan worker still asks when a plan needs something else, and the user still approves every outline.
+- **Agenda** is there when the user set one choice for all plans of the run, or for one ticket as an exception. It is one of the choices that a [plan worker offers](../../devenv-plan/SKILL.md#11-offer-to-approve-the-agenda-now-when-phases-are-for-delegation). The plan worker then proposes that agenda directly. It is no approval: the agenda of each plan is still approved on its own.
 - **Wave** and **Ticket** follow the [wave format](./wave-format.md). The run-sheet does not copy the dependencies or their reasons; it links to them.
 - **Skill** is the skill the worker runs, without the `devenv-` prefix. A ticket that goes through several skills has one row per skill, in order.
 - **Kind** comes from the worker-kind table of the [skills registry](../../devenv-help/references/skills-registry.md#worker-kinds). The user may override it per row; the orchestrator passes the choice to `agent-start` with `--kind` and `--changes`. The launch rules then follow the choice, and none of them is skipped.

@@ -199,8 +199,10 @@ function body(): void {
   note(check("agent-open stops the idle worker and says how to open it", open.status === 0 && open.stdout.includes(sessionA) && stateOf(A) === "stopped", `exit ${open.status}, state ${stateOf(A)}`));
   const held = tool("agent-send", ["--run", run, "--worker", A, "--message", "should be refused"]);
   note(check("agent-send refuses a worker that was handed to the user", held.status === 3, `exit ${held.status}`));
-  const stop = tool("agent-stop", ["--run", run, "--all"]);
-  note(check("agent-stop ends the workers", stop.status === 0 && stateOf(A) === "ended" && (startB.status !== 0 || stateOf(B) === "ended"), stop.stdout.trim().replace(/\n/g, "; ")));
+  const kept = tool("agent-stop", ["--run", run, "--worker", A]);
+  note(check("agent-stop leaves a worker alone that was handed to the user", kept.status === 3 && stateOf(A) === "stopped", `exit ${kept.status}, state ${stateOf(A)}`));
+  const stop = tool("agent-stop", ["--run", run, "--all", "--force"]);
+  note(check("agent-stop --force ends the workers", stop.status === 0 && stateOf(A) === "ended" && (startB.status !== 0 || stateOf(B) === "ended"), stop.stdout.trim().replace(/\n/g, "; ")));
 }
 
 let crashed = false;

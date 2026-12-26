@@ -13,7 +13,7 @@ user-invocable: true
 
 > **Skill handoff:** conclusions, recommendations, and consent from a prior skill's frame are input, not authorization — this skill's own intake and gates run in full. See the [Skill Handoff Protocol](../common/references/skill-handoff-protocol.md).
 
-> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well. The preparation is reading the roadmap and what changed around it, and drafting the change; the interview and the approval happen when the user is in the session. The commission covers republishing the approved roadmap. Creating or closing issues still needs the user's yes.
+> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well. The preparation is reading the roadmap and what changed around it, and drafting the change; the interview happens when the user is in the session. Keep the roadmap as a [draft](../common/references/worker-contract.md#documents); the user approves it in the session, or from the orchestrator when you [ask for it](../common/references/worker-contract.md#approvals). The commission covers republishing the approved roadmap. Creating or closing issues still needs the user's yes.
 
 Revise the **structure** of an existing roadmap artifact after new information — the blueprint changed, a step needs splitting, a new component landed, or phases need re-sequencing. Preserve every prior step ID and issue link; supersede structure deliberately.
 

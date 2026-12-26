@@ -7,7 +7,7 @@
 
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
-import { listRecords, updateRecord, withAgentsLock } from "../lib/domain/agents/records.ts";
+import { listRecords, updateRecord, withAgentsLock, type WorkerRecord } from "../lib/domain/agents/records.ts";
 import { reportNumbers } from "../lib/domain/agents/reports.ts";
 import { agentContext, AgentUsageError, many, need, requireRecord, parsed, refuseWorkerCaller, runAgentTool, text, workerViews } from "../lib/domain/agents/tool-support.ts";
 import { waitEvents } from "../lib/domain/agents/wait.ts";
@@ -17,24 +17,39 @@ assertNodeFloor();
 const SCRIPT_VERSION = "1.0.0";
 const TOOL_NAME = "agent-wait";
 const MAX_FAILED_LOOKS = 5;
+/** Time between two questions to the CLI while no worker works or is with the user. A wait can last for hours. */
+const IDLE_LOOK_MS = 60_000;
 
 function showUsage(): never {
   console.log(`Usage: ${TOOL_NAME} --run RUN [OPTIONS]
 
+For: the orchestrating session. You can run it as well.
+
 Wait until a worker of the run needs the orchestrator, and print why as JSON:
-    {run, events: [{worker, ticket, event, detail, report?}], pending, note?}
+    {run, events: [{worker, ticket, event, detail, open?, report?}], pending, note?}
+"open" is there when the worker waits for the user: the command with which the
+user opens it in a terminal. The worker keeps running. A question of the kind
+"approve" or "approve-agenda" names the file the user is asked to approve; their
+yes goes back with agent-send --approve.
 
 Events:
-    report     A report that was not handled yet (the report is included)
+    report     A report that was not handled yet (the report is included). One with the
+               state "note" is for other tickets of the run: pass its notes on with
+               agent-send --note, or agent-start --note
     no-report  The worker ended its turn, or lost its process, without a report
     blocked    A question dialog or permission prompt is open
     stalled    The worker counts as working, but its log stopped changing
-    user-left  The user worked in the session and closed it, without a report
+    user-left  The user worked in the session and left it, without a report. It comes
+               at once when they had opened it with agent-next, else after two
+               quiet minutes
 
 Reports that are already there are returned at once. Otherwise the tool looks
 at the workers every few seconds, for as long as it takes: a worker is given
-time while its log changes. It returns without events when no worker of the
-run is working or with the user ("pending": 0).
+time while its log changes. It goes on for as long as the run has a worker that
+has not ended, because the user can open any of them on their own; "pending" is
+their number. It returns without events when none is left ("pending": 0). While
+no worker works or is with the user, it looks for reports as often as before and
+asks the CLI only once a minute.
 
 An event is returned again by the next call until it is handled:
     --handled WORKER:N   reports up to number N of that worker are handled
@@ -76,7 +91,7 @@ const sleep = (ms: number): void => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 };
 
-runAgentTool(() => {
+await runAgentTool(() => {
   const cli = parsed(() => toolCli({
     rejectEmptyValues: true,
     allowPositionals: false,
@@ -116,8 +131,11 @@ runAgentTool(() => {
   const started = Date.now();
   let seenQuiet = new Set<string>();
   let failedLooks = 0;
+  // What the run folder says; a change there is a reason to look at once.
+  const folder = (records: WorkerRecord[]): string => JSON.stringify(records.map((r) => [r, reportNumbers(ctx.agents, run, r.worker).at(-1) ?? 0]));
   for (;;) {
     const records = listRecords(ctx.agents, run);
+    const seen = folder(records);
     const views = workerViews(ctx.agents, records);
     const unknown = views.find((v) => v.live.state === "unknown");
     failedLooks = unknown === undefined ? 0 : failedLooks + 1;
@@ -134,7 +152,7 @@ runAgentTool(() => {
           });
         }
       });
-      const note = verdict.events.length > 0 ? undefined : records.length === 0 ? `run "${run}" has no workers` : "no worker of this run is working or with the user";
+      const note = verdict.events.length > 0 ? undefined : records.length === 0 ? `run "${run}" has no workers` : "every worker of this run has ended";
       console.log(JSON.stringify({ run, events: verdict.events, pending: verdict.pending, ...(note === undefined ? {} : { note }) }, null, 2));
       return 0;
     }
@@ -143,6 +161,8 @@ runAgentTool(() => {
       return 0;
     }
     seenQuiet = new Set(verdict.unconfirmed);
-    sleep(intervalMs);
+    const nextLook = Date.now() + (verdict.watch ? intervalMs : Math.max(intervalMs, IDLE_LOOK_MS));
+    do sleep(intervalMs);
+    while (Date.now() < nextLook && (timeoutMs === null || Date.now() - started < timeoutMs) && folder(listRecords(ctx.agents, run)) === seen);
   }
 });

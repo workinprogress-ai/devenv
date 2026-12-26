@@ -1,14 +1,19 @@
 // tool-support.ts — what the agent-* tools share: where the run folder is, how
 // a worker is looked up, and one look at the workers of a run.
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import type { ToolCliResult } from "../../core/cli.ts";
 import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../../core/exit-codes.ts";
 import { errorMessage, logError } from "../../core/logging.ts";
+import { readLineStdin } from "../../core/stdin-line.ts";
+import { bashQuote } from "../../core/shell-quote.ts";
 import { selfRoot } from "../../core/self-root.ts";
-import { adapterFor, type AgentAdapter, type LiveWorker } from "./adapter.ts";
+import { adapterFor, AgentCliError, type AgentAdapter, type LiveWorker } from "./adapter.ts";
+import { claimedBy, releaseClaim, takeClaim } from "./claims.ts";
 import { AgentRecordError, agentsDir, listAllRecords, listRecords, withAgentsLock, readRecord, updateRecord, type WorkerRecord } from "./records.ts";
-import { readReportsAfter, reportNumbers } from "./reports.ts";
+import { lastTurnReport, readReport, readReportsAfter, reportNumbers, type Report, type ReportNote } from "./reports.ts";
 import type { WorkerView } from "./wait.ts";
+import { workerEnv } from "./worker-env.ts";
 
 export interface AgentContext {
   /** The devenv checkout the running tool belongs to. */
@@ -75,8 +80,12 @@ export function liveStates(records: WorkerRecord[]): Map<string, ResolvedWorker>
       out.set(key, { state: "unknown", detail: s.error, hasProcess: false, sessionId: r.sessionId });
       continue;
     }
+    const holder = claimedBy(r);
     const sessionId = r.sessionId || (s.adapter.findByName(s.snapshot, r) ?? "");
-    if (sessionId !== "") out.set(key, { ...settled(s.adapter, r, sessionId, s.adapter.liveState(s.snapshot, sessionId)), sessionId });
+    // While another tool has the worker, what the CLI lists is only an intermediate state.
+    if (holder === "agent-next") out.set(key, { state: "with-user", detail: "the user has it open with agent-next", hasProcess: true, sessionId });
+    else if (holder !== null) out.set(key, { state: "working", detail: `${holder} is changing it right now`, hasProcess: true, claimed: true, sessionId });
+    else if (sessionId !== "") out.set(key, { ...settled(s.adapter, r, sessionId, s.adapter.liveState(s.snapshot, sessionId)), sessionId });
     else if (Date.now() - Date.parse(r.startedAt) < START_MS) out.set(key, { state: "working", detail: "starting", hasProcess: false, sessionId });
     else out.set(key, { state: "missing", detail: "its start was cut off; end it with agent-stop", hasProcess: false, sessionId });
   }
@@ -88,7 +97,7 @@ const TURN_END_MS = 60_000;
 
 /** Like liveStateOf, but give a worker that has already reported in this turn time to end the turn. */
 export function liveStateAfterReport(agents: string, record: WorkerRecord): ResolvedWorker {
-  const reported = (reportNumbers(agents, record.run, record.worker).at(-1) ?? 0) > record.reportsAtSend;
+  const reported = lastTurnReport(agents, record.run, record.worker) > record.reportsAtSend;
   const deadline = Date.now() + TURN_END_MS;
   for (;;) {
     const live = liveStateOf(record);
@@ -115,6 +124,53 @@ export function stopIfEnded(agents: string, record: WorkerRecord, sessionId: str
   throw new AgentRefusal(`worker ${record.worker} was ended with agent-stop in the meantime; its session was stopped`);
 }
 
+/** Run a change of the worker while no other tool can start one. */
+export function withClaim<T>(agents: string, record: WorkerRecord, tool: string, change: (record: WorkerRecord) => T): T {
+  const claimed = takeClaim(agents, record, tool);
+  if (typeof claimed === "string") {
+    throw new AgentRefusal(claimed === "agent-next" ? `the user has worker ${record.worker} open with agent-next` : `${claimed} is changing worker ${record.worker} right now; try again in a moment`);
+  }
+  try {
+    return change(claimed);
+  } finally {
+    releaseClaim(agents, record);
+  }
+}
+
+/**
+ * Give a worker a message and another model with it, and record the change. The
+ * caller holds the claim and has checked that the worker is neither working nor
+ * with the user.
+ */
+export function changeModel(ctx: AgentContext, record: WorkerRecord, sessionId: string, model: string, effort: string, prompt: string): WorkerRecord {
+  const env = workerEnv(process.env, { run: record.run, worker: record.worker, toolsDir: ctx.toolsDir });
+  const modelSince = new Date().toISOString();
+  const request = { prompt, name: record.name, cwd: record.repo, model, effort, attended: record.attended, launchEnv: env.launchEnv, settingsEnv: { ...env.settingsEnv, DEVENV_AGENTS_DIR: ctx.agents } };
+  const adapter = adapterFor(record.cli);
+  const changed = adapter.changeModel(sessionId, request);
+  let now: WorkerRecord;
+  try {
+    now = withAgentsLock(ctx.agents, () =>
+      updateRecord(ctx.agents, record.run, record.worker, (r) => {
+        Object.assign(r, { sessionId: changed.sessionId, model, effort, modelSince, nextModel: "", nextEffort: "" });
+      }),
+    );
+  } catch (e) {
+    // Nobody could follow a session that is not on record. The message has arrived there, so it must not be sent again.
+    let outcome = "was stopped";
+    try {
+      if (changed.sessionId !== sessionId) adapter.stop(changed.sessionId);
+    } catch (failed) {
+      outcome = `could not be stopped (${errorMessage(failed)})`;
+    }
+    throw new AgentCliError(`the new session ${changed.sessionId} could not be recorded and ${outcome}: ${errorMessage(e)}`, "unclear");
+  }
+  // Two sessions with one name would only confuse the user.
+  if (changed.sessionId !== sessionId) adapter.forget(sessionId);
+  stopIfEnded(ctx.agents, now, changed.sessionId);
+  return now;
+}
+
 /** Workers report; only the orchestrating session steers workers. */
 export function refuseWorkerCaller(agents: string): void {
   // The user can reopen a worker's session without the variable; its session ID still gives it away.
@@ -123,40 +179,121 @@ export function refuseWorkerCaller(agents: string): void {
   if (caller !== "") throw new AgentRefusal(`this session is worker "${caller}"; a worker reports with agent-report and does not steer workers`);
 }
 
+/** For tools that are the user's alone: a terminal with a person at it, and no agent session around it. */
+export function refuseAgentCaller(agents: string, why: string): void {
+  refuseWorkerCaller(agents);
+  const agent = (process.env["CLAUDECODE"] ?? "") !== "" || (process.env["CLAUDE_CODE_SESSION_ID"] ?? "") !== "";
+  if (agent) throw new AgentRefusal(`this tool is for the user, not for an agent session: ${why}`);
+  if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) throw new AgentRefusal(`this tool needs a terminal: ${why}`);
+}
+
+/** One question to the user at the terminal; empty when there is no answer. */
+export function askUser(question: string): string {
+  process.stdout.write(question);
+  return readLineStdin() ?? "";
+}
+
+/**
+ * Stop a worker and give it to the user; it stays theirs until it reports or is
+ * taken back. Call it under a claim. Returns the state the worker was in.
+ */
+export function handOver(agents: string, record: WorkerRecord, dryRun = false): ResolvedWorker {
+  const { worker } = record;
+  const live = liveStateAfterReport(agents, record);
+  if (live.state === "working") throw new AgentRefusal(`worker ${worker} is working (${live.detail}); wait for its report before handing it over`);
+  if (live.state === "asking" || live.state === "permission") {
+    throw new AgentRefusal(
+      `worker ${worker} has a ${live.state === "asking" ? "question dialog" : "permission prompt"} open, and stopping it would lose the question. Either ask it with agent-send to write the question as text, or let the user answer in a terminal: ${openCommand(record)}`,
+    );
+  }
+  if (live.state === "missing") throw new AgentRefusal(`${record.cli} does not know the session of worker ${worker} (${live.detail})`);
+  if (live.state === "with-user" && live.hasProcess) throw new AgentRefusal(`worker ${worker} is open in a terminal of the user; they leave it there first`);
+  if (dryRun) return live;
+  if (live.state !== "with-user") adapterFor(record.cli).stop(live.sessionId);
+  withAgentsLock(agents, () =>
+    markHandled(agents, record, (r) => {
+      // A new hold, also when there was one: what happened before it says nothing about this visit.
+      if (r.heldSince === "" || live.state !== "with-user") Object.assign(r, { heldSince: new Date().toISOString(), heldBy: "" });
+    }),
+  );
+  return live;
+}
+
+/** Open a VS Code window on a folder, or bring the one that is open on it to the front; false when there is no working `code` command. */
+export const openVscodeWindow = (folder: string): boolean => spawnSync("code", [folder], { stdio: "ignore", timeout: 20_000 }).status === 0;
+
+/** What the user does in VS Code after handOver, one step per line. */
+export function vscodeSteps(record: WorkerRecord, sessionId: string, opened: boolean): string[] {
+  return [
+    opened ? `VS Code opens a window on ${record.repo}.` : `Open a VS Code window on the repo, in a terminal of VS Code: code ${bashQuote(record.repo)}`,
+    ...adapterFor(record.cli).vscodeHint({ sessionId, name: record.name }),
+  ];
+}
+
+/** The command with which the user opens a worker in a terminal of their own. */
+export function openCommand(record: WorkerRecord): string {
+  // A run folder of its own is known to this session only, not to the user's terminal.
+  const dir = process.env["DEVENV_AGENTS_DIR"] ?? "";
+  return `${dir === "" ? "" : `DEVENV_AGENTS_DIR=${bashQuote(dir)} `}agent-next --run ${record.run} --worker ${record.worker}`;
+}
+
 /** @param read replaces the reader of reports, for a caller that goes on when one cannot be read. */
-export function workerViews(agents: string, records: WorkerRecord[], read = readReportsAfter): WorkerView[] {
+export function workerViews(agents: string, records: WorkerRecord[], read = readReportsAfter): (WorkerView & { live: ResolvedWorker })[] {
   const live = liveStates(records.filter((r) => !r.ended));
   return records.map((record) => {
-    const numbers = reportNumbers(agents, record.run, record.worker);
     const state = live.get(`${record.run}/${record.worker}`) ?? { state: "stopped" as const, detail: "ended", hasProcess: false, sessionId: record.sessionId };
     let lastActivity: number | null = null;
+    let userMessage: number | null = null;
+    const open = record.ended || state.sessionId === "" || state.state === "missing" ? "" : openCommand(record);
     if (!record.ended) {
       try {
         lastActivity = adapterFor(record.cli).lastActivity(state.sessionId, record.repo);
+        userMessage = adapterFor(record.cli).lastUserMessage(state.sessionId, record.repo);
       } catch {
-        lastActivity = null;
+        // Without a readable log both stay unknown.
       }
     }
+    const lastReport = lastTurnReport(agents, record.run, record.worker);
     return {
       record,
       live: state,
       unhandled: read(agents, record.run, record.worker, record.handledReports),
-      lastReport: numbers.at(-1) ?? 0,
+      lastReport,
       lastActivity,
+      userSpokeLast: userMessage !== null && lastReport > 0 && userMessage > (Date.parse(read(agents, record.run, record.worker, lastReport - 1)[0]?.at ?? "") || Infinity),
+      userMessage,
+      open,
     };
   });
 }
 
 /**
- * Numbers of the reports that still wait for the user's answer: questions and
+ * The reports that still wait for the user's answer: questions and
  * handbacks since the last message to the worker. A later "user-present" or
  * "done" settles them, because the user was in the session or the work is over.
  */
-export function openReports(agents: string, record: WorkerRecord, read = readReportsAfter): number[] {
+export function openReports(agents: string, record: WorkerRecord, read = readReportsAfter): Report[] {
   if (record.ended) return [];
-  const since = read(agents, record.run, record.worker, record.reportsAtSend);
+  const since = read(agents, record.run, record.worker, record.reportsAtSend).filter((r) => r.state !== "note");
   const settledAt = since.findLastIndex((r) => r.state === "user-present" || r.state === "done");
-  return since.slice(settledAt + 1).map((r) => r.number);
+  return since.slice(settledAt + 1);
+}
+
+/** The notes that --note WORKER:REPORT[:N] names, each checked to be for this ticket, with the worker they come from. */
+export function notesFor(agents: string, run: string, ticket: string, items: string[]): { from: WorkerRecord; note: ReportNote }[] {
+  return items.flatMap((item) => {
+    const m = /^([^:]+):([1-9]\d*)(?::([1-9]\d*))?$/.exec(item);
+    if (!m) throw new AgentUsageError(`--note takes WORKER:REPORT or WORKER:REPORT:N (got "${item}")`);
+    const from = requireRecord(agents, run, m[1]!);
+    const number = Number(m[2]);
+    if (!reportNumbers(agents, run, from.worker).includes(number)) throw new AgentRefusal(`worker ${from.worker} has no report ${number}`);
+    const { notes } = readReport(agents, run, from.worker, number);
+    const wanted = m[3] === undefined ? notes.filter((n) => n.ticket === ticket) : notes.slice(Number(m[3]) - 1, Number(m[3]));
+    if (wanted.length === 0 || wanted.some((n) => n.ticket !== ticket)) {
+      throw new AgentRefusal(`${item} is no note for ticket ${ticket}${notes.length === 0 ? "" : ` (its notes are for ${notes.map((n) => n.ticket).join(", ")})`}`);
+    }
+    return wanted.map((note) => ({ from, note }));
+  });
 }
 
 /**
@@ -208,10 +345,10 @@ export const text = (cli: ToolCliResult, name: string): string => (typeof cli.va
 export const many = (cli: ToolCliResult, name: string): string[] => ((cli.values[name] as unknown as string[] | undefined) ?? []).slice();
 
 /** Run a tool body and turn its errors into the house exit codes. */
-export function runAgentTool(body: () => number): never {
+export async function runAgentTool(body: () => number | Promise<number>): Promise<never> {
   let code: number;
   try {
-    code = body();
+    code = await body();
   } catch (e) {
     if (e instanceof AgentUsageError) {
       logError(e.message);

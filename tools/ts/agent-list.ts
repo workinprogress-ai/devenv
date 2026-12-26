@@ -6,20 +6,20 @@
 
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
-import { adapterFor } from "../lib/domain/agents/adapter.ts";
+import { followScreen, modelLines, workerRows, type WorkerRow } from "../lib/domain/agents/overview.ts";
 import { listAllRecords, listRecords, listRuns } from "../lib/domain/agents/records.ts";
-import { errorMessage } from "../lib/core/logging.ts";
-import { readReport, reportNumbers, type Report } from "../lib/domain/agents/reports.ts";
-import { agentContext, duration, openReports, parsed, runAgentTool, text, workerViews } from "../lib/domain/agents/tool-support.ts";
-import type { WorkerView } from "../lib/domain/agents/wait.ts";
+import { agentContext, AgentUsageError, parsed, refuseAgentCaller, runAgentTool, text } from "../lib/domain/agents/tool-support.ts";
 
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
 const TOOL_NAME = "agent-list";
+const REFRESH_MS = 5000;
 
 function showUsage(): never {
   console.log(`Usage: ${TOOL_NAME} [--run RUN] [OPTIONS]
+
+For: you and the orchestrating session. --follow is for you only.
 
 List the workers of a run, or of every run, with their state.
 
@@ -33,87 +33,77 @@ REPORTS column shows new/total, and agent-wait returns the new ones. An "open
 report" is a question or handback the worker still waits on, whether it was
 shown before or not; a worker that is done but not ended is noted as well. A
 report that cannot be read is noted and otherwise left out.
+A list of the models in use, with the workers on each, comes last. It is read
+from the workers' logs, so it also shows a model that the user chose inside a
+session.
 
 Options:
     --run RUN                   Only this run (default: all runs)
-    --json                      Print as JSON
+    --follow                    For the user, in a terminal: keep the list on the
+                                screen and refresh it every ${REFRESH_MS / 1000} seconds until Ctrl+C.
+                                Workers that need the user come first, with the
+                                command that opens them. Also shows when each
+                                worker was last active, and the phase and ticked
+                                tasks of a delegate worker's plan
+    --json                      Print as JSON; "open" is the command with which the
+                                user opens a worker in a terminal
 ${usageCommonFlags({ noDryRun: true, noDevenv: true })}
 
 Exit Codes:
     0 success (also when there are no workers)
     1 a worker record cannot be read
     2 invalid arguments
+    3 --follow was called by an agent or without a terminal
 `);
   process.exit(0);
 }
 
-function notes(v: WorkerView, open: number[], last: string, currentVersion: (cli: string) => string, now: number): string[] {
-  const out: string[] = [];
-  if (open.length > 0) out.push(`open report ${open.join(", ")}`);
-  const r = v.record;
-  if (!r.ended && last === "done" && v.lastReport > r.reportsAtSend) out.push(`reported done (report ${v.lastReport}), not ended yet`);
-  if (r.heldSince !== "") out.push(`held by the user for ${duration(now - Date.parse(r.heldSince))}`);
-  else if (!r.ended && v.live.state === "with-user") out.push("open in a session of the user");
-  if (r.ended) out.push(r.released ? "ticket released" : "ticket still holds its place");
-  if (!r.ended) {
-    const version = currentVersion(r.cli);
-    if (version !== "" && version !== r.cliVersion) out.push(`${r.cli} is now ${version}, started with ${r.cliVersion}`);
+/** Keep the overview on the screen until the user ends it. The screen's former content comes back afterwards. */
+async function follow(look: () => WorkerRow[]): Promise<number> {
+  const out = process.stdout;
+  let end: () => void = () => undefined;
+  const ended = new Promise<void>((resolve) => {
+    end = resolve;
+  });
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, end);
+  let rows: WorkerRow[] = [];
+  let stopped = false;
+  const draw = (): void => {
+    const size = { columns: out.columns || 80, rows: out.rows || 24 };
+    out.write(`\x1b[H\x1b[2J${followScreen(rows, size, Date.now(), `${new Date().toLocaleTimeString()}, refreshed every ${REFRESH_MS / 1000} s. Ctrl+C ends the view, the workers go on.`)}`);
+  };
+  out.write("\x1b[?1049h\x1b[?25l");
+  out.on("resize", draw);
+  try {
+    void ended.then(() => {
+      stopped = true;
+    });
+    while (!stopped) {
+      rows = look();
+      draw();
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([ended, new Promise((resolve) => { timer = setTimeout(resolve, REFRESH_MS); })]);
+      clearTimeout(timer);
+    }
+  } finally {
+    out.off("resize", draw);
+    out.write("\x1b[?25h\x1b[?1049l");
   }
-  return out;
+  return 0;
 }
 
-runAgentTool(() => {
-  const cli = parsed(() => toolCli({ rejectEmptyValues: true, allowPositionals: false, name: TOOL_NAME, version: SCRIPT_VERSION, noDryRun: true, options: { run: { type: "string" }, json: { type: "boolean", default: false } } }));
+await runAgentTool(() => {
+  const cli = parsed(() => toolCli({ rejectEmptyValues: true, allowPositionals: false, name: TOOL_NAME, version: SCRIPT_VERSION, noDryRun: true, options: { run: { type: "string" }, json: { type: "boolean", default: false }, follow: { type: "boolean", default: false } } }));
   if (cli.common.help) showUsage();
   const ctx = agentContext(import.meta.url);
   const run = text(cli, "run");
-  const records = run === "" ? listAllRecords(ctx.agents) : listRecords(ctx.agents, run);
-  // One damaged report must not hide the other workers: leave it out and say so.
-  const damaged = new Map<string, Map<number, string>>();
-  const read = (agents: string, of: string, worker: string, after: number): Report[] =>
-    reportNumbers(agents, of, worker)
-      .filter((n) => n > after)
-      .flatMap((n) => {
-        try {
-          return [readReport(agents, of, worker, n)];
-        } catch (e) {
-          const key = `${of}/${worker}`;
-          damaged.set(key, (damaged.get(key) ?? new Map<number, string>()).set(n, `report ${n} cannot be read: ${errorMessage(e)}`));
-          return [];
-        }
-      });
-  const views = workerViews(ctx.agents, records, read);
-
-  const versions = new Map<string, string>();
-  const currentVersion = (name: string): string => {
-    if (!versions.has(name)) {
-      try {
-        versions.set(name, adapterFor(name).version());
-      } catch {
-        versions.set(name, "");
-      }
-    }
-    return versions.get(name)!;
-  };
-  const now = Date.now();
-  const rows = views.map((v) => ({ v, open: openReports(ctx.agents, v.record, read), last: read(ctx.agents, v.record.run, v.record.worker, v.lastReport - 1)[0]?.state ?? "" })).map(({ v, open, last }) => ({
-    run: v.record.run,
-    worker: v.record.worker,
-    ticket: v.record.ticket,
-    skill: v.record.skill,
-    kind: `${v.record.attended ? "attended" : "unattended"}, ${v.record.changesCode ? "code" : "documents"}`,
-    state: v.record.ended ? "ended" : v.live.state,
-    detail: v.record.ended ? "" : v.live.detail,
-    reports_new: v.unhandled.length,
-    reports_total: v.lastReport,
-    reports_open: open,
-    last_report_state: last,
-    held_since: v.record.heldSince,
-    released: v.record.released,
-    session_id: v.record.sessionId,
-    name: v.record.name,
-    notes: [...notes(v, open, last, currentVersion, now), ...(damaged.get(`${v.record.run}/${v.record.worker}`)?.values() ?? [])],
-  }));
+  const look = (): WorkerRow[] => workerRows(ctx.agents, run === "" ? listAllRecords(ctx.agents) : listRecords(ctx.agents, run), Date.now());
+  if (cli.values["follow"] === true) {
+    if (cli.values["json"] === true) throw new AgentUsageError("--follow and --json do not go together");
+    refuseAgentCaller(ctx.agents, "an orchestrating session waits with agent-wait");
+    return follow(look);
+  }
+  const rows = look();
 
   if (cli.values["json"] === true) {
     console.log(JSON.stringify({ runs: run === "" ? listRuns(ctx.agents) : [run], workers: rows }, null, 2));
@@ -126,5 +116,7 @@ runAgentTool(() => {
   const table = [["RUN", "WORKER", "TICKET", "SKILL", "KIND", "STATE", "REPORTS", "NOTES"], ...rows.map((r) => [r.run, r.worker, r.ticket, r.skill, r.kind, r.state, `${r.reports_new}/${r.reports_total}`, r.notes.join("; ")])];
   const widths = table[0]!.map((_, c) => Math.max(...table.map((row) => row[c]!.length)));
   for (const row of table) console.log(row.map((cell, c) => (c === row.length - 1 ? cell : cell.padEnd(widths[c]!))).join("  ").trimEnd());
+  const models = modelLines(rows);
+  if (models.length > 0) console.log(`\nMODELS\n${models.map((m) => `  ${m}`).join("\n")}`);
   return 0;
 });

@@ -5,13 +5,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { activeSessions, checkLaunch, openTickets, uncommittedFiles, warningToken, type LaunchFacts, type LaunchRequest } from "../../lib/domain/agents/launch-checks.ts";
-import type { WorkerRecord } from "../../lib/domain/agents/records.ts";
+import { NO_LATER_FIELDS, type WorkerRecord } from "../../lib/domain/agents/records.ts";
 
 function rec(over: Partial<WorkerRecord> = {}): WorkerRecord {
   return {
     run: "run-a", worker: "w1", orchestrator: "o", ticket: "acme/app#1", skill: "devenv-plan", attended: true, changesCode: false,
     repo: "/repos/app", cli: "claude", cliVersion: "1", model: "", effort: "", sessionId: "s-1", name: "n", startedAt: "t",
-    ended: false, released: false, handledReports: 0, reportsAtSend: 0, shownReports: 0, shownSilence: "", handledSilence: "", heldSince: "", ...over,
+    ended: false, released: false, handledReports: 0, reportsAtSend: 0, shownReports: 0, shownSilence: "", handledSilence: "", heldSince: "", ...NO_LATER_FIELDS, ...over,
   };
 }
 const req = (over: Partial<LaunchRequest> = {}): LaunchRequest => ({

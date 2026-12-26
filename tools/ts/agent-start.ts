@@ -13,11 +13,11 @@ import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { adapterFor, AgentCliError } from "../lib/domain/agents/adapter.ts";
 import { checkRecordedApproval, delegateScope, type ApprovalCheck } from "../lib/domain/agents/approval.ts";
 import { headerField } from "../lib/domain/artifacts.ts";
-import { buildBrief, ticketSlug } from "../lib/domain/agents/brief.ts";
+import { buildBrief, relayedNote, ticketSlug } from "../lib/domain/agents/brief.ts";
 import { activeSessions, checkLaunch, DELEGATE_SKILL, uncommittedFiles, warningToken } from "../lib/domain/agents/launch-checks.ts";
-import { assertAgentName, canonicalRepo, listAllRecords, normalizeTicket, removeRecord, updateRecord, withAgentsLock, writeRecord, type WorkerRecord } from "../lib/domain/agents/records.ts";
+import { NO_LATER_FIELDS, assertAgentName, canonicalRepo, listAllRecords, normalizeTicket, removeRecord, updateRecord, withAgentsLock, writeRecord, type WorkerRecord } from "../lib/domain/agents/records.ts";
 import { AGENT_CLIS, readAgentSettings } from "../lib/domain/agents/settings.ts";
-import { agentContext, AgentUsageError, EXIT_REFUSED, need, parsed, runAgentTool, stopIfEnded, text } from "../lib/domain/agents/tool-support.ts";
+import { agentContext, AgentUsageError, EXIT_REFUSED, many, need, notesFor, parsed, runAgentTool, stopIfEnded, text } from "../lib/domain/agents/tool-support.ts";
 import { workerEnv } from "../lib/domain/agents/worker-env.ts";
 import { parseWorkerKinds, workerKindFor } from "../lib/domain/agents/worker-kinds.ts";
 
@@ -28,6 +28,8 @@ const TOOL_NAME = "agent-start";
 
 function showUsage(): never {
   console.log(`Usage: ${TOOL_NAME} --run RUN --ticket TICKET --skill SKILL --repo DIR --commission TEXT [OPTIONS]
+
+For: the orchestrating session. You can run it as well.
 
 Start one worker: a background session of a coding CLI that works on one
 ticket with one skill. The tool first checks whether the worker may start,
@@ -64,6 +66,10 @@ Options:
     --kind KIND                 attended | unattended, when the user chose another than the
                                 registry's "Worker kinds" table has for the skill
     --changes WHAT              documents | code, likewise. devenv-delegate keeps its kind
+    --run-sheet REF             URL or file of the run-sheet, for the brief: it tells the
+                                worker about the run's other tickets
+    --note WORKER:REPORT[:N]    What another worker of the run reported for this ticket;
+                                N picks one note of the report. Repeatable
     --orchestrator NAME         Name of the orchestrating session, for the brief
     --cli NAME                  ${AGENT_CLIS.join(" | ")} (default: personal settings)
     --model NAME                Model for the worker (default: personal settings, else the CLI's own)
@@ -105,7 +111,7 @@ function defaultWorker(skill: string, ticket: string, taken: Set<string>): strin
   }
 }
 
-runAgentTool(() => {
+await runAgentTool(() => {
   const cli = parsed(() => toolCli({
     rejectEmptyValues: true,
     allowPositionals: false,
@@ -121,6 +127,8 @@ runAgentTool(() => {
       plan: { type: "string" },
       kind: { type: "string" },
       changes: { type: "string" },
+      "run-sheet": { type: "string" },
+      note: { type: "string", multiple: true },
       orchestrator: { type: "string" },
       cli: { type: "string" },
       model: { type: "string" },
@@ -161,6 +169,7 @@ runAgentTool(() => {
     attended: kindArg === "" ? listed.attended : kindArg === "attended",
     changesCode: changesArg === "" ? listed.changesCode : changesArg === "code",
   };
+  const notes = notesFor(ctx.agents, run, ticket, many(cli, "note")).map(({ from, note }) => relayedNote(from, note));
   const settings = readAgentSettings(ctx.root);
   const cliName = text(cli, "cli") || settings.cli;
   if (!(AGENT_CLIS as readonly string[]).includes(cliName)) throw new AgentUsageError(`--cli must be one of ${AGENT_CLIS.join(", ")}`);
@@ -246,6 +255,8 @@ runAgentTool(() => {
       attended: kind.attended,
       changesCode: kind.changesCode,
       commission,
+      ...(text(cli, "run-sheet") === "" ? {} : { runSheet: text(cli, "run-sheet") }),
+      notes,
       ...(approval?.ok ? { agenda: { planFile, line: approval.agenda, fingerprint: approval.fingerprint } } : {}),
     });
     const record: WorkerRecord = {
@@ -272,6 +283,8 @@ runAgentTool(() => {
       shownSilence: "",
       handledSilence: "",
       heldSince: "",
+      ...NO_LATER_FIELDS,
+      plan: planFile,
     };
     if (!cli.common.dryRun) {
       // The brief's command for temporary notes needs the folder. Without it there is no start, so nothing goes on record before.

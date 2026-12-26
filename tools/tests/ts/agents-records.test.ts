@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  NO_LATER_FIELDS,
   AgentRecordError,
   agentsDir,
   canonicalRepo,
@@ -22,12 +23,12 @@ import {
 import {
   AgentReportError,
   formatReport,
-  parseQuestion,
+  parseNote, parseQuestion,
   parseReport,
   readReportsAfter,
   validateReport,
   writeReport,
-  type ReportInput,
+  type ReportInput, type ReportQuestion,
 } from "../../lib/domain/agents/reports.ts";
 import { AgentSettingsError, DEFAULT_AGENT_SETTINGS, parseAgentSettings, readAgentSettings, settingsPath } from "../../lib/domain/agents/settings.ts";
 
@@ -64,11 +65,21 @@ function record(over: Partial<WorkerRecord> = {}): WorkerRecord {
     shownSilence: "",
     handledSilence: "",
     heldSince: "",
+    ...NO_LATER_FIELDS,
     ...over,
   };
 }
 
 describe("worker records", () => {
+  it("reads a record from before a field was added", () => {
+    writeRecord(dir, record({ plan: "/p.md" }));
+    const before = Object.fromEntries(Object.entries(record()).filter(([k]) => !(k in NO_LATER_FIELDS)));
+    writeFileSync(recordPath(dir, "run-a", "w1"), JSON.stringify(before));
+    expect(readRecord(dir, "run-a", "w1")).toEqual(record());
+    writeFileSync(recordPath(dir, "run-a", "w1"), JSON.stringify({ ...before, plan: 1 }));
+    expect(() => readRecord(dir, "run-a", "w1")).toThrow(/"plan"/);
+  });
+
   it("uses DEVENV_AGENTS_DIR when set, else .runtime/agents under the root", () => {
     expect(agentsDir("/root", {})).toBe("/root/.runtime/agents");
     expect(agentsDir("/root", { DEVENV_AGENTS_DIR: "/elsewhere" })).toBe("/elsewhere");
@@ -171,13 +182,25 @@ describe("worker records", () => {
   });
 });
 
-const input = (over: Partial<ReportInput> = {}): ReportInput => ({ state: "handback", questions: [], decisions: [], result: "", where: [], notChecked: [], ...over });
+const input = (over: Partial<ReportInput> = {}): ReportInput => ({ state: "handback", questions: [], decisions: [], result: "", where: [], notChecked: [], notes: [], ...over });
 
 describe("worker reports", () => {
   it("reads question kinds and rejects anything else", () => {
     expect(parseQuestion("quick: which port?")).toEqual({ kind: "quick", text: "which port?" });
     expect(parseQuestion("discuss: the data\n  model")).toEqual({ kind: "discuss", text: "the data model" });
     expect(typeof parseQuestion("which port?")).toBe("string");
+  });
+
+  it("keeps an approval on one line, whatever line breaks its text has", () => {
+    const q = parseQuestion("approve: the\u2028plan\rand\u2029more | /r/a.md") as ReportQuestion;
+    const text = formatReport({ ...input({ questions: [{ ...q, fingerprint: "sha256-1" }] }), worker: "w", number: 1, at: "t" });
+    expect(parseReport(text, 1, "x").questions).toEqual([{ kind: "approve", text: "the plan and more", file: "/r/a.md", fingerprint: "sha256-1" }]);
+  });
+
+  it("reads a note whose words hold bars, and rejects one without its three parts", () => {
+    expect(parseNote("user: acme/app#7 | use a | b, not c | the API\n  changes")).toEqual({ source: "user", ticket: "acme/app#7", text: "use a | b, not c", effect: "the API changes" });
+    expect(parseNote("finding: acme/app#7 | x | y")).toMatchObject({ source: "finding" });
+    for (const bad of ["acme/app#7 | x | y", "user: acme/app#7 | x", "user: acme/app#7 | | y"]) expect(typeof parseNote(bad)).toBe("string");
   });
 
   it("requires what each state needs", () => {

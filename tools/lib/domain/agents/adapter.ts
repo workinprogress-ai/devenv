@@ -22,15 +22,24 @@ export interface LiveWorker {
   detail: string;
   /** A process exists for the session. */
   hasProcess: boolean;
+  /** Another agent-* tool is changing the worker at this moment, so nothing can be concluded from how it looks. */
+  claimed?: true;
 }
 
-export interface StartRequest {
+export interface ModelInUse {
+  model: string;
+  /** Empty when the CLI did not record one. */
+  effort: string;
+  /** Time of that answer (ms since epoch). */
+  at: number;
+}
+
+/** Everything a session is started with, except its first message. */
+export interface SessionOptions {
   /** Display name of the session. */
   name: string;
   /** Folder the worker works in. */
   cwd: string;
-  /** The first message: the launch brief. */
-  prompt: string;
   /** Empty = the CLI's default. */
   model: string;
   /** Empty = no effort is passed. */
@@ -41,6 +50,11 @@ export interface StartRequest {
   launchEnv: NodeJS.ProcessEnv;
   /** Variables the CLI sets inside the worker. */
   settingsEnv: Record<string, string>;
+}
+
+export interface StartRequest extends SessionOptions {
+  /** The message that starts the turn; for a new worker the launch brief. */
+  prompt: string;
 }
 
 export class AgentCliError extends Error {
@@ -72,12 +86,35 @@ export interface AgentAdapter {
    * checked that the worker is neither working nor with the user.
    */
   send(sessionId: string, cwd: string, message: string, launchEnv: NodeJS.ProcessEnv): void;
+  /**
+   * Give the worker its next message and another model with it. The CLI may need a
+   * new session for that; the returned ID is the one to use from now on, and the old
+   * session is ended. The caller has checked that the worker is neither
+   * working nor with the user. When it fails, the old session can still be continued.
+   */
+  changeModel(sessionId: string, request: StartRequest): { sessionId: string };
+  /** Take a session that was replaced off the CLI's list; its conversation stays on disk. A failure does not matter. */
+  forget(sessionId: string): void;
   /** End the worker's process; the session stays and can be continued. */
   stop(sessionId: string): void;
-  /** How the user opens the session, one way per line. */
-  openHint(worker: { sessionId: string; name: string; repo: string }): string[];
+  /** Open the session in this terminal, without stopping the worker, until the user leaves it. Returns the CLI's exit status. */
+  attach(sessionId: string, cwd: string): number;
+  /** How the user leaves a session that attach has opened, for the tool to say beforehand. */
+  readonly leaveHint: string;
+  /** How the user opens the session after the worker was stopped, one way per line. `env` is what the worker's tools need there. */
+  openHint(worker: { sessionId: string; name: string; repo: string }, env: Record<string, string>): string[];
+  /** The same for a VS Code window that is open on the repo. */
+  vscodeHint(worker: { sessionId: string; name: string }): string[];
+  /** The folders of the list in which the CLI starts no worker, because the user has not trusted them yet. */
+  untrusted(folders: string[]): string[];
+  /** Record the user's trust for folders, keeping everything else in the CLI's settings. */
+  trust(folders: string[]): void;
   /** Time of the last entry in the worker's log (ms since epoch), or null when there is no log. */
   lastActivity(sessionId: string, cwd: string): number | null;
+  /** Time of the last message that the user typed into the session themselves (ms since epoch), or null when there is none. */
+  lastUserMessage(sessionId: string, cwd: string): number | null;
+  /** The model and effort of the worker's last answer, or null when it has not answered yet. */
+  modelInUse(sessionId: string, cwd: string): ModelInUse | null;
 }
 
 export function adapterFor(cli: string): AgentAdapter {

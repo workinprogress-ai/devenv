@@ -39,6 +39,12 @@ export interface ClaudeStub {
   calls(): StubCall[];
   /** Make the next start fail the way an untrusted folder does. */
   setUntrusted(on: boolean): void;
+  /** Take the background service away, as after an hour without work: `stop` fails until a session is resumed. */
+  setServiceGone(on: boolean): void;
+  /** Make continuing a session with other options fail. */
+  setCopyFails(on: boolean): void;
+  /** Make continuing a session with other options work, but print something nobody can read. With `dead`, the copy ends at once. */
+  setCopyUnreadable(on: boolean, dead?: boolean): void;
   /** Make `claude agents` fail, as during an update. */
   setListingFails(on: boolean): void;
   /** Environment entries that put the stand-in first on PATH and keep session logs inside the test folder. */
@@ -69,11 +75,56 @@ if (args[0] === "agents") {
 }
 if (args[0] === "stop") {
   const s = find(args[1]);
+  if (state.serviceGone) { console.error("No session matching '" + args[1] + "'. Run 'claude agents' to list running sessions."); process.exit(1); }
   if (!s) { console.error("no session " + args[1]); process.exit(1); }
   delete s.pid; delete s.status; delete s.waitingFor;
   s.state = s.state === "done" ? "done" : "stopped";
   save();
   console.log("stopped " + s.id);
+  process.exit(0);
+}
+if (args[0] === "attach") {
+  // Stays open like the real one, until its input ends or it is ended.
+  if (!find(args[1])) { console.error("No session matching '" + args[1] + "'."); process.exit(1); }
+  process.stdin.on("end", () => process.exit(0));
+  if (process.stdin.isTTY) process.stdin.setRawMode(true);
+  console.log("attached " + args[1]);
+  process.stdin.on("data", (d) => {
+    // "a": the user types an answer, which is all that reaches the log. Ctrl+Z leaves; "x" fails.
+    const s = find(args[1]);
+    if (String(d).includes("a")) {
+      const log = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", s.cwd.replace(/[^A-Za-z0-9]/g, "-"), s.sessionId + ".jsonl");
+      fs.mkdirSync(path.dirname(log), { recursive: true });
+      fs.appendFileSync(log, JSON.stringify({ type: "user", timestamp: new Date().toISOString(), message: { role: "user", content: "my answer" } }) + "\n");
+      console.log("typed");
+    }
+    if (String(d).includes("x")) process.exit(7);
+    if (String(d).includes("\x1a")) process.exit(0);
+  });
+  setTimeout(() => process.exit(9), 60000);
+  return;
+}
+if (args[0] === "rm") {
+  if (!find(args[1])) { console.error("No session matching '" + args[1] + "'."); process.exit(1); }
+  state.sessions = state.sessions.filter((s) => s !== find(args[1]));
+  save();
+  process.exit(0);
+}
+if (args.includes("--bg") && args.includes("--resume") && args.includes("--name")) {
+  // Options with a resume: a copy with the conversation, under a new ID.
+  const s = find(args[args.indexOf("--resume") + 1]);
+  if (!s) { console.error("No conversation found"); process.exit(1); }
+  if (state.copyFails) { console.error("model not available"); process.exit(1); }
+  const sep = args.indexOf("--");
+  if (sep === -1) { console.error("claude stub: a copy without a message is not saved"); process.exit(64); }
+  const id = newId();
+  const name = args[args.indexOf("--name") + 1];
+  state.sessions.push({ id, sessionId: id + "-0000-4000-8000-000000000000", name, cwd: process.cwd(), kind: "background", startedAt: Date.now(), pid: 1000 + state.counter, status: "busy", state: "working", launchArgs: args.slice(0, sep), messages: [...s.messages, args[sep + 1]] });
+  save();
+  if (state.copyDead) { const c = state.sessions.at(-1); delete c.pid; delete c.status; c.state = "stopped"; save(); }
+  if (state.copyUnreadable) { console.log("ok"); process.exit(0); }
+  console.log("note: background session " + s.id + " keeps its own saved options, so the flags you passed started a copy as " + id + ".");
+  console.log("backgrounded · " + id + " · " + name + "\n" + hints(id));
   process.exit(0);
 }
 if (args.includes("--bg")) {
@@ -93,6 +144,7 @@ if (args.includes("--bg")) {
       console.log("backgrounded · " + id + "\n" + hints(id));
       process.exit(0);
     }
+    state.serviceGone = false;
     s.pid = 1000 + (state.counter += 1); s.status = "busy"; s.state = "working";
     s.messages.push(prompt);
     save();
@@ -122,6 +174,8 @@ export function installClaudeStub(dir: string): ClaudeStub {
   const write = (s: unknown): void => writeFileSync(stateFile, JSON.stringify(s, null, 2));
   write({ counter: 0, untrusted: false, sessions: [] });
   writeFileSync(join(binDir, "claude"), SCRIPT, { mode: 0o755 });
+  // Never the real command: it would open windows on the developer's screen.
+  writeFileSync(join(binDir, "code"), '#!/bin/sh\n[ -e "$0.missing" ] && exit 127\necho "$@" >> "$0.calls"\n', { mode: 0o755 });
   return {
     binDir,
     sessions: () => read().sessions,
@@ -140,6 +194,15 @@ export function installClaudeStub(dir: string): ClaudeStub {
     calls: () => (existsSync(callsFile) ? readFileSync(callsFile, "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as StubCall) : []),
     setUntrusted(on) {
       write({ ...read(), untrusted: on });
+    },
+    setServiceGone(on) {
+      write({ ...read(), serviceGone: on });
+    },
+    setCopyFails(on) {
+      write({ ...read(), copyFails: on });
+    },
+    setCopyUnreadable(on, dead = false) {
+      write({ ...read(), copyUnreadable: on, copyDead: dead });
     },
     setListingFails(on) {
       write({ ...read(), listingFails: on });

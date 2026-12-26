@@ -6,11 +6,13 @@
 // Requirements: Node >= 23.6 (native type-stripping execution)
 
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
+import { errorMessage } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { adapterFor } from "../lib/domain/agents/adapter.ts";
-import { listAllRecords, listRecords, normalizeTicket, releaseTicket, withAgentsLock } from "../lib/domain/agents/records.ts";
+import { claimedBy } from "../lib/domain/agents/claims.ts";
+import { listAllRecords, listRecords, normalizeTicket, releaseTicket, withAgentsLock, type WorkerRecord } from "../lib/domain/agents/records.ts";
 import { readReportsAfter } from "../lib/domain/agents/reports.ts";
-import { agentContext, AgentRefusal, AgentUsageError, EXIT_REFUSED, liveStateAfterReport, liveStateOf, markHandled, parsed, refuseWorkerCaller, requireRecord, runAgentTool, text, type ResolvedWorker } from "../lib/domain/agents/tool-support.ts";
+import { agentContext, AgentRefusal, AgentUsageError, EXIT_REFUSED, liveStateAfterReport, liveStateOf, markHandled, parsed, refuseWorkerCaller, requireRecord, runAgentTool, text, withClaim } from "../lib/domain/agents/tool-support.ts";
 
 assertNodeFloor();
 
@@ -20,11 +22,14 @@ const TOOL_NAME = "agent-stop";
 function showUsage(): never {
   console.log(`Usage: ${TOOL_NAME} --run RUN (--worker ID | --ticket TICKET | --all) [--release] [OPTIONS]
 
+For: the orchestrating session. You can run it as well.
+
 End workers for good: stop their background process and mark them as ended.
 An ended worker takes no more messages. Only workers that the run's records
 name are stopped; no other session is touched. A worker that is in the middle
-of a turn, that the user has open, or that has a question dialog open, is left
-alone without --force. One that has just reported gets up to a minute to end
+of a turn, that the user has (also one that was handed over and has not reported
+since), or that has a question dialog or permission prompt open, is left alone
+without --force. One that has just reported gets up to a minute to end
 its turn first.
 
 A ticket holds a place (against the limit, and the repo for code changes)
@@ -41,8 +46,10 @@ Options:
     --all                       All workers of the run
     --release                   Also release the ticket's place, in every run
     --force                     Also end a worker that is in the middle of a turn (what
-                                it is doing is cut off), that the user has open, or that
-                                has a question dialog open (the question is lost)
+                                it is doing is cut off), that the user has, or that has
+                                a question dialog or permission prompt open (it is lost).
+                                Also end one that its CLI fails to stop, as long as the
+                                CLI lists no process for it
 ${usageCommonFlags({ noDevenv: true })}
 
 Exit Codes:
@@ -55,7 +62,16 @@ Exit Codes:
   process.exit(0);
 }
 
-runAgentTool(() => {
+/** Looks again: only a listing that answers and shows no process counts. */
+function withoutProcess(record: WorkerRecord): boolean {
+  try {
+    return !liveStateOf(record).hasProcess;
+  } catch {
+    return false;
+  }
+}
+
+await runAgentTool(() => {
   const cli = parsed(() => toolCli({
     rejectEmptyValues: true,
     allowPositionals: false,
@@ -90,40 +106,30 @@ runAgentTool(() => {
   let failed = 0;
   let leftAlone = 0;
   const wouldEnd = new Set<string>();
-  for (const record of targets) {
-    if (record.ended) {
-      console.log(`worker ${record.worker}: already ended`);
-      continue;
-    }
-    let live: ResolvedWorker;
-    try {
-      live = force ? liveStateOf(record) : liveStateAfterReport(ctx.agents, record);
-    } catch (e) {
-      failed += 1;
-      console.error(e instanceof Error ? e.message : String(e));
-      continue;
-    }
-    if ((live.state === "with-user" || live.state === "asking") && !force) {
-      leftAlone += 1;
-      console.error(`worker ${record.worker}: left alone, ${live.state === "asking" ? "a question dialog is open and would be lost" : "the user has it open"}; --force ends it anyway`);
-      continue;
-    }
-    if (live.state === "working" && !force) {
-      leftAlone += 1;
-      console.error(`worker ${record.worker}: left alone, ${live.sessionId === "" ? "it is just being started; try again in a moment" : "it is in the middle of a turn; wait for its report, or --force cuts it off"}`);
-      continue;
+  const leave = (record: WorkerRecord, why: string): void => {
+    leftAlone += 1;
+    console.error(`worker ${record.worker}: left alone, ${why}`);
+  };
+  const end = (record: WorkerRecord): void => {
+    if (record.ended) return void console.log(`worker ${record.worker}: already ended`);
+    const live = force ? liveStateOf(record) : liveStateAfterReport(ctx.agents, record);
+    if (!force) {
+      if (live.state === "with-user") return leave(record, "the user has it open; --force ends it anyway");
+      if (record.heldSince !== "") return leave(record, "it was given to the user, who does not have it open now; when they say they are done with it, use --force");
+      if (live.state === "asking" || live.state === "permission") return leave(record, `a ${live.state === "asking" ? "question dialog" : "permission prompt"} is open and would be lost; --force ends it anyway`);
+      if (live.state === "working") return leave(record, live.sessionId === "" ? "it is just being started; try again in a moment" : "it is in the middle of a turn; wait for its report, or --force cuts it off");
     }
     if (cli.common.dryRun) {
       wouldEnd.add(record.worker);
       console.log(`would end worker ${record.worker} (${record.ticket})`);
-      continue;
+      return;
     }
     try {
       if (live.sessionId !== "") adapterFor(record.cli).stop(live.sessionId);
     } catch (e) {
-      failed += 1;
-      console.error(`worker ${record.worker}: not stopped: ${e instanceof Error ? e.message : String(e)}`);
-      continue;
+      const why = errorMessage(e);
+      if (!force || !withoutProcess(record)) throw new Error(`worker ${record.worker}: not stopped: ${why}`);
+      console.error(`worker ${record.worker}: ${record.cli} could not stop it, and lists no process for it, so it is ended anyway: ${why}`);
     }
     withAgentsLock(ctx.agents, () =>
       markHandled(ctx.agents, record, (r) => {
@@ -135,6 +141,23 @@ runAgentTool(() => {
     const unread = readReportsAfter(ctx.agents, run, record.worker, Math.max(record.handledReports, record.shownReports)).length;
     if (unread > 0) console.log(`worker ${record.worker}: ${unread} report(s) nobody has read yet; agent-wait returns them`);
     console.log(`worker ${record.worker}: ended${record.changesCode && !release ? " (its ticket keeps the repo until --release)" : ""}`);
+  };
+  for (const { worker: id } of targets) {
+    try {
+      // An earlier target can have taken a minute, so read the record again.
+      const record = requireRecord(ctx.agents, run, id);
+      // With --force the user's own session in agent-next does not protect a worker; a tool that is replacing its session does.
+      if (cli.common.dryRun || record.ended || (force && claimedBy(record) === "agent-next")) end(record);
+      else withClaim(ctx.agents, record, TOOL_NAME, end);
+    } catch (e) {
+      if (e instanceof AgentRefusal) {
+        leftAlone += 1;
+        console.error(`worker ${id}: left alone, ${e.message}`);
+      } else {
+        failed += 1;
+        console.error(errorMessage(e));
+      }
+    }
   }
   let notReleased = 0;
   if (release) {

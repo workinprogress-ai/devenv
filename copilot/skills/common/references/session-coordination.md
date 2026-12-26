@@ -111,7 +111,7 @@ Both executor skills cite this section for their foreign-writer triggers:
 
 ## Recorded approval for an orchestrated delegate run
 
-`/devenv-delegate` runs only an agenda the user approved. Normally the user approves it in the delegate session itself. An orchestrator starts delegate workers without the user in the session, so the approval is given earlier, at the end of the planning session, and recorded here.
+`/devenv-delegate` runs only an agenda the user approved. Normally the user approves it in the delegate session itself. An orchestrator starts delegate workers without the user in the session, so the approval is given earlier, at the end of the planning session, and recorded here. In an orchestrated run the user can give it in the planning session or [through the orchestrator](./worker-contract.md#approvals); the planning session records it in both cases.
 
 `/devenv-plan` writes its own section, with two lines and nothing else. An orchestrated `/devenv-delegate` run writes the same section when the user changes the agenda in its session.
 
@@ -123,14 +123,14 @@ approval: <fingerprint> (plan-parse --approval)
 ```
 
 - **The heading** is written exactly like this, with the current UTC time in this form. The two lines carry plain text without backticks. A section in another form is not an approval.
-- **`agenda:`** is the per-phase agenda in the form `/devenv-delegate` records, shown to the user in full and approved in the planning session. It covers every open phase of the plan. `sync: auto` or `sync: off` at the end says whether the run keeps the plan synced to its issue; without it, the sync is off.
+- **`agenda:`** is the per-phase agenda in the form `/devenv-delegate` records, shown to the user in full and approved by them. The one exception is an approval that the user gave a planning worker [in advance](../../devenv-plan/SKILL.md#approval-in-advance): the worker's report shows them the agenda afterwards. It covers every open phase of the plan. `sync: auto` or `sync: off` at the end says whether the run keeps the plan synced to its issue; without it, the sync is off.
 - **`approval:`** is the fingerprint that `plan-parse <plan> --approval --agenda '<line>'` prints. It covers the plan's `target_repos`, the numbers and titles of its phases, each phase's agenda entry, including what stands in parentheses, and the `sync:` segment. The planning session copies it; no model calculates it.
 
 Rules:
 
 - **Who reads it.** `agent-start` reads the last `plan — approved` section of the file, calculates the fingerprint again from the plan as it is now, and refuses to start a delegate worker when the two differ or no approval is in force. Only the last section counts: if it is incomplete or its heading is written differently, no approval is in force, whatever stands above it.
 - **Where it applies.** The worker's repo must be the plan's one target repo, and its ticket the plan's issue, in the same repo as the plan's `doc_id` names. A plan for several repos needs the user in a `/devenv-delegate` session. The delegate worker then records the agenda in its own section as usual, citing this approval.
-- **What ends it.** Another repo in `target_repos`; a phase added, removed, renamed or reordered; a different agenda entry for a phase, such as another mode, cadence or budget; another plan sync. The user then approves again: in a `/devenv-plan` session, which can do only that for a plan that exists, or in the session of the orchestrated delegate run. Ticks, notes and task edits do not end it. The user can also withdraw it: the session they tell, also the orchestrator, adds the heading `## plan — approval withdrawn 2026-01-31T15:20Z` below it.
+- **What ends it.** Another repo in `target_repos`; a phase added, removed, renamed or reordered; a different agenda entry for a phase, such as another mode, cadence or budget; another plan sync. The user then approves again: in a `/devenv-plan` session, which can do only that for a plan that exists, through the orchestrator at the request of a planning worker that has not ended, or in the session of the orchestrated delegate run. Ticks, notes and task edits do not end it. The user can also withdraw it: the session they tell, also the orchestrator, adds the heading `## plan — approval withdrawn 2026-01-31T15:20Z` below it.
 - **What it covers.** Exactly the delegate run of this plan under this agenda. It is not consent for any other skill, plan or action, and the exception to the [skill handoff protocol](./skill-handoff-protocol.md#recorded-approval-the-one-exception) is limited to it.
 - **Local and disposable.** The file never leaves the machine. If it is lost, or the run moves to another machine, the user approves again.
 - **What it does not prove.** The check shows that the approved scope is still the scope. It does not prove who wrote the line: a model could write it. It protects against mistakes, like the command guard, not against deliberate bypassing. A task rewritten inside an unchanged phase is not noticed; `/devenv-delegate`'s stop rules cover that.

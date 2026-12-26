@@ -33,7 +33,7 @@ A fact is something read from a file, tool output, or the tracker, stated with w
 
 ### Recorded approval: the one exception
 
-Consent never carries over, with one narrow exception. An agenda that the user approved at the end of a planning session, recorded with its fingerprint in the session file, lets `/devenv-orchestrate` start exactly that delegate run later without the user in the session. The form, the check and its limits are defined under [recorded approval](./session-coordination.md#recorded-approval-for-an-orchestrated-delegate-run).
+Consent never carries over, with one narrow exception. An agenda that the user approved in a planning session, or through the orchestrator at that session's request, recorded with its fingerprint in the session file, lets `/devenv-orchestrate` start exactly that delegate run later without the user in the session. The form, the check and its limits are defined under [recorded approval](./session-coordination.md#recorded-approval-for-an-orchestrated-delegate-run).
 
 - It covers one thing: `/devenv-delegate` running that plan under that agenda. `/devenv-delegate`'s own intake, stop rules and gates still run in full inside the worker.
 - `agent-start` checks it in code against the plan as it is now. Nothing is inferred: no approval on record, or a fingerprint that no longer matches, means no start.

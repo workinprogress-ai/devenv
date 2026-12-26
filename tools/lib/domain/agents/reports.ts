@@ -5,25 +5,49 @@
 //
 //   <!-- agent-report:v1 -->
 //   worker: <worker id>
-//   state: question|handback|user-present|done
+//   state: question|handback|user-present|done|note
 //   at: <ISO time>
 //   <!-- /agent-report -->
 //   ## Questions       - quick: <text> | - discuss: <text>
+//                      - approve: <what> | <file> | <fingerprint>
+//                      - approve-agenda: <agenda line> | <plan file> | <fingerprint>
 //   ## Decisions       - <text>
 //   ## Result          free text
 //   ## Where           - <path or URL>
 //   ## Not checked     - <text>
+//   ## Notes           - user: <ticket> | <words> | <effect>
+//                      - finding: <ticket> | <finding> | <effect>
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const REPORT_STATES = ["question", "handback", "user-present", "done"] as const;
+export const REPORT_STATES = ["question", "handback", "user-present", "done", "note"] as const;
 export type ReportState = (typeof REPORT_STATES)[number];
 
 export interface ReportQuestion {
-  /** quick: a short answer settles it and can be relayed. discuss: the user should open the session. */
-  kind: "quick" | "discuss";
+  /**
+   * quick: a short answer settles it and can be relayed. discuss: the user should
+   * open the session. approve: the user is asked to approve one file.
+   * approve-agenda: to approve the agenda of a plan.
+   */
+  kind: "quick" | "discuss" | "approve" | "approve-agenda";
+  /** The question; what is to be approved; or the agenda line. */
   text: string;
+  /** Approvals only: the file, and what it looked like when the worker asked. */
+  file?: string;
+  fingerprint?: string;
 }
+
+/** Something for another ticket: the user's words about it, or a finding of the worker. */
+export interface ReportNote {
+  source: "user" | "finding";
+  ticket: string;
+  /** The user's words, or what the worker found. */
+  text: string;
+  /** What it means for that ticket. */
+  effect: string;
+}
+
+export const isApproval = (q: ReportQuestion): boolean => q.kind === "approve" || q.kind === "approve-agenda";
 
 export interface ReportInput {
   state: ReportState;
@@ -32,6 +56,8 @@ export interface ReportInput {
   result: string;
   where: string[];
   notChecked: string[];
+  /** Only in a report with the state "note". */
+  notes: ReportNote[];
 }
 
 export interface Report extends ReportInput {
@@ -42,13 +68,38 @@ export interface Report extends ReportInput {
 
 export class AgentReportError extends Error {}
 
-const oneLine = (s: string): string => s.replace(/\s*\n\s*/g, " ").trim();
+// Every character that JavaScript takes for the end of a line, so that a stored line is read back whole.
+const oneLine = (s: string): string => s.replace(/\s*[\n\r\u2028\u2029]\s*/g, " ").trim();
 
-/** Parse "quick: text" / "discuss: text"; anything else is a usage error for the caller to report. */
+/** Parse a question as a worker gives it; a text is a usage error for the caller to report. */
 export function parseQuestion(raw: string): ReportQuestion | string {
-  const m = /^(quick|discuss):\s*(\S[\s\S]*)$/.exec(raw.trim());
-  if (!m) return `a question starts with "quick: " or "discuss: " (got "${raw.trim().slice(0, 40)}")`;
-  return { kind: m[1] as "quick" | "discuss", text: oneLine(m[2]!) };
+  const m = /^(quick|discuss|approve|approve-agenda):\s*(\S[\s\S]*)$/.exec(raw.trim());
+  if (!m) return `a question starts with "quick: ", "discuss: ", "approve: " or "approve-agenda: " (got "${raw.trim().slice(0, 40)}")`;
+  const kind = m[1] as ReportQuestion["kind"];
+  const text = oneLine(m[2]!);
+  if (kind === "quick" || kind === "discuss") return { kind, text };
+  // An agenda line has bars of its own, so the file is what follows the last one.
+  const at = text.lastIndexOf(" | ");
+  if (at < 1 || text.slice(at + 3).trim() === "") return `"${kind}: " takes ${kind === "approve" ? "WHAT | FILE" : "AGENDA LINE | PLAN FILE"}`;
+  return { kind, text: text.slice(0, at).trim(), file: text.slice(at + 3).trim() };
+}
+
+/** Parse a note as a worker gives it; a text is a usage error for the caller to report. */
+export function parseNote(raw: string): ReportNote | string {
+  // The words can hold bars of their own, so the ticket ends at the first one and the effect starts at the last.
+  const m = /^(user|finding):\s*(\S.*?)\s+\|\s+(\S.*?)\s+\|\s+((?:(?!\s\|\s).)+)$/.exec(oneLine(raw));
+  if (!m) return `a note is "user: TICKET | THE USER'S WORDS | EFFECT" or "finding: TICKET | WHAT | EFFECT" (got "${raw.trim().slice(0, 40)}")`;
+  return { source: m[1] as ReportNote["source"], ticket: m[2]!, text: m[3]!, effect: m[4]! };
+}
+
+/** A question as it stands in a report file. */
+export const formatQuestion = (q: ReportQuestion): string => `${q.kind}: ${[q.text, ...(isApproval(q) ? [q.file, q.fingerprint] : [])].join(" | ")}`;
+
+function parseStoredQuestion(raw: string): ReportQuestion | string {
+  const m = /^(approve(?:-agenda)?: .*) \| (\S+)$/.exec(raw);
+  const q = parseQuestion(m ? m[1]! : raw);
+  if (typeof q === "string" || !isApproval(q)) return q;
+  return m ? { ...q, fingerprint: m[2]! } : `an approval without a fingerprint: ${raw}`;
 }
 
 /** What a report must contain for its state; returns the problems, empty when it is acceptable. */
@@ -56,7 +107,11 @@ export function validateReport(input: ReportInput): string[] {
   const problems: string[] = [];
   if (!(REPORT_STATES as readonly string[]).includes(input.state)) problems.push(`state "${input.state}" is not one of ${REPORT_STATES.join(", ")}`);
   if (input.state === "question" && input.questions.length === 0) problems.push('a "question" report needs at least one --question');
+  if (input.state === "note" && input.notes.length === 0) problems.push('a "note" report needs at least one --note');
+  if (input.state !== "note" && input.notes.length > 0) problems.push('--note belongs into a report of its own with --state note');
+  if (input.state === "note" && (input.result.trim() !== "" || [input.questions, input.decisions, input.where, input.notChecked].some((l) => l.length > 0))) problems.push('a "note" report carries only --note; report the rest with another state');
   if (input.state === "done" && input.result.trim() === "") problems.push('a "done" report needs --result');
+  if (input.questions.some((q) => q.kind === "approve-agenda") && input.result.trim() === "") problems.push('a request to approve an agenda needs the full agenda table in --result');
   if (input.state === "done" && input.questions.length > 0) problems.push('a "done" report cannot carry questions; report "question" or "handback" instead');
   return problems;
 }
@@ -77,7 +132,7 @@ export function formatReport(r: Report): string {
     "",
     "## Questions",
     "",
-    list(r.questions.map((q) => `${q.kind}: ${q.text}`)),
+    list(r.questions.map(formatQuestion)),
     "## Decisions",
     "",
     list(r.decisions),
@@ -90,6 +145,7 @@ export function formatReport(r: Report): string {
     "## Not checked",
     "",
     list(r.notChecked),
+    ...(r.notes.length === 0 ? [] : ["## Notes", "", list(r.notes.map((n) => `${n.source}: ${n.ticket} | ${n.text} | ${n.effect}`))]),
   ].join("\n");
 }
 
@@ -124,7 +180,7 @@ export function parseReport(text: string, number: number, source: string): Repor
       .map((l) => l.slice(2).trim())
       .filter((l) => l !== "none");
   const questions: ReportQuestion[] = items("Questions").map((raw) => {
-    const q = parseQuestion(raw);
+    const q = parseStoredQuestion(raw);
     if (typeof q === "string") throw new AgentReportError(`${source}: ${q}`);
     return q;
   });
@@ -139,6 +195,11 @@ export function parseReport(text: string, number: number, source: string): Repor
     result: result === "none" ? "" : unescapeText(result),
     where: items("Where"),
     notChecked: items("Not checked"),
+    notes: items("Notes").map((raw) => {
+      const n = parseNote(raw);
+      if (typeof n === "string") throw new AgentReportError(`${source}: ${n}`);
+      return n;
+    }),
   };
 }
 
@@ -166,6 +227,18 @@ export function readReportsAfter(agents: string, run: string, worker: string, af
   return reportNumbers(agents, run, worker)
     .filter((n) => n > after)
     .map((n) => readReport(agents, run, worker, n));
+}
+
+/** Number of the last report that says where the worker stands; 0 when it has none. A note does not: the worker goes on after it. */
+export function lastTurnReport(agents: string, run: string, worker: string): number {
+  const isNote = (n: number): boolean => {
+    try {
+      return readReport(agents, run, worker, n).state === "note";
+    } catch {
+      return false; // a damaged report is reported elsewhere
+    }
+  };
+  return reportNumbers(agents, run, worker).findLast((n) => !isNote(n)) ?? 0;
 }
 
 /** Write the next report of a worker. The finished file is linked to its number, so readers never see half a report and two writers never share a number. */

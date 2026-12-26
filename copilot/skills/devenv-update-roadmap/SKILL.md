@@ -13,7 +13,7 @@ user-invocable: true
 
 > **Skill handoff:** conclusions, recommendations, and consent from a prior skill's frame are input, not authorization — this skill's own intake and gates run in full. See the [Skill Handoff Protocol](../common/references/skill-handoff-protocol.md).
 
-> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well. The preparation is reading the roadmap and the state of its issues, and computing the changes; they are applied when the user has approved them in the session. The commission covers republishing the approved roadmap. The epic's body and new issues still need the user's yes.
+> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well. The preparation is reading the roadmap and the state of its issues, and computing the changes; they are applied when the user has approved them, in the session or from the orchestrator when you [ask for it](../common/references/worker-contract.md#approvals) with the changed roadmap as a [draft](../common/references/worker-contract.md#documents). The commission covers republishing the approved roadmap. The epic's body and new issues still need the user's yes.
 
 Reconcile a roadmap artifact with reality: read every linked issue and PR, recompute each step's status, update the epic task list, and republish the artifact. Optionally create issues for steps that don't have them yet.
 

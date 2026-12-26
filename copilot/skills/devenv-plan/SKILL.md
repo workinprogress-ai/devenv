@@ -13,7 +13,7 @@ user-invocable: true
 
 > **Skill handoff:** conclusions, recommendations, and consent from a prior skill's frame are input, not authorization — this skill's own intake and gates run in full. See the [Skill Handoff Protocol](../common/references/skill-handoff-protocol.md).
 
-> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well. The preparation is steps 1 to 3 and the first interview questions; the interview, the outline and every approval happen when the user is in the session. The commission covers posting the approved plan to its ticket (step 9), so do not ask for that again; the lint gate still applies. Make the offer of step 11 before you report `done`, even when the user seems finished: without a recorded approval the orchestrator cannot start the plan. Put the outcome (approved, declined, or not asked and why) in the report's result. Do not offer to delete the local file: the delegate run needs it.
+> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well. The preparation is steps 1 to 3, a draft with the first interview questions in it, and the report; the interview happens when the user is in the session. Save the outline, and later the plan, as a [draft](../common/references/worker-contract.md#documents) before you ask about it. The user approves the outline, the plan and the agenda in the session, or from the orchestrator when you [ask for it](../common/references/worker-contract.md#approvals). The commission covers posting the approved plan to its ticket (step 9), so do not ask for that again; the lint gate still applies. A code plan takes the run's [standard answers](#4-interview-the-user) instead of asking for them. Make the offer of step 11 before you report `done`, even when the user seems finished: without a recorded approval the orchestrator cannot start the plan. In an orchestrated run it has [other choices](#choices-in-an-orchestrated-run). If the user is not in the session then, ask with `approve-agenda` and the table in the report. The user can also [approve in advance](#approval-in-advance). Put the outcome (approved, declined, or not asked and why) in the report's result. Do not offer to delete the local file: the delegate run needs it.
 
 Produce a phased, committable plan that gives a human or another AI enough context to execute a user story or task collaboratively. The plan is human-first: goals and orientation first, phase guidance second, detailed task tracking third.
 
@@ -137,6 +137,8 @@ Present the final confirmation question via the shared [direct query style](../_
 **Green-policy question (code plans — always asked, phase-green recommended).** Still in the same interview: *"Green policy: every phase ends green and PR-ready — or milestone-green, where named checkpoint phases end green and intermediate phases may carry declared red work (TDD reds and contract tests that close in a later phase)? Reviews/PRs then concentrate at milestone phases."* Phase-green is the default and correct for most work; offer milestone-green when the work genuinely spans phases with contract-first or TDD-across-boundary shape. The answer stamps the `**Verification**` line as `code (phase-green)` or `code (milestone-green)` (with milestone phases named).
 
 **Commit-alignment question (code plans — always asked; `commit-aligned` default).** Still in the same interview, right after green policy: *"Commit alignment: declare commit points — tasks that close intended commit units carry a `commit:` bullet, and task composition concentrates related changes into individually mergeable units? — or commit-free, leaving granularity to `/devenv-commit`'s judgment on the finished diff?"* `commit-aligned` is the default: individually mergeable is already required under rebase merges ([Commit Conventions](../../../docs/Commit-Conventions.md)), so declaring points surfaces an existing obligation earlier, at planning time where unit boundaries are best known. Offer `commit-free` when the user prefers post-hoc granularity judgment. Non-code plans may declare either — offer the question only when the objective is naturally chunked (a doc set landing in stages, runbook phases). The answer stamps the header's `commit_alignment:` field as `commit-aligned` or `commit-free`; under `commit-aligned`, draft tasks so each declared unit compiles and passes its gates standalone (see [task-format.md](./references/task-format.md) § `commit:` bullet and [phase-rules.md](./references/phase-rules.md) § Commit points and green policy).
+
+**Standard answers in an orchestrated run (code plans).** A plan worker does not ask the green-policy question, the commit-alignment question or the [review offer](#4c-plan-encoded-review-offer-code-plans--always-offered). It takes the run's planning standard: **phase-green, `commit-aligned`, and an AI-autonomous Review phase immediately before Cleanup & docs**, unless its commission names something else. It asks one of them only when this plan needs another answer, for example contract tests that close in a later phase, or a plan large enough for interim reviews, and then says why. The outline names the three choices in one line, and the user approves or changes them there.
 
 Do **not** propose Phase 1 as "add failing tests for new behaviour" or any equivalent wording when the plan is phase-green — a phase proposal is invalid unless each phase is independently committable — its declared verification gates pass and the phase has a clear standalone deliverable (for code plans: tests pass, coverage does not regress). Under `milestone-green`, intermediate phases may describe declared-red deliverables per the plan's red-test register (see phase-rules.md, Code regimes).
 
@@ -457,10 +459,35 @@ A delegate run needs an agenda the user approved. `/devenv-delegate` asks for it
 
 On yes:
 
-1. Build the agenda per `/devenv-delegate`'s [agenda construction rules](../devenv-delegate/SKILL.md#6-confirm-and-start) and show the full table: phase, the plan's recommendation, mode, what happens at the boundary, and whether the plan stays synced to its issue. The user changes or approves it; an agenda that was not shown is not approved.
+1. Build the agenda per `/devenv-delegate`'s [agenda construction rules](../devenv-delegate/SKILL.md#6-confirm-and-start) and show the full table: phase, the plan's recommendation, mode, what happens at the boundary, and whether the plan stays synced to its issue. The user changes or approves it; an agenda that was not shown is not approved, except in an orchestrated run [in advance](#approval-in-advance).
+   In an orchestrated run, propose `unattended` for the plan's AI-autonomous Review phase: the worker then decides on each finding itself, and the user can veto every decision at the hand-back. Say in the agenda table that the review [closes after at most 4 rounds](../common/references/plan-encoded-review.md#the-round-cap-under-unattended), also when findings are still open.
 2. Look for what would stop the run while nobody is there: open `[QUESTION]`s, `decision:` tasks, `owner: User` tasks and `guard:` marks. Settle the ones that can be settled now, and name the rest with the phase where the run will stop.
-3. Put the sync answer at the end of the agenda line as `sync: auto` or `sync: off`; it is part of the approval. Get the fingerprint with `plan-parse <plan> --approval --agenda '<agenda line>'`, and write the section `## plan — approved YYYY-MM-DDTHH:MMZ` (UTC, no spaces in the time) with its two lines, without backticks, at the end of the plan's session file, exactly as described under [recorded approval](../common/references/session-coordination.md#recorded-approval-for-an-orchestrated-delegate-run). Copy the fingerprint; never work it out yourself.
+3. Put the sync answer at the end of the agenda line as `sync: auto` or `sync: off`; it is part of the approval. Get the fingerprint with `plan-parse <plan> --approval --agenda '<agenda line>'`, and write the section `## plan — approved YYYY-MM-DDTHH:MMZ` (UTC, no spaces in the time) with its two lines, without backticks, at the end of the plan's session file, exactly as described under [recorded approval](../common/references/session-coordination.md#recorded-approval-for-an-orchestrated-delegate-run). Copy the fingerprint; never work it out yourself. After a relayed approval it must be the one that the approval names; if it is not, ask again.
 4. Say what ends the approval: other target repos, a changed phase list, a changed agenda entry, or another plan sync. A plan that writes to several repos cannot run this way; say so instead of offering it.
+
+#### Choices in an orchestrated run
+
+Instead of yes / no, ask how the plan should run, as one structured question with these choices in this order:
+
+1. **The whole plan unattended.** One hand-back at the end: `1-7 unattended (4 was Pairing)`.
+2. **Unattended, with a stop after each phase recommended for Pairing**, only when there is one. Each stretch ends with such a phase: `1-4 unattended (4 was Pairing) | 5-7 unattended`.
+3. **The plan's recommendation per phase.**
+4. **Decide later.** Say what that means: no worker can start this plan without an approved agenda, so the orchestrator starts a planning worker for the approval first.
+
+Name with the question, in one line each, the phases that the plan recommends for Pairing or Supervised, with the reason, and what stops the run in any case: what you found in step 2 above, and the forced stops of `/devenv-delegate`. The answer picks the agenda; you still show its full table and have it approved, as above. It changes the agenda only, never the recommendations in the plan. If the commission names an agenda for the run, propose that one directly.
+
+#### Approval in advance
+
+When the discussion is enough, the user can say so before the plan is written, such as "write the plan, I approve it, no need to ask again", in the session or through the orchestrator. In an orchestrated run you then finish without another question: write the plan, run `plan-parse --lint`, post it to its ticket, record the agenda, and report `done`.
+
+- **It covers** the plan as discussed, and its agenda. If the user named no mode, that is the run's **Agenda**, or the whole plan unattended when there is none. This is the only case in which an agenda is recorded without being shown first.
+- **It needs clear words** that ask you to finish the plan without coming back, or that approve the plan itself before it exists. "Done", "bye" or "ok" are none. A yes to something you asked, such as the outline, covers only that, also when it says "do it, I approve", unless it also says to finish the plan without asking again; so do words that come with `[user, relayed approval]`. When in doubt, ask.
+- **It exists only in an orchestrated run**, for the plan of the worker's own ticket.
+- **Come back with a question** only when the plan goes beyond the discussion: another repo, a larger scope, a public contract that was not discussed, or an open decision that changes the result. The approval then does not cover the plan; ask for it again.
+- **It never covers** a commit, a permission, or work on another ticket.
+- **The report** has the link to the plan, each phase in one line, the agenda, the decisions you made after the approval, and what is needed before the run can start. The user can take the approval back until then.
+
+#### Later changes
 
 If the plan changes later in this session in one of those ways, ask again and write a new section. If the user takes the approval back, add the heading `## plan — approval withdrawn YYYY-MM-DDTHH:MMZ` below it.
 
@@ -563,7 +590,7 @@ Every phase in `## Phases` should include both human-facing guidance and a conde
 - Vague tasks ("Implement the feature") with no acceptance signal
 - Splitting task context into a separate catch-all section that forces readers to jump around
 - Skipping the repo-conventions scan
-- Recording an approved agenda the user was not shown in full, or did not approve in this session
+- Recording an approved agenda the user was not shown in full, or did not approve in this session or, in an orchestrated run, with a relayed approval or [in advance](#approval-in-advance)
 - Overwriting an existing `Plan-*.md` (always use a numbered suffix)
 - Auto-running `issue-update` without explicit user confirmation
 - Replacing a significant existing issue description without first preserving it in a comment titled `# Original Issue Description`

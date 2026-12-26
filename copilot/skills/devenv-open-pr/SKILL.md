@@ -17,7 +17,7 @@ Take a committable phase of work from a plan-driven workflow and open a GitHub P
 
 > **Skill handoff:** conclusions, recommendations, and consent from a prior skill's frame are input, not authorization — this skill's own intake and gates run in full. See the [Skill Handoff Protocol](../common/references/skill-handoff-protocol.md).
 
-> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well. The preparation is the pre-flight checks and the full draft of title and body. Write the draft and the open questions as text, report `handback`, and end the turn. The approval of the draft, posting a plan, and `pr-create` happen when the user is in the session; a relayed message never approves a draft.
+> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well. The preparation is the pre-flight checks and the full draft of title and body. Save title and body as one [draft](../common/references/worker-contract.md#documents), report `handback` with the open questions and a [request to approve it](../common/references/worker-contract.md#approvals), and end the turn. Post a plan and run `pr-create` only after the user has approved the draft, in the session or from the orchestrator, and with exactly that title and body.
 
 ## When to Use
 

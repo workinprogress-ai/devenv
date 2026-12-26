@@ -1,12 +1,12 @@
 // harness/agent-fixture.ts — one folder with everything an agent-* tool test
 // needs: a stand-in CLI on PATH, a run folder, and a git repo for the worker.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listRecords, type WorkerRecord } from "../../../lib/domain/agents/records.ts";
 import { installClaudeStub, type ClaudeStub } from "./agent-cli-stub.ts";
-import { runTool, type RunToolResult } from "./run-tool.ts";
+import { runTool, toolScript, type RunToolResult } from "./run-tool.ts";
 
 export interface AgentFixture {
   dir: string;
@@ -18,7 +18,20 @@ export interface AgentFixture {
   /** Start a worker for a ticket with devenv-plan (attended, documents) unless told otherwise. */
   start(ticket: string, extra?: string[], env?: Record<string, string | undefined>): RunToolResult;
   record(worker: string, run?: string): WorkerRecord;
+  /** Open a session with `claude attach`, as the user does in a terminal; ends with the returned function. */
+  attach(reference: string): Promise<() => Promise<void>>;
+  /** Run an agent-* tool as the user does: in a terminal, outside any agent session. */
+  terminal(name: string, args: string[]): Terminal;
   remove(): void;
+}
+
+export interface Terminal {
+  /** Wait until the output since the last match shows this. */
+  until(text: RegExp): Promise<void>;
+  type(keys: string): void;
+  kill(signal: NodeJS.Signals): void;
+  /** Exit code and everything that was printed, once the tool has ended. */
+  ended(): Promise<{ status: number | null; raw: string }>;
 }
 
 export const RUN = "run-a";
@@ -47,6 +60,49 @@ export function agentFixture(): AgentFixture {
       const found = listRecords(agents, run).find((r) => r.worker === worker);
       if (!found) throw new Error(`no record for ${worker}`);
       return found;
+    },
+    async attach(reference) {
+      const p = spawn("claude", ["attach", reference], { cwd: repo, env: { ...process.env, ...base }, stdio: ["pipe", "pipe", "inherit"] });
+      await new Promise((resolve, reject) => {
+        p.stdout.once("data", resolve);
+        p.once("close", (code) => reject(new Error(`attach ended with ${code}`)));
+      });
+      return () => new Promise((resolve) => {
+        p.once("close", () => resolve());
+        p.stdin.end();
+      });
+    },
+    terminal(name, args) {
+      const p = spawn("script", ["-qfec", `stty cols 100 rows 30; exec env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u DEVENV_AGENT_WORKER node ${toolScript(name)} ${args.join(" ")}`, "/dev/null"], { cwd: repo, env: { ...process.env, ...base } });
+      let raw = "";
+      let from = 0;
+      let changed: () => void = () => undefined;
+      p.stdout.setEncoding("utf8").on("data", (d: string) => { raw += d; changed(); });
+      p.stdin.on("error", () => undefined);
+      const closed = new Promise<number | null>((resolve) => p.once("close", resolve));
+      return {
+        async until(text) {
+          const deadline = Date.now() + 15_000;
+          for (;;) {
+            const m = text.exec(raw.slice(from));
+            if (m) {
+              from += m.index + m[0].length;
+              return;
+            }
+            if (Date.now() >= deadline) {
+              p.kill("SIGKILL");
+              throw new Error(`no ${text} within 15 s: ${JSON.stringify(raw.slice(from))}`);
+            }
+            let timer: NodeJS.Timeout | undefined;
+            const over = await Promise.race([closed.then(() => true), new Promise<boolean>((resolve) => { changed = () => resolve(false); timer = setTimeout(changed, deadline - Date.now()); })]);
+            clearTimeout(timer);
+            if (over && !text.test(raw.slice(from))) throw new Error(`the tool ended without ${text}: ${raw}`);
+          }
+        },
+        type: (keys) => void p.stdin.write(keys),
+        kill: (signal) => void p.kill(signal),
+        ended: async () => ({ status: await closed, raw }),
+      };
     },
     remove: () => rmSync(dir, { recursive: true, force: true }),
   };

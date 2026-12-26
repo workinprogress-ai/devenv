@@ -47,8 +47,8 @@ In this preview, only the skills that are prepared for it: `/devenv-groom`, `/de
 | --- | --- | --- |
 | Read tickets, plans, PRs and reports | Change a ticket, a label or a dependency | Do a ticket's work |
 | Start, message and stop this run's workers | Add tickets, or another kind of work | Answer or approve in the user's name |
-| Tell a worker to go on after a cut-off turn, to write its question as text, to report, or to complete a part of the commissioned result that is missing. Never to go on after a `question` or a `handback` | Confirm a warning of `agent-start` | Relay a permission, a scope change, or an approval of a commit, PR or agenda |
-| Update the run-sheet's states | Stop a worker whose ticket was removed, or use `--force`, which also cuts off a worker in the middle of a turn | Start or touch sessions that are not in the run's records |
+| Tell a worker to go on after a cut-off turn, to write its question as text, to report, or to complete a part of the commissioned result that is missing. Never to go on after a `question` or a `handback` | Confirm a warning of `agent-start` | Relay a permission, a scope change, or the approval of a commit; relay the approval of a document without the worker's request for it, or before the user has seen the document, except a plan approved [in advance](./references/running.md#relay-an-approval) |
+| Update the run-sheet's states, and pass on notes | Stop a worker whose ticket was removed, or use `--force`, which also cuts off a worker in the middle of a turn | Start or touch sessions that are not in the run's records |
 
 ## Procedure
 
@@ -74,6 +74,7 @@ For every ticket, check and show in one table. A ticket that goes through severa
 | Its dependencies are cleared | As the wave format defines it for this kind of work |
 | Its size fits | One ticket, one repo, one plan, one release |
 | The repo is on this machine | In `repos/`, or where the user says. If not, ask the user to clone it |
+| The CLI trusts the repo | `agent-trust check DIR...`, once for the repos of all tickets. If some are missing, show the user the one command it prints; it is theirs to run, in a terminal. A rebuild of the container is expected to clear the trust, so check on every run, also when you resume or take over one |
 | It is on no other active run-sheet | [How to check](./references/run-sheet.md#one-run-sheet-per-ticket) |
 
 The result is one of three:
@@ -88,6 +89,8 @@ Draft the run-sheet ([format](../common/references/run-sheet-format.md)) and sho
 
 - **Commission** in one or two sentences: what is to be done, to which tickets, and where each result goes.
 - **One row per ticket and skill**, with the wave, the kind of worker, and the CLI, model and effort. Kinds come from the [worker kinds](../devenv-help/references/skills-registry.md#worker-kinds) table; the rest from `.runtime/config/agents.json`, or the CLI's own default, shown as such.
+- **The planning standard**, when code is planned: *"phase-green, commit-aligned, AI review before cleanup"*, in one line. Plan workers use it without asking.
+- **The agenda for all plans**, only if the user wants to set one: the whole plan unattended, unattended with a stop after each phase recommended for Pairing, or each plan's own recommendation. Otherwise each plan worker offers these choices.
 - **How many run at once**, from the same file (6 if it sets none), and how many sessions will want the user's time.
 
 The user can change every cell. A chosen kind goes to `agent-start` as `--kind` and `--changes`; it never skips a launch check.
@@ -108,6 +111,10 @@ Tickets and commission can change at any time; see [Change a run](./references/r
 
 Run `agent-list --run RUN` and show, in this order: finished work that waits for a commit, workers that need the user, workers that run, tickets that wait and for what. One line each.
 
+## Answering "how do I …?"
+
+When the user asks how to do something in a run, such as open or leave a worker, comment on a draft, or change a model, read [working-with-a-run.md](./references/working-with-a-run.md) and answer from it.
+
 ## Anti-patterns
 
 - Reading a ticket, or starting a worker, before the user has answered the preview notice.
@@ -115,6 +122,9 @@ Run `agent-list --run RUN` and show, in this order: finished work that waits for
 - Answering a worker's question because the answer seems obvious from the ticket.
 - Confirming warnings of `agent-start` yourself, or reading the user's "start" as covering a warning they were not shown.
 - Calling a ticket done because the worker said so, without looking at the result.
+- Passing on "looks good" as an approval of something the user was not shown, or whose worker did not ask for it. The one exception is a plan approved in advance, in clear words.
+- Ending a run, or telling the user to run a skill, for a point that a worker of this run could take.
+- Passing on a worker's finding as if the user had said it, or keeping a note to yourself because its ticket has not started.
 - Sending a message to a worker the user is working in.
 - Looping over `agent-list` instead of waiting with `agent-wait`.
 - Starting `claude` or another CLI directly for a worker, or stopping a session that is not in the run's records.
