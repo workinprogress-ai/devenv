@@ -69,6 +69,7 @@ const TOOLS = [
   "lint-documentation",
   "lint-scripts",
   "lint-skills",
+  "markdown-plan-commit-table",
   "markdown-plan-complete-ac",
   "markdown-plan-complete-task",
   "next-id",

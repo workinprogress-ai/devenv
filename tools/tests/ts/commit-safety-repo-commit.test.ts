@@ -45,7 +45,7 @@ describe("editor gate: a terminal on stdin and stdout is required", () => {
     it(`normal lane refuses without a TTY even with GIT_EDITOR=${label}`, () => {
       harnessStageFile(h, "a.txt", "a\n");
       const before = harnessHeadCount(h);
-      const r = harnessRunTool(h, ["feat: no human"], { envEditor: noopEditors()[label] ?? "", noTty: true });
+      const r = harnessRunTool(h, ["feat: no human", "--edit"], { envEditor: noopEditors()[label] ?? "", noTty: true });
       expect(r.status).not.toBe(0);
       expect(r.out).toContain("without a terminal");
       expect(harnessHeadCount(h)).toBe(before);
@@ -56,7 +56,7 @@ describe("editor gate: a terminal on stdin and stdout is required", () => {
   it("amend lane refuses without a TTY and leaves HEAD alone", () => {
     harnessSeedCommit(h, "feat: unpushed", "u.txt");
     const head = harnessGit(h, "rev-parse", "HEAD").trim();
-    const r = harnessRunTool(h, ["--amend"], { envEditor: "ls", noTty: true });
+    const r = harnessRunTool(h, ["--amend", "--edit"], { envEditor: "ls", noTty: true });
     expect(r.status).not.toBe(0);
     expect(r.out).toContain("without a terminal");
     expect(harnessGit(h, "rev-parse", "HEAD").trim()).toBe(head);
@@ -66,7 +66,7 @@ describe("editor gate: a terminal on stdin and stdout is required", () => {
     harnessSeedCommit(h, "feat: one", "one.txt");
     harnessSeedCommit(h, "feat: two", "two.txt");
     const head = harnessGit(h, "rev-parse", "HEAD").trim();
-    const r = harnessRunTool(h, ["--reword", "HEAD~1"], { envEditor: "ls", noTty: true });
+    const r = harnessRunTool(h, ["--reword", "HEAD~1", "--edit"], { envEditor: "ls", noTty: true });
     expect(r.status).not.toBe(0);
     expect(r.out).toContain("without a terminal");
     expect(harnessGit(h, "rev-parse", "HEAD").trim()).toBe(head);
@@ -89,7 +89,7 @@ describe("reword lane", () => {
     harnessSeedCommit(h, "feat: one", "one.txt");
     harnessSeedCommit(h, "feat: two", "two.txt");
     harnessGit(h, "config", "core.editor", setSubjectEditor("feat: one REWORDED"));
-    const r = harnessRunTool(h, ["--reword", "HEAD~1"], { envEditor: ":" });
+    const r = harnessRunTool(h, ["--reword", "HEAD~1", "--edit"], { envEditor: ":" });
     expect(r.status).toBe(0);
     expect(harnessGit(h, "log", "--format=%s", "-2")).toContain("feat: one REWORDED");
   });
@@ -98,7 +98,7 @@ describe("reword lane", () => {
     harnessSeedCommit(h, "feat: one", "one.txt");
     harnessSeedCommit(h, "feat: two", "two.txt");
     harnessGit(h, "config", "core.abbrev", "12");
-    const r = harnessRunTool(h, ["--reword", "HEAD~1"], { envEditor: setSubjectEditor("feat: one LONGSHA") });
+    const r = harnessRunTool(h, ["--reword", "HEAD~1", "--edit"], { envEditor: setSubjectEditor("feat: one LONGSHA") });
     expect(r.status).toBe(0);
     expect(harnessGit(h, "log", "--format=%s", "-2")).toContain("feat: one LONGSHA");
   });
@@ -107,7 +107,7 @@ describe("reword lane", () => {
     harnessSeedCommit(h, "feat: one", "one.txt");
     harnessSeedCommit(h, "feat: two", "two.txt");
     harnessGit(h, "config", "rebase.abbreviateCommands", "true");
-    const r = harnessRunTool(h, ["--reword", "HEAD~1"], { envEditor: setSubjectEditor("feat: one ABBREV") });
+    const r = harnessRunTool(h, ["--reword", "HEAD~1", "--edit"], { envEditor: setSubjectEditor("feat: one ABBREV") });
     expect(r.status).toBe(0);
     expect(harnessGit(h, "log", "--format=%s", "-2")).toContain("feat: one ABBREV");
   });
@@ -165,7 +165,7 @@ describe("rebase.updateRefs=true must not move the backup branch", () => {
     harnessSeedCommit(h, "feat: two", "two.txt");
     const oldHead = harnessGit(h, "rev-parse", "HEAD").trim();
     const editor = script("subject-editor.sh", "#!/bin/sh\nprintf 'feat: one UPDATEREFS\\n' > \"$1\"\n");
-    const r = harnessRunTool(h, ["--reword", "HEAD~1"], { envEditor: editor });
+    const r = harnessRunTool(h, ["--reword", "HEAD~1", "--edit"], { envEditor: editor });
     expect(r.status).toBe(0);
     const backup = harnessGit(h, "branch", "--list", "backup/pre-reword-*", "--format=%(refname:short)").trim();
     expect(harnessGit(h, "rev-parse", backup).trim()).toBe(oldHead);
@@ -176,7 +176,7 @@ describe("rebase.updateRefs=true must not move the backup branch", () => {
     harnessSeedCommit(h, "feat: one", "one.txt");
     harnessSeedCommit(h, "feat: two", "two.txt");
     const oldHead = harnessGit(h, "rev-parse", "HEAD").trim();
-    const r = harnessRunTool(h, ["--reword", "HEAD~1"], { envEditor: script("keep.sh", "#!/bin/sh\nexit 0\n") });
+    const r = harnessRunTool(h, ["--reword", "HEAD~1", "--edit"], { envEditor: script("keep.sh", "#!/bin/sh\nexit 0\n") });
     expect(r.status).toBe(0);
     expect(r.out).toContain("message was left unchanged");
     expect(harnessGit(h, "rev-parse", "HEAD").trim()).toBe(oldHead);
@@ -193,7 +193,7 @@ describe("reword lane: merges and bodies", () => {
     harnessSeedCommit(h, "feat: c2", "c2.txt");
     harnessGit(h, "merge", "-q", "--no-ff", "-m", "merge side", "side");
     const head = harnessGit(h, "rev-parse", "HEAD").trim();
-    const r = harnessRunTool(h, ["--reword", c1], { envEditor: script("keep2.sh", "#!/bin/sh\nexit 0\n") });
+    const r = harnessRunTool(h, ["--reword", c1, "--edit"], { envEditor: script("keep2.sh", "#!/bin/sh\nexit 0\n") });
     expect(r.status).not.toBe(0);
     expect(r.out).toContain("merge commit");
     expect(harnessGit(h, "rev-parse", "HEAD").trim()).toBe(head);
@@ -204,7 +204,7 @@ describe("reword lane: merges and bodies", () => {
     harnessSeedCommit(h, "feat: one", "one.txt");
     harnessSeedCommit(h, "feat: two", "two.txt");
     const editor = script("body-editor.sh", "#!/bin/sh\nprintf 'feat: one\\n\\nnew body line\\n' > \"$1\"\n");
-    const r = harnessRunTool(h, ["--reword", "HEAD~1"], { envEditor: editor });
+    const r = harnessRunTool(h, ["--reword", "HEAD~1", "--edit"], { envEditor: editor });
     expect(r.status).toBe(0);
     expect(harnessGit(h, "log", "--format=%B", "-2")).toContain("new body line");
   });
@@ -234,7 +234,7 @@ describe("fold window follows the default branch", () => {
 describe("comment stripping keeps #-leading body lines", () => {
   it("commits a body line that starts with #", () => {
     harnessStageFile(h, "a.txt", "a\n");
-    const r = harnessRunTool(h, ["feat: refs an issue\n\n#42 fixes the thing\n\nbody text"]);
+    const r = harnessRunTool(h, ["feat: refs an issue\n\n#42 fixes the thing\n\nbody text", "--edit"]);
     expect(r.status).toBe(0);
     const body = harnessGit(h, "log", "-1", "--format=%B");
     expect(body).toContain("#42 fixes the thing");
@@ -244,7 +244,7 @@ describe("comment stripping keeps #-leading body lines", () => {
   it("keeps the same line in an amend", () => {
     harnessSeedCommit(h, "feat: unpushed", "u.txt");
     harnessGit(h, "commit", "-q", "--amend", "--no-verify", "-m", "feat: unpushed\n\n#7 stays");
-    const r = harnessRunTool(h, ["--amend"]);
+    const r = harnessRunTool(h, ["--amend", "--edit"]);
     expect(r.status).toBe(0);
     expect(harnessGit(h, "log", "-1", "--format=%B")).toContain("#7 stays");
   });

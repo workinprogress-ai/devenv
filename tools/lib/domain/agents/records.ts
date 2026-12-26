@@ -5,6 +5,7 @@
 // Layout:
 //   <agents dir>/<run>/workers/<worker>.json     worker record
 //   <agents dir>/<run>/reports/<worker>/NNN.md   numbered reports (reports.ts)
+//   <agents dir>/<run>/answers/<worker>/NNN.json  the user's answers from the control panel (answers.ts)
 //   <agents dir>/.lock                           serializes check-then-record
 //
 // Every write goes through a temporary file and a rename, so a reader never
@@ -34,6 +35,8 @@ export interface WorkerRecord {
   cliVersion: string;
   model: string;
   effort: string;
+  /** The level of work the model was chosen for (standard, complex); empty when none was given, or the model was changed since. */
+  level: string;
   /** The CLI's own session ID; empty while the start is under way, or when it was cut off. */
   sessionId: string;
   /** Display name of the session in the CLI. */
@@ -69,10 +72,23 @@ export interface WorkerRecord {
   nextEffort: string;
   /** The process that is changing the worker or has it open right now, see claims.ts; empty for none. */
   claim: string;
-  /** When the user last left the session that agent-next had opened for them (ISO time); empty when that never happened. */
+  /** When a tool last saw the user leave the session (ISO time); empty when that never happened. */
   leftAt: string;
+  /** The report, by number, for which agent-wait has returned that the user went on with the worker; empty for none. */
+  shownActive: string;
+  /** The one the orchestrator has handled. */
+  handledActive: string;
+  /** The highest number of the answers from the control panel that agent-wait has returned, and that the orchestrator has handled; empty for none. */
+  shownAnswers: string;
+  handledAnswers: string;
   /** What heldSince goes back to: "report" when the worker said that the user is there, empty when a tool handed it over. */
   heldBy: string;
+  /** The process of the session that the user has open, see user-session.ts; empty for none. */
+  userProcess: string;
+  /** Since when the user has the session open (ISO time); empty while they do not. */
+  userSince: string;
+  /** "vscode" when the worker was handed over for VS Code and has not come back; empty otherwise. */
+  openedIn: string;
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -126,7 +142,7 @@ const STRING_FIELDS = ["run", "worker", "orchestrator", "ticket", "skill", "repo
 const BOOLEAN_FIELDS = ["attended", "changesCode", "ended", "released"] as const;
 const COUNT_FIELDS = ["handledReports", "reportsAtSend", "shownReports"] as const;
 /** Fields that records written by an earlier version of the tools do not have, with the value that stands for that. */
-const LATER_FIELDS = { plan: "", modelSince: "", nextModel: "", nextEffort: "", claim: "", leftAt: "", heldBy: "" } as const;
+const LATER_FIELDS = { level: "", plan: "", modelSince: "", nextModel: "", nextEffort: "", claim: "", leftAt: "", shownActive: "", handledActive: "", shownAnswers: "", handledAnswers: "", heldBy: "", userProcess: "", userSince: "", openedIn: "" } as const;
 /** The later fields of a new record. */
 export const NO_LATER_FIELDS: { [K in keyof typeof LATER_FIELDS]: string } = LATER_FIELDS;
 

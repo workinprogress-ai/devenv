@@ -20,10 +20,7 @@ let READY_HASH = "";
 const GIT_ENV = (): Record<string, string> => ({
   ...process.env,
   HOME: join(TMP, "home"),
-  GIT_AUTHOR_NAME: "Test User",
-  GIT_AUTHOR_EMAIL: "test@example.com",
-  GIT_COMMITTER_NAME: "Test User",
-  GIT_COMMITTER_EMAIL: "test@example.test",
+  GIT_CONFIG_GLOBAL: join(process.env.HOME ?? "", ".gitconfig"),
 });
 
 function git(args: string[]): { status: number; stdout: string } {
@@ -144,8 +141,6 @@ beforeEach(() => {
   REPO_DIR = join(TMP, "pr-repo");
   mkdirSync(REPO_DIR, { recursive: true });
   spawnSync("git", ["init", "-q"], { cwd: REPO_DIR, env: GIT_ENV() });
-  spawnSync("git", ["config", "user.email", "test@example.com"], { cwd: REPO_DIR, env: GIT_ENV() });
-  spawnSync("git", ["config", "user.name", "Test User"], { cwd: REPO_DIR, env: GIT_ENV() });
   writeFileSync(join(REPO_DIR, "README.md"), "initial\n");
   spawnSync("git", ["add", "README.md"], { cwd: REPO_DIR, env: GIT_ENV() });
   spawnSync("git", ["commit", "-q", "-m", "chore: initial"], { cwd: REPO_DIR, env: GIT_ENV() });
@@ -297,6 +292,19 @@ describe("pr-create (behavioral port)", () => {
     expect(r.status).not.toBe(0);
     expect(r.out).toContain("WIP: commits present in PR creation range");
     expect(r.out).toContain("WIP: mid-work save");
+  });
+
+  it("pr-create refuses a branch with a commit under nobody's identity, also with --at", () => {
+    appendFileSync(join(REPO_DIR, "README.md"), "stray\n");
+    git(["add", "README.md"]);
+    git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "feat: stray"]);
+    for (const at of [[], ["--at", "HEAD"]]) {
+      const r = prCreate(["feat: new feature", "--no-issue", ...at, "--repo-dir", REPO_DIR]);
+      expect(r.status).toBe(1);
+      expect(r.out).toContain("author t <t@t>");
+    }
+    expect(readFileSync(GH_CALL_LOG, "utf8")).not.toContain("pr create");
+    expect(git(["branch", "--list", "merge/*"]).stdout).toBe("");
   });
 
   it("pr-create accepts a clean range without WIP commits", () => {

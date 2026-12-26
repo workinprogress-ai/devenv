@@ -1,6 +1,6 @@
 # Plan Template
 
-Copy this skeleton verbatim and fill it in. All top-level headings are required, except `## Pending Questions`; `## Appendix` is optional for straightforward work and required for medium/high-complexity plans derived from upstream design artifacts. The **Review** phase (below) is optional — present only when the plan-encoded review offer was accepted.
+Copy this skeleton verbatim and fill it in. All top-level headings are required, except `## Pending Questions`, `## Prerequisites`, which a plan that needs nothing from outside leaves out, and `## Commits`, which only a commit-aligned plan has and `markdown-plan-commit-table` writes; `## Appendix` is optional for straightforward work and required for medium/high-complexity plans derived from upstream design artifacts. The **Review** phase (below) is optional — present only when the plan-encoded review offer was accepted.
 
 ```markdown
 <!-- DEVENV_ARTIFACT_V1
@@ -78,6 +78,17 @@ if the reader never looks at the task list.>
 <Target depth: enough detail that a new contributor can start discovery from
 this section alone.>
 
+## Prerequisites
+
+<Only when the plan needs something from outside: another ticket, a released
+version, access, a secret (its name, never its value), a running service, or
+another team's work. One line each, in exactly this form; `for:` names the phase
+that needs it. Ticked by whoever checked it, with `met:` and a few words on how.
+Leave the section out when there is nothing.>
+
+- [ ] <acme/lib#12 is released> — check: <`release-list acme/lib` shows 2.4.0 or later> — for: <phase 2>
+- [x] <The secret STRIPE_TEST_KEY exists in the repo> — check: <ask the user> — for: <phase 3> — met: <the user said so on YYYY-MM-DD>
+
 ## Phase TOC
 
 <One row per phase - navigation plus the planner's complexity rating and handling recommendation. Both are mirrored in each phase header; the executing session confirms them with the user at commissioning.>
@@ -95,6 +106,14 @@ this section alone.>
   - **Complex** - non-obvious interactions (contracts, concurrency, data shape, migration) or a consequential unknown; wrong calls are expensive to unwind.
   - **Very Complex** - novel architecture or compounding unknowns across boundaries; outcomes are hard to predict even with discovery.
   State what drives the rating when it is Complex or above. When torn between two ratings, let the Recommendation constrain the answer - Pairing work rates at least Complex, and purely mechanical work does not rate Complex without an explanation. Rate honestly: a Complex-or-above phase forces a delegation stop for user review before it runs, so work the user wants delegated unattended belongs at Moderate or below.>
+
+## Commits
+
+<!-- Written by markdown-plan-commit-table from the commit: bullets of the tasks. Change those, not this table. -->
+
+| # | Title | Tasks |
+| --- | --- | --- |
+| 1 | `<title of the first commit: bullet>` | <N.M–N.M> |
 
 ## Phases
 
@@ -371,6 +390,7 @@ phase as `[QUESTION] ...` bullets.
 - **Tasks per phase** — prefer a condensed list (typically 3-6 tasks per phase). If a phase needs more, split the phase or keep task context concise.
 - **Appendix** — optional for straightforward work. Required for medium/high-complexity plans derived from upstream design artifacts; summarize the important design context directly (decisions, constraints, contracts, migration notes, rejected alternatives), then link references.
 - **Appendix complexity trigger** — treat appendix as required when design-derived work hits the threshold: any 1 high-complexity trigger or any 2 medium-complexity triggers.
+- **Prerequisites** — optional; between `## Context and Orientation` and `## Phase TOC`. What the plan needs from outside, never what one of its own tasks needs from another (`depends on`). The entries are no tasks: they have no number, do not count in the progress, and ticking one does not end an approval. `agent-start` holds a delegate worker back while an entry is not ticked, or is ticked without `met:`.
 - **Pending Questions** — optional. Place it immediately above `## Reference Information`. Use it only for unresolved plan-level questions; keep task- and phase-local questions inline as `[QUESTION]` bullets where they belong.
 - **Phase boundaries** — under `phase-green`, each phase must end committable; if a phase can't, split it. Under `milestone-green`, milestone phases must end committable and intermediate phases must carry only declared red work per the plan's red-test register.
 - **Task headers** — bold, with size label, optional inline `(additional context)` link.

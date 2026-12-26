@@ -57,6 +57,42 @@ export async function prsList(spec: string | undefined, opts: PrsListOptions = {
   return ghApi(args, gh);
 }
 
+interface RollupEntry {
+  name?: string;
+  workflowName?: string;
+  status?: string;
+  conclusion?: string;
+  startedAt?: string;
+  detailsUrl?: string;
+  /** Set for a commit status, which has no name, status or conclusion. */
+  context?: string;
+  state?: string;
+  targetUrl?: string;
+}
+
+/** The checks of a PR's head commit. A cancelled run counts only when no newer run of the same check followed it. */
+function checksOf(rollup: RollupEntry[]): { name: string; state: "passed" | "failed" | "running"; url: string }[] {
+  const id = (e: RollupEntry): string => `${e.workflowName ?? ""}/${e.name ?? ""}`;
+  const replaced = (e: RollupEntry): boolean => e.conclusion === "CANCELLED" && rollup.some((o) => o !== e && id(o) === id(e) && (o.startedAt ?? "") > (e.startedAt ?? ""));
+  return rollup.filter((e) => !replaced(e)).map((e) => {
+    if (e.context !== undefined) return { name: e.context, state: e.state === "SUCCESS" ? "passed" : e.state === "PENDING" || e.state === "EXPECTED" ? "running" : "failed", url: e.targetUrl ?? "" };
+    return { name: e.name ?? "", state: e.status !== "COMPLETED" ? "running" : ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(e.conclusion ?? "") ? "passed" : "failed", url: e.detailsUrl ?? "" };
+  });
+}
+
+/** The people whose last review that approves or rejects asks for changes; a later comment does not take that back. */
+function changesRequestedBy(reviews: { author?: { login?: string } | null; state?: string }[]): { login: string }[] {
+  const last = new Map<string, string>();
+  for (const r of reviews) if (["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(r.state ?? "")) last.set(r.author?.login ?? "ghost", r.state!);
+  return [...last].filter(([, state]) => state === "CHANGES_REQUESTED").map(([login]) => ({ login }));
+}
+
+/** Fields that gh has under another name and in another shape. */
+const VIEW_FIELDS: Record<string, { from: string; map: (value: unknown) => unknown }> = {
+  checks: { from: "statusCheckRollup", map: (v) => checksOf((v ?? []) as RollupEntry[]) },
+  changesRequestedBy: { from: "reviews", map: (v) => changesRequestedBy((v ?? []) as Parameters<typeof changesRequestedBy>[0]) },
+};
+
 /** View a PR with caller-chosen --json fields (and optional --jq). */
 export async function prsView(
   spec: string | undefined,
@@ -64,6 +100,14 @@ export async function prsView(
   opts: { json?: string; jq?: string } = {},
   gh: GhOptions = {},
 ): Promise<GhResult> {
+  const fields = opts.json?.split(",").map((f) => f.trim()) ?? [];
+  if (fields.some((f) => f in VIEW_FIELDS)) {
+    if (opts.jq !== undefined) throw new ProviderError("prs_view: jq cannot be combined with the fields checks and changesRequestedBy");
+    const own = [...new Set(fields.map((f) => VIEW_FIELDS[f]?.from ?? f))].join(",");
+    const r = await prsView(spec, number, { json: own }, gh);
+    const pr = JSON.parse(r.stdout) as Record<string, unknown>;
+    return { ...r, stdout: JSON.stringify(Object.fromEntries(fields.map((f) => [f, f in VIEW_FIELDS ? VIEW_FIELDS[f]!.map(pr[VIEW_FIELDS[f]!.from]) : pr[f]]))) };
+  }
   const args: string[] = ["pr", "view", String(number)];
   if (opts.json !== undefined) args.push("--json", opts.json);
   if (opts.jq !== undefined) args.push("--jq", opts.jq);

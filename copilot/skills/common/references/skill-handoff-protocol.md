@@ -129,9 +129,10 @@ Existing hand-off payloads keep their own formats; this protocol does not absorb
 | Escalation handoff record | [Decision Resolution Protocol](./decision-resolution-protocol.md#escalation-handoff-record-required) |
 | Park-for-pairing question line | [Session Coordination](./session-coordination.md) |
 | Research and grooming redivision handoff blocks | the plan and groom skills that emit them |
+| Advised steps for a large piece of work | [Advising](../../devenv-orchestrate/references/advising.md#the-block-for-the-first-step), which marks them as advice for the receiver to check |
 | A skill-owned findings or ledger file | the skill that writes it |
 
-A payload that is a file or a registry line (the escalation record, the park line, a findings or ledger file) is produced first and cited as an artifact reference. A payload that exists only as a chat block (the research handoff and grooming redivision blocks) is itself the new-session block: it keeps its own fields and gains an **Owed obligations** line, and the generic block above is used only when no specialized block exists. Either way there is one block and one fence, and the carry-over split above still governs everything around the payload.
+A payload that is a file or a registry line (the escalation record, the park line, a findings or ledger file) is produced first and cited as an artifact reference. A payload that exists only as a chat block (the research handoff, the grooming redivision and the advised-steps blocks) is itself the new-session block: it keeps its own fields and gains an **Owed obligations** line, and the generic block above is used only when no specialized block exists. Either way there is one block and one fence, and the carry-over split above still governs everything around the payload.
 
 ## Anti-patterns
 

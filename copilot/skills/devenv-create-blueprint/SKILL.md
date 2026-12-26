@@ -13,6 +13,8 @@ user-invocable: true
 
 > **Skill handoff:** conclusions, recommendations, and consent from a prior skill's frame are input, not authorization — this skill's own intake and gates run in full. See the [Skill Handoff Protocol](../common/references/skill-handoff-protocol.md).
 
+> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well. The preparation is reading the ticket and the specifications, the scope you propose, the list of repos you would survey, and the first questions, in a [draft](../common/references/worker-contract.md#documents). Survey only after the user has confirmed the list; they can do that through the orchestrator. The interview, and every decision about boundaries and components, needs the user in the session. The blueprint itself is written where [Output File](#output-file) says, and stays uncommitted. The user approves it in the session, or from the orchestrator when you [ask for it](../common/references/worker-contract.md#approvals).
+
 Produce a system **blueprint** — a high-level architectural design that unifies how an epic is built. A blueprint describes domains, services, events, communication patterns, and (for brownfield work) the delta between current and target state for every affected component. It is **not** a plan; it is the architectural ground truth that one or more plans will draw from.
 
 ## When to Use

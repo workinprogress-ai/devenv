@@ -18,7 +18,7 @@ relative to the sibling commits around it. A commit is a unit of change destined
 
 Every commit must be **individually mergeable** to `master`: self-contained subject,
 self-contained change, and a type that is true at the moment it lands. Commit
-granularity follows mergeability, not phase boundaries. Plans may declare that granularity ahead of time — a plan whose header carries `commit_alignment: commit-aligned` marks its intended unit boundaries with `commit:` task metadata (doctrine owned by the plan skill); declaring it early does not change the rule, only when it is decided.
+granularity follows mergeability, not phase boundaries. Plans may declare that granularity ahead of time — a plan whose header carries `commit_alignment: commit-aligned` marks its intended unit boundaries with `commit:` task metadata (doctrine owned by the plan skill) and shows them in one table, `## Commits`; declaring it early does not change the rule, only when it is decided. `/devenv-delegate` commits at those points while it runs on a ticket branch; both it and `/devenv-commit` follow the same [commit rules](../copilot/skills/common/references/commit-rules.md).
 
 ## Type enum
 
@@ -30,7 +30,7 @@ enforcement surface derives from it:
 | --- | --- |
 | Local commitlint | `type-enum` in `commitlint.config.js` — the single source |
 | Repository ruleset | `commit_message_pattern` in `tools/config/ruleset-default.json` — must equal the enum (no automated drift check exists; keep the two in step by hand) |
-| Wrapper validation | `repo-commit` (TS) validates every message against the target repo's own commitlint config before opening the editor — the same enum, applied at commit time |
+| Wrapper validation | `repo-commit` (TS) validates every message against the target repo's own commitlint config before git runs — the same enum, applied at commit time |
 | CI | the `commit-messages` job in `.github/workflows/test.yml` runs commitlint (this enum) over every pull-request commit |
 | Skills / prose | Skills cite this document; they do not restate type lists |
 
@@ -39,40 +39,21 @@ The enum is the conventional types plus the explicit bump types:
 `build` · `chore` · `ci` · `docs` · `feat` · `fix` · `perf` · `refactor` ·
 `revert` · `style` · `test` · `major` · `minor` · `patch`
 
-## Body format: bullets are changes made
+## Body format
 
-**No body is the default.** For a small commit whose title alone is sufficient —
-the common case — there are no bullets at all; a subject-only commit is a correct
-outcome, never a deficiency. Bullets exist only when the title cannot carry the
-record on its own.
+**The title alone is the normal message.** A commit without a body is a correct outcome, never a
+deficiency.
 
-The commit body's bullets are a **list of changes made** — the concrete edits that
-break down what the title is saying (added X, removed Y, renamed Z→W, moved A to
-B, updated dependency D to version V). They are not a description of how things
-now function: post-change state narration ("the service now validates…",
-"users can now…") belongs to release notes and living docs, not the commit body —
-git history carries the chronology of what changed, in the same changes-made
-tense as the subject.
+**Bullets are for what a reader of the history must know and the title cannot say,** such as a
+breaking change or a deliberate trade-off. Each is one short line, about 72 characters. The reasons,
+the full list of changes, the rejected alternatives and how it was tested belong in the PR.
 
-Two mechanical tests catch functional drift inside a nominally changes-made
-bullet:
+`repo-commit` refuses a message with more than 5 bullets, or with a bullet longer than 100
+characters. A `BREAKING CHANGE:` footer and trailers do not count, and neither does a message you
+wrote in the editor yourself.
 
-1. **Lead with a change verb, imperative mood** — `change`, `add`, `remove`,
-   `rename`, `move`, `widen`, `align`, `update` — matching the subject's mood. A
-   bullet that opens with a noun phrase ("one tree per root task with enforced
-   single-parent…") is state description wearing a bullet; rewrite it as the
-   edit ("align one tree per root task with enforced single-parent/acyclicity")
-   or cut it.
-2. **No post-change behavior narration riding inside a bullet** — "delete
-   preserves child promotion", "typed errors at creation", "users can now…":
-   a bullet names the edit, not how the system behaves after it. Behavior the
-   change implies belongs to the diff, tests, and living docs — or, when a very
-   important functional change needs recording, to the consulted prose after
-   the bullets (below), never smuggled into one.
-
-A short functional description (a few sentences, placed **after** the bullets) is
-included only when a very important functional change genuinely needs documenting
-in the commit itself.
+Two things take no bullet: what the title already says, and what goes without saying, such as "tests
+added" or a list of the changed files.
 
 ## Docs-first repos
 
@@ -159,13 +140,34 @@ so for them the CI job is the only check.
 
 | Where | What it checks |
 |---|---|
-| `repo-commit` | The suggested message, before the editor opens. A rejection changes nothing: the index and your message file are untouched. |
-| `commit-msg` hook | What is saved from the editor, on any commit path. If it rejects a message you typed, git keeps it in `COMMIT_EDITMSG` and `repo-commit` prints the path. |
+| `repo-commit` | The message it is given, before git runs. A rejection changes nothing: the index and your message file are untouched. |
+| `commit-msg` hook | The final message, on any commit path. If it rejects one you typed in the editor, git keeps it in `COMMIT_EDITMSG` and `repo-commit` prints the path. |
 | CI `commit-messages` job | Every commit in the pull request, so a clone without hooks cannot land one. |
 | Body-posting tools | The body, before anything is posted, with exit code 2: `pr-create`, `pr-create-for-review`, `pr-comment`, `pr-thread-reply`, `pr-review-comment`, `issue-create`, `issue-update`, `issue-comment`, `issue-comment-update` and `issue-artifact-upsert`. |
 
 To fix a rejected commit, remove the attribution lines. For a commit that already
 exists, reword it with `repo-commit --reword` (or `--amend` for HEAD).
+
+## Whose commit it is
+
+A commit is made only under your own identity: the name and address in your **global** git config,
+including the files it includes. Git itself prefers an identity from the repo's own `.git/config`,
+or from `GIT_AUTHOR_*` and `GIT_COMMITTER_*`, over yours without saying so. A clone in which a test
+left `t <t@t>` signs every commit with that.
+
+| Where | What it checks |
+|---|---|
+| `repo-commit` (every lane), `git-wip` | The author and committer git would use. If one is not yours, nothing is changed, and the tool says where it is set and how you remove it. |
+| `repo-commit --push`, `pr-create`, `pr-create-for-review` | The commits the branch adds. Refused is an identity that the repo's own config holds and that is not yours, or an address nobody can have: no real domain, or one under `example.com`, `.test`, `.invalid` and the like. Commits of other people pass. |
+| `repo-commit --amend`, `--fix` | The author of the commit they change. When it is such an identity, they put yours in its place and say so. If the commit is already on the remote, you get the commands instead, because it needs a force push. |
+
+No option skips the check, and no tool sets an identity for you. If you use another identity in some
+repositories, say so in your global config with `includeIf`:
+
+```ini
+[includeIf "gitdir:~/work/"]
+    path = ~/.gitconfig-work
+```
 
 ## WIP commits
 

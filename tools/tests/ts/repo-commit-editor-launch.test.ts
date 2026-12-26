@@ -64,7 +64,7 @@ describe("editor candidate that exists but cannot launch", () => {
     harnessStageFile(h, "a.txt", "a\n");
     const before = harnessHeadCount(h);
 
-    const r = harnessRunTool(h, ["feat: add a"], {
+    const r = harnessRunTool(h, ["feat: add a", "--edit"], {
       envEditor: "",
       env: { PATH: `${dir}:${process.env.PATH ?? ""}` },
     });
@@ -91,7 +91,7 @@ describe("VS Code launcher recognised by command basename", () => {
     harnessStageFile(h, "a.txt", "a\n");
     const before = harnessHeadCount(h);
 
-    const r = harnessRunTool(h, ["feat: add a"], {
+    const r = harnessRunTool(h, ["feat: add a", "--edit"], {
       envEditor: "",
       env: { PATH: `${dir}:${process.env.PATH ?? ""}` },
     });
@@ -112,7 +112,7 @@ describe("VS Code launcher recognised by command basename", () => {
     harnessStageFile(h, "a.txt", "a\n");
     const before = harnessHeadCount(h);
 
-    const r = harnessRunTool(h, ["feat: add a"], {
+    const r = harnessRunTool(h, ["feat: add a", "--edit"], {
       envEditor: "",
       env: { PATH: `${dir}:${process.env.PATH ?? ""}` },
     });
@@ -134,13 +134,13 @@ describe("VS Code launcher recognised by command basename", () => {
       harnessStageFile(h2, "a.txt", "a\n");
       const before = harnessHeadCount(h2);
 
-      const r = harnessRunTool(h2, ["feat: add a"], {
+      const r = harnessRunTool(h2, ["feat: add a", "--edit"], {
         envEditor: "code --wait",
         env: { PATH: `${dir}:${h2.binDir}`, VISUAL: "", EDITOR: "" },
       });
 
       expect(r.status).toBe(1);
-      expect(r.out).toContain("refusing non-interactive editor — the editor save is the permission gate");
+      expect(r.out).toContain("refusing non-interactive editor — with --edit the save is the approval");
       expect(harnessHeadCount(h2)).toBe(before);
     } finally {
       h2.dispose();
@@ -155,7 +155,7 @@ describe("terminal editor candidate order", () => {
     harnessStageFile(h, "a.txt", "a\n");
     const before = harnessHeadCount(h);
 
-    const r = harnessRunTool(h, ["feat: add a"], {
+    const r = harnessRunTool(h, ["feat: add a", "--edit"], {
       envEditor: "",
       env: { ...sess.env, PATH: `${dir}:${process.env.PATH ?? ""}`, VISUAL: "nano", EDITOR: "nano" },
     });
@@ -175,7 +175,7 @@ describe("terminal editor candidate order", () => {
     harnessStageFile(h, "a.txt", "a\n");
     const before = harnessHeadCount(h);
 
-    const r = harnessRunTool(h, ["feat: add a"], {
+    const r = harnessRunTool(h, ["feat: add a", "--edit"], {
       envEditor: "",
       env: { ...sess.env, PATH: `${dir}:${process.env.PATH ?? ""}` },
     });
@@ -197,7 +197,7 @@ describe("terminal editor candidate order", () => {
     harnessStageFile(h, "a.txt", "a\n");
     const before = harnessHeadCount(h);
 
-    const r = harnessRunTool(h, ["feat: add a"], {
+    const r = harnessRunTool(h, ["feat: add a", "--edit"], {
       envEditor: "",
       env: { PATH: `${dir}:${process.env.PATH ?? ""}`, VISUAL: vis, EDITOR: "" },
     });
@@ -217,7 +217,7 @@ describe("terminal editor candidate order", () => {
     harnessStageFile(h, "a.txt", "a\n");
     const before = harnessHeadCount(h);
 
-    const r = harnessRunTool(h, ["feat: add a"], {
+    const r = harnessRunTool(h, ["feat: add a", "--edit"], {
       envEditor: "",
       env: { HOME: join(h.root, "home"), VSCODE_IPC_HOOK_CLI: "", VISUAL: "nano", EDITOR: "", PATH: `${dir}:${process.env.PATH ?? ""}` },
     });
@@ -238,7 +238,7 @@ describe("failure classification after a passing hook", () => {
     harnessStageFile(h, "a.txt", "a\n");
     const before = harnessHeadCount(h);
 
-    const r = harnessRunTool(h, ["feat: add a"]);
+    const r = harnessRunTool(h, ["feat: add a", "--edit"]);
 
     expect(r.status).not.toBe(0);
     expect(r.out).not.toContain("rejected by a pre-commit hook");
@@ -254,7 +254,7 @@ describe("failure classification after a passing hook", () => {
     harnessStageFile(h, "a.txt", "a\n");
     const before = harnessHeadCount(h);
 
-    const r = harnessRunTool(h, ["feat: add a"]);
+    const r = harnessRunTool(h, ["feat: add a", "--edit"]);
 
     expect(r.status).not.toBe(0);
     expect(r.out).toContain("commit-msg: subject rejected"); // the hook's own output reached the terminal
@@ -285,7 +285,7 @@ exec ${real} "$@"
     harnessStageFile(h, "a.txt", "a\n");
     const before = harnessHeadCount(h);
 
-    const r = harnessRunTool(h, ["feat: add a"], {
+    const r = harnessRunTool(h, ["feat: add a", "--edit"], {
       env: { PATH: `${dir}:${process.env.PATH ?? ""}`, LC_ALL: "fr_FR.UTF-8", LANG: "fr_FR.UTF-8" },
     });
 

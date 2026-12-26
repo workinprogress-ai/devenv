@@ -6,20 +6,19 @@
 
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
-import { followScreen, modelLines, workerRows, type WorkerRow } from "../lib/domain/agents/overview.ts";
+import { modelLines, workerRows, type WorkerRow } from "../lib/domain/agents/overview.ts";
 import { listAllRecords, listRecords, listRuns } from "../lib/domain/agents/records.ts";
-import { agentContext, AgentUsageError, parsed, refuseAgentCaller, runAgentTool, text } from "../lib/domain/agents/tool-support.ts";
+import { agentContext, AgentUsageError, parsed, runAgentTool, text } from "../lib/domain/agents/tool-support.ts";
 
 assertNodeFloor();
 
 const SCRIPT_VERSION = "1.0.0";
 const TOOL_NAME = "agent-list";
-const REFRESH_MS = 5000;
 
 function showUsage(): never {
   console.log(`Usage: ${TOOL_NAME} [--run RUN] [OPTIONS]
 
-For: you and the orchestrating session. --follow is for you only.
+For: you and the orchestrating session. To follow a run, use agent-control-panel.
 
 List the workers of a run, or of every run, with their state.
 
@@ -39,12 +38,9 @@ session.
 
 Options:
     --run RUN                   Only this run (default: all runs)
-    --follow                    For the user, in a terminal: keep the list on the
-                                screen and refresh it every ${REFRESH_MS / 1000} seconds until Ctrl+C.
-                                Workers that need the user come first, with the
-                                command that opens them. Also shows when each
-                                worker was last active, and the phase and ticked
-                                tasks of a delegate worker's plan
+    --active                    Only workers that have not ended
+    --ended                     Only workers that have ended
+    --waiting                   Only workers that need the user. Give at most one of these
     --json                      Print as JSON; "open" is the command with which the
                                 user opens a worker in a terminal
 ${usageCommonFlags({ noDryRun: true, noDevenv: true })}
@@ -53,64 +49,28 @@ Exit Codes:
     0 success (also when there are no workers)
     1 a worker record cannot be read
     2 invalid arguments
-    3 --follow was called by an agent or without a terminal
 `);
   process.exit(0);
 }
 
-/** Keep the overview on the screen until the user ends it. The screen's former content comes back afterwards. */
-async function follow(look: () => WorkerRow[]): Promise<number> {
-  const out = process.stdout;
-  let end: () => void = () => undefined;
-  const ended = new Promise<void>((resolve) => {
-    end = resolve;
-  });
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, end);
-  let rows: WorkerRow[] = [];
-  let stopped = false;
-  const draw = (): void => {
-    const size = { columns: out.columns || 80, rows: out.rows || 24 };
-    out.write(`\x1b[H\x1b[2J${followScreen(rows, size, Date.now(), `${new Date().toLocaleTimeString()}, refreshed every ${REFRESH_MS / 1000} s. Ctrl+C ends the view, the workers go on.`)}`);
-  };
-  out.write("\x1b[?1049h\x1b[?25l");
-  out.on("resize", draw);
-  try {
-    void ended.then(() => {
-      stopped = true;
-    });
-    while (!stopped) {
-      rows = look();
-      draw();
-      let timer: NodeJS.Timeout | undefined;
-      await Promise.race([ended, new Promise((resolve) => { timer = setTimeout(resolve, REFRESH_MS); })]);
-      clearTimeout(timer);
-    }
-  } finally {
-    out.off("resize", draw);
-    out.write("\x1b[?25h\x1b[?1049l");
-  }
-  return 0;
-}
-
 await runAgentTool(() => {
-  const cli = parsed(() => toolCli({ rejectEmptyValues: true, allowPositionals: false, name: TOOL_NAME, version: SCRIPT_VERSION, noDryRun: true, options: { run: { type: "string" }, json: { type: "boolean", default: false }, follow: { type: "boolean", default: false } } }));
+  const cli = parsed(() => toolCli({ rejectEmptyValues: true, allowPositionals: false, name: TOOL_NAME, version: SCRIPT_VERSION, noDryRun: true, options: { run: { type: "string" }, json: { type: "boolean", default: false }, active: { type: "boolean", default: false }, ended: { type: "boolean", default: false }, waiting: { type: "boolean", default: false } } }));
   if (cli.common.help) showUsage();
   const ctx = agentContext(import.meta.url);
   const run = text(cli, "run");
-  const look = (): WorkerRow[] => workerRows(ctx.agents, run === "" ? listAllRecords(ctx.agents) : listRecords(ctx.agents, run), Date.now());
-  if (cli.values["follow"] === true) {
-    if (cli.values["json"] === true) throw new AgentUsageError("--follow and --json do not go together");
-    refuseAgentCaller(ctx.agents, "an orchestrating session waits with agent-wait");
-    return follow(look);
-  }
-  const rows = look();
+  const filters: Record<string, (r: WorkerRow) => boolean> = { active: (r) => r.state !== "ended", ended: (r) => r.state === "ended", waiting: (r) => r.waiting !== null };
+  const chosen = Object.keys(filters).filter((name) => cli.values[name] === true);
+  if (chosen.length > 1) throw new AgentUsageError(`give only one of ${chosen.map((name) => `--${name}`).join(", ")}`);
+  const wanted = chosen[0] === undefined ? () => true : filters[chosen[0]]!;
+  const rows = workerRows(ctx.agents, run === "" ? listAllRecords(ctx.agents) : listRecords(ctx.agents, run), Date.now()).filter(wanted);
 
   if (cli.values["json"] === true) {
     console.log(JSON.stringify({ runs: run === "" ? listRuns(ctx.agents) : [run], workers: rows }, null, 2));
     return 0;
   }
   if (rows.length === 0) {
-    console.log(run === "" ? "no workers" : `run "${run}" has no workers`);
+    const which = chosen[0] === undefined ? "workers" : { active: "workers that have not ended", ended: "ended workers", waiting: "workers that wait for the user" }[chosen[0]];
+    console.log(run === "" ? `no ${which}` : `run "${run}" has no ${which}`);
     return 0;
   }
   const table = [["RUN", "WORKER", "TICKET", "SKILL", "KIND", "STATE", "REPORTS", "NOTES"], ...rows.map((r) => [r.run, r.worker, r.ticket, r.skill, r.kind, r.state, `${r.reports_new}/${r.reports_total}`, r.notes.join("; ")])];

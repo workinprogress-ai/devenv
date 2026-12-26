@@ -13,10 +13,11 @@ import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { adapterFor, AgentCliError } from "../lib/domain/agents/adapter.ts";
 import { checkRecordedApproval, delegateScope, type ApprovalCheck } from "../lib/domain/agents/approval.ts";
 import { headerField } from "../lib/domain/artifacts.ts";
-import { buildBrief, relayedNote, ticketSlug } from "../lib/domain/agents/brief.ts";
+import { planPrerequisites, type Prerequisite } from "../lib/domain/plan.ts";
+import { buildBrief, relayedNote, repoSlug, ticketSlug } from "../lib/domain/agents/brief.ts";
 import { activeSessions, checkLaunch, DELEGATE_SKILL, uncommittedFiles, warningToken } from "../lib/domain/agents/launch-checks.ts";
 import { NO_LATER_FIELDS, assertAgentName, canonicalRepo, listAllRecords, normalizeTicket, removeRecord, updateRecord, withAgentsLock, writeRecord, type WorkerRecord } from "../lib/domain/agents/records.ts";
-import { AGENT_CLIS, readAgentSettings } from "../lib/domain/agents/settings.ts";
+import { AGENT_CLIS, MODEL_LEVELS, readAgentSettings, type AgentCli, type ModelLevel } from "../lib/domain/agents/settings.ts";
 import { agentContext, AgentUsageError, EXIT_REFUSED, many, need, notesFor, parsed, runAgentTool, stopIfEnded, text } from "../lib/domain/agents/tool-support.ts";
 import { workerEnv } from "../lib/domain/agents/worker-env.ts";
 import { parseWorkerKinds, workerKindFor } from "../lib/domain/agents/worker-kinds.ts";
@@ -48,6 +49,8 @@ A start is held back (exit 3) until it is repeated with --confirm-warnings TOKEN
   - the worker would write documents in a repo where code is being changed, or
     change code in a repo where documents are being written,
   - the plan of a delegate run cannot be compared with the repo (no origin remote),
+  - the plan lists a prerequisite that is not ticked, or does not say how it was
+    checked. The tool reads the list and runs none of its checks,
   - --changes documents is given for a skill that can change code.
 The warnings are for the user to judge. The refusal prints a TOKEN that stands for
 the warnings it showed for this run, worker and ticket; pass it only on the user's
@@ -60,8 +63,9 @@ Options:
     --skill SKILL               Skill the worker follows, e.g. devenv-plan
     --repo DIR                  The repo the worker works in (a subfolder means its repo)
     --commission TEXT           What the result is and where it goes
-    --worker ID                 Worker ID within the run (default: <skill>-<ticket number>,
-                                with -2, -3, … when the run has that ID already)
+    --worker ID                 Worker name within the run. Leave it out: the default is
+                                <skill>-<last part of the repo's name>-<ticket number>, such
+                                as plan-billing-41, with -2, -3, … when the run has it already
     --plan FILE                 The plan to execute; required for devenv-delegate
     --kind KIND                 attended | unattended, when the user chose another than the
                                 registry's "Worker kinds" table has for the skill
@@ -72,13 +76,16 @@ Options:
                                 N picks one note of the report. Repeatable
     --orchestrator NAME         Name of the orchestrating session, for the brief
     --cli NAME                  ${AGENT_CLIS.join(" | ")} (default: personal settings)
-    --model NAME                Model for the worker (default: personal settings, else the CLI's own)
-    --effort LEVEL              Effort for the worker (default: personal settings, else none)
+    --level LEVEL               standard | complex: take the model and effort of this level from
+                                the personal settings. A level that is not set means the CLI's
+                                own default
+    --model NAME                Model for the worker, instead of the one of the level
+    --effort EFFORT             Effort for the worker, instead of the one of the level
     --confirm-warnings TOKEN    The user has seen the warnings and wants the start
     --json                      Print the result as JSON
 ${usageCommonFlags({ noDevenv: true })}
 
-Personal settings: .runtime/config/agents.json with limit (6), cli, model, effort.
+Personal settings: agent-config shows and changes them.
 
 Exit Codes:
     0 started (or, with --dry-run, would start)
@@ -102,9 +109,9 @@ function usage<T>(check: () => T): T {
   }
 }
 
-/** <skill>-<ticket number>, with a counter when the run has used it: a ticket can need the same skill twice. */
-function defaultWorker(skill: string, ticket: string, taken: Set<string>): string {
-  const base = `${skill.replace(/^devenv-/, "")}-${ticketSlug(ticket)}`.slice(0, 58);
+/** <skill>-<repo>-<ticket number>, with a counter when the run has used it: a ticket can need the same skill twice. */
+function defaultWorker(skill: string, ticket: string, repo: string, taken: Set<string>): string {
+  const base = `${skill.replace(/^devenv-/, "")}-${repoSlug(ticket, repo)}-${ticketSlug(ticket)}`.slice(0, 58);
   for (let n = 1; ; n++) {
     const id = n === 1 ? base : `${base}-${n}`;
     if (!taken.has(id)) return id;
@@ -131,6 +138,7 @@ await runAgentTool(() => {
       note: { type: "string", multiple: true },
       orchestrator: { type: "string" },
       cli: { type: "string" },
+      level: { type: "string" },
       model: { type: "string" },
       effort: { type: "string" },
       "confirm-warnings": { type: "string" },
@@ -173,19 +181,24 @@ await runAgentTool(() => {
   const settings = readAgentSettings(ctx.root);
   const cliName = text(cli, "cli") || settings.cli;
   if (!(AGENT_CLIS as readonly string[]).includes(cliName)) throw new AgentUsageError(`--cli must be one of ${AGENT_CLIS.join(", ")}`);
-  const model = text(cli, "model") || settings.model;
-  const effort = text(cli, "effort") || settings.effort;
+  const level = text(cli, "level");
+  if (level !== "" && !(MODEL_LEVELS as readonly string[]).includes(level)) throw new AgentUsageError(`--level must be one of ${MODEL_LEVELS.join(", ")} (got "${level}")`);
+  const ofLevel = level === "" ? undefined : settings.levels[cliName as AgentCli]?.[level as ModelLevel];
+  const model = text(cli, "model") || (ofLevel?.model ?? "");
+  const effort = text(cli, "effort") || (ofLevel?.effort ?? "");
 
   const planArg = text(cli, "plan");
   let approval: ApprovalCheck | null = null;
   let planFile = "";
   let scope: { refusals: string[]; warnings: string[] } | null = null;
+  let prerequisites: Prerequisite[] = [];
   if (skill === DELEGATE_SKILL) {
     if (planArg === "") throw new AgentUsageError("--plan FILE is required for devenv-delegate");
     planFile = resolve(planArg);
     if (!existsSync(planFile)) throw new AgentUsageError(`--plan ${planFile} does not exist`);
     const sessionFile = join(dirname(planFile), `session-state-${basename(planFile, ".md")}.md`);
     const planText = readFileSync(planFile, "utf8");
+    prerequisites = planPrerequisites(planText);
     approval = checkRecordedApproval(planText, existsSync(sessionFile) ? readFileSync(sessionFile, "utf8") : null);
     if (approval.ok) {
       const origin = repoUrlOwner(repo);
@@ -206,7 +219,7 @@ await runAgentTool(() => {
   // itself comes after, so that a slow CLI does not block the other tools.
   const decided = withAgentsLock(ctx.agents, () => {
     const records = listAllRecords(ctx.agents);
-    const worker = givenWorker || defaultWorker(skill, ticket, new Set(records.filter((r) => r.run === run).map((r) => r.worker)));
+    const worker = givenWorker || defaultWorker(skill, ticket, repo, new Set(records.filter((r) => r.run === run).map((r) => r.worker)));
     const name = `${run}-${worker}`;
     const shown = {
       run,
@@ -216,6 +229,7 @@ await runAgentTool(() => {
       kind: `${kind.attended ? "attended" : "unattended"}, ${kind.changesCode ? "code" : "documents"}${kind.attended !== listed.attended || kind.changesCode !== listed.changesCode ? " (chosen, not the skill's usual kind)" : ""}`,
       repo,
       cli: cliName,
+      level: level || "(none)",
       model: model || "(CLI default)",
       effort: effort || "(none)",
       name,
@@ -228,6 +242,7 @@ await runAgentTool(() => {
         callerSessionId: process.env["CLAUDE_CODE_SESSION_ID"] ?? "",
         approval,
         scope,
+        prerequisites,
         uncommitted: uncommittedFiles(repo),
         otherSessions: activeSessions(repo),
       },
@@ -284,6 +299,7 @@ await runAgentTool(() => {
       handledSilence: "",
       heldSince: "",
       ...NO_LATER_FIELDS,
+      level,
       plan: planFile,
     };
     if (!cli.common.dryRun) {
@@ -299,7 +315,7 @@ await runAgentTool(() => {
   const confirmed = warnings.map((w) => `  warning (confirmed): ${w}`);
   const summary = [`  ticket: ${ticket} | skill: /${skill} | kind: ${shown.kind}`, `  repo: ${repo}`];
   if (cli.common.dryRun) {
-    print({ started: false, dry_run: true, ...shown, warnings, brief }, [`would start worker ${record.worker} (run ${run})`, ...summary, `  cli: ${cliName} | model: ${shown.model} | effort: ${shown.effort}`, ...confirmed, "", brief]);
+    print({ started: false, dry_run: true, ...shown, warnings, brief }, [`would start worker ${record.worker} (run ${run})`, ...summary, `  cli: ${cliName} | level: ${shown.level} | model: ${shown.model} | effort: ${shown.effort}`, ...confirmed, "", brief]);
     return 0;
   }
 
@@ -348,7 +364,7 @@ await runAgentTool(() => {
   print({ started: true, ...shown, cli_version: cliVersion, session_id: sessionId, warnings }, [
     `started worker ${record.worker} (run ${run})`,
     ...summary,
-    `  cli: ${cliName} ${cliVersion} | model: ${shown.model} | effort: ${shown.effort}`,
+    `  cli: ${cliName} ${cliVersion} | level: ${shown.level} | model: ${shown.model} | effort: ${shown.effort}`,
     `  session: ${sessionId} "${record.name}"`,
     ...confirmed,
   ]);

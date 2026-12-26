@@ -89,7 +89,8 @@ interface AzurePr {
   completionOptions?: { mergeStrategy?: string };
   createdBy?: { displayName?: string; id?: string };
   labels?: Array<{ name: string; active?: boolean }>;
-  repository?: { webUrl?: string; name?: string; id?: string };
+  repository?: { webUrl?: string; name?: string; id?: string; project?: { id?: string } };
+  reviewers?: Array<{ displayName?: string; vote?: number }>;
   /** Present when the source branch lives in a fork. */
   forkSource?: unknown;
 }
@@ -157,7 +158,53 @@ function mapViewPr(p: AzurePr, repo: string): Record<string, unknown> {
     mergedAt: p.status === "completed" ? (p.closedDate ?? "") : "",
     comments: [],
     reviews: [],
+    // -10 rejects, -5 waits for the author.
+    changesRequestedBy: (p.reviewers ?? []).filter((r) => (r.vote ?? 0) < 0).map((r) => ({ login: r.displayName ?? "unknown" })),
   };
+}
+
+/** The policy types that check a PR: build validation, and a status that another service posts. */
+const CHECK_POLICIES = ["0609b952-1397-4640-95ec-e00a01b2c241", "cbdc66da-9728-4af8-aada-9a5a32e4a226"];
+
+type CheckState = "passed" | "failed" | "running";
+
+/** What was checked on a PR: the builds and statuses that the branch's policies ask for, optional ones included, and the statuses that other services posted. */
+async function prChecks(p: AzurePr, repo: string): Promise<{ name: string; state: CheckState; url: string }[]> {
+  const { org, project } = azureRepoParts(repo);
+  const root = `https://dev.azure.com/${azureUri(org)}/${azureUri(project)}/_apis`;
+  const projectId = p.repository?.project?.id ?? (await azureHttp<{ id: string }>("GET", `https://dev.azure.com/${azureUri(org)}/_apis/projects/${azureUri(project)}`)).id;
+  const number = String(p.pullRequestId);
+  const [evaluations, statuses] = await Promise.all([
+    azureHttp<{ value?: PolicyEvaluation[] }>("GET", `${root}/policy/evaluations?artifactId=${encodeURIComponent(`vstfs:///CodeReview/CodeReviewId/${projectId}/${number}`)}&api-version=7.1-preview.1`),
+    azureHttp<{ value?: PrStatus[] }>("GET", `${prBase(repo !== "" ? repo : (p.repository?.name ?? ""))}/pullrequests/${number}/statuses`),
+  ]);
+  const byPolicy = (evaluations.value ?? [])
+    .filter((e) => CHECK_POLICIES.includes(e.configuration?.type?.id ?? "") && e.status !== "notApplicable")
+    .map((e) => ({
+      name: [e.configuration?.settings?.displayName, e.context?.buildDefinitionName, e.configuration?.settings?.statusName].find((n) => (n ?? "") !== "") ?? "policy",
+      state: (e.status === "approved" ? "passed" : e.status === "queued" || e.status === "running" ? "running" : "failed") as CheckState,
+      url: "",
+    }));
+  // The newest status of each context counts.
+  const latest = new Map<string, PrStatus>();
+  for (const s of [...(statuses.value ?? [])].sort((a, b) => (a.id ?? 0) - (b.id ?? 0))) latest.set([s.context?.genre, s.context?.name].filter((n) => (n ?? "") !== "").join("/"), s);
+  const posted = [...latest]
+    .filter(([, s]) => s.state !== "notApplicable")
+    .map(([name, s]) => ({ name, state: (s.state === "succeeded" ? "passed" : s.state === "pending" || s.state === "notSet" ? "running" : "failed") as CheckState, url: s.targetUrl ?? "" }));
+  return [...byPolicy, ...posted];
+}
+
+interface PolicyEvaluation {
+  status?: string;
+  configuration?: { type?: { id?: string }; settings?: { displayName?: string | null; statusName?: string } };
+  context?: { buildDefinitionName?: string } | null;
+}
+
+interface PrStatus {
+  id?: number;
+  state?: string;
+  context?: { genre?: string; name?: string };
+  targetUrl?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -330,6 +377,7 @@ export async function prsView(
   }
   const raw = await azureHttp<AzurePr>("GET", `${prBase(repo)}/pullrequests/${number}`);
   const mapped = mapViewPr(raw, repo);
+  if (opts.json?.split(",").some((f) => f.trim() === "checks") === true) mapped["checks"] = await prChecks(raw, repo);
   if (opts.json !== undefined || opts.jq !== undefined) {
     return renderRecord(mapped, opts);
   }

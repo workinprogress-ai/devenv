@@ -13,6 +13,8 @@ user-invocable: true
 
 > **Skill handoff:** conclusions, recommendations, and consent from a prior skill's frame are input, not authorization — this skill's own intake and gates run in full. See the [Skill Handoff Protocol](../common/references/skill-handoff-protocol.md).
 
+> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well. The preparation is loading the plan, choosing the mode, and the read-only part of it: in assessment mode the comparison with the codebase, else the changes you would make. Write them as a list with your questions into a [draft](../common/references/worker-contract.md#documents) of its own, next to the plan, and leave the plan as it is until the user has agreed, in the session or [through the orchestrator](../common/references/worker-contract.md#approvals). The commission covers updating the plan on its ticket after that. Say in the report whether an agenda that was approved for this plan still holds (`plan-parse --approval`). If it does not, a plan worker has to ask for a new approval before the plan can be executed.
+
 Take an existing plan and align it with reality. The user's starting point differs — sometimes they know the exact small edit, sometimes they know the area that changed, sometimes they only suspect drift. This is one verb with three intake modes, not three skills. Preserve all existing progress; never silently undo work.
 
 ## Intake: classify the mode
@@ -217,6 +219,8 @@ Before applying edits, offer an optional pressure-test pass using [pressure-test
   3. If the supersession is significant (a future implementer would ask why), state the reason as current-state text in the phase decisions or `## Appendix`; the plan never carries prior-state narrative and never produces an ADR
 - **AC ticking is done by the execution skills** (pair-programming / delegation) during the AC Review phase — do not tick ACs here unless the user explicitly confirms a criterion is already met.
 
+**Prerequisites.** When the change adds or removes something that the plan needs from outside, update `## Prerequisites` as [step 5b of `/devenv-plan`](../devenv-plan/SKILL.md#5b-find-the-prerequisites) says. An entry that is already ticked keeps its `met:`, unless the change makes it untrue.
+
 ### 3a. Material-change completeness reconciliation (required)
 
 When a refinement materially alters the plan, run a completeness reconciliation before recording revisions and writing.
@@ -271,6 +275,8 @@ Also run a decision-package parity check for every semantic decision/question to
 For this publish step, once issue number and local working copy are established, run the known `issue-artifact-upsert` path directly. Do not add ad-hoc `--help`, `command -v`, or routine dry-run checks unless a real ambiguity or command failure appears.
 
 Do not require a separate approval step for the write itself — the user invoked the skill to refine the plan; trust that intent. Git is the safety net.
+
+**Commit-aligned plan:** when a task, its number or a `commit:` bullet changed, run `markdown-plan-commit-table <file>` before the lint gate, and show the user the new table of planned commits. They change it by line number; change the bullet and run the tool again.
 
 ### 6. Report back
 

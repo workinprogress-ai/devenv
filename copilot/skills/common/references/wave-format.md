@@ -29,6 +29,10 @@ What "cleared" means depends on the work that waits for it:
 | --- | --- |
 | Grooming | Groomed: a grooming document on the ticket with nothing pending |
 | Planning | Planned: a plan on the ticket with no open questions |
-| Execution | Executed: released, or merged where the repo has no releases |
+| Execution | Executed: released, or merged where the repo has no releases, or closed where the ticket has no release of its own |
 
 Grooming and planning can therefore run ahead of releases.
+
+- **A ticket has no release of its own** when its work does not end in one release of one repo, such as a ticket in a planning repo that changes many repos.
+- **A title in quotes is never cleared.** Nobody can look up its state. It counts once the ticket's number stands in its place.
+- The state comes from the ticket, its plan, its PR and the release, not from the document around the table.

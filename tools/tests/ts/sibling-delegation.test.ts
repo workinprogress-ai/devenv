@@ -152,10 +152,7 @@ describe("sibling delegation without generated stubs", () => {
     mkdirSync(join(repo, "src"), { recursive: true });
     const env = {
       HOME: join(root, "home"),
-      GIT_AUTHOR_NAME: "T",
-      GIT_AUTHOR_EMAIL: "t@example.com",
-      GIT_COMMITTER_NAME: "T",
-      GIT_COMMITTER_EMAIL: "t@example.com",
+      GIT_CONFIG_GLOBAL: join(process.env.HOME ?? "", ".gitconfig"),
     };
     mkdirSync(env.HOME);
     const git = (...a: string[]): void => {

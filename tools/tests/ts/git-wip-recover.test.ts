@@ -19,10 +19,7 @@ let WIP_COMMIT = "";
 const GIT_ENV = (): Record<string, string> => ({
   ...process.env,
   HOME: join(TMP, "home"),
-  GIT_AUTHOR_NAME: "Test",
-  GIT_AUTHOR_EMAIL: "test@test.com",
-  GIT_COMMITTER_NAME: "Test",
-  GIT_COMMITTER_EMAIL: "test@test.com",
+  GIT_CONFIG_GLOBAL: join(process.env.HOME ?? "", ".gitconfig"),
 });
 
 function git(args: string[]): { status: number; stdout: string } {
@@ -50,8 +47,6 @@ beforeEach(() => {
   TEST_REPO = join(TMP, "repo");
   spawnSync("git", ["init", "-q", "--bare", REMOTE_REPO]);
   spawnSync("git", ["init", "-q", TEST_REPO], { env: GIT_ENV() });
-  spawnSync("git", ["config", "user.email", "test@test.com"], { cwd: TEST_REPO, env: GIT_ENV() });
-  spawnSync("git", ["config", "user.name", "Test"], { cwd: TEST_REPO, env: GIT_ENV() });
   spawnSync("git", ["remote", "add", "origin", REMOTE_REPO], { cwd: TEST_REPO, env: GIT_ENV() });
   writeFileSync(join(TEST_REPO, "file.txt"), "seed\n");
   git(["add", "file.txt"]);

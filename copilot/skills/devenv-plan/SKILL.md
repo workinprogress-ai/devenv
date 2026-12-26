@@ -286,7 +286,7 @@ Use the [plan template](./references/plan-template.md). Follow:
 - [Phase rules](./references/phase-rules.md) — Phase 1 is **Discovery & test scaffolding**; the last phase is **Cleanup & docs**; every phase must end committable (tests pass, coverage doesn't regress, single-PR sized)
 - Where the work introduces or changes important boundaries, add an early **Contracts & boundaries** phase (usually Phase 2, sometimes merged into late Phase 1 for smaller work) before broad implementation starts
 - When the plan-encoded review offer (4c) was accepted, place the dedicated **Review** phase immediately before **Cleanup & docs** with its default task set (run round → fold in approved findings → fixes → convergence gate)
-- The plan must follow this section order: `## Goals and Acceptance Criteria`, `## Context and Orientation`, `## Phase TOC`, `## Phases`, `## Appendix` *(optional unless required by source complexity)*, `## Pending Questions` *(optional)*, `## Reference Information`
+- The plan must follow this section order: `## Goals and Acceptance Criteria`, `## Context and Orientation`, `## Prerequisites` *(only when there are any; [how](#5b-find-the-prerequisites))*, `## Phase TOC`, `## Phases`, `## Appendix` *(optional unless required by source complexity)*, `## Pending Questions` *(optional)*, `## Reference Information`
 - `## Goals and Acceptance Criteria` must include an end-state paragraph plus important scope boundaries before the AC checklist
 - `## Context and Orientation` must be useful on its own to a human who may never read the task list
 - `## Context and Orientation` should be concise but substantive: each subsection should usually be 2-4 sentences with concrete repo-specific details (affected components, current behaviour, target behaviour, and constraints), not placeholder-style one-liners
@@ -334,9 +334,19 @@ The command guard refuses some commands to agents, so a task that runs one will 
 
 The mark is a planned stop, never a way around the guard: it never suggests disabling or weakening the guard, and it asks the user for a grant only through the plan's task, not by naming how a grant is made. See the `guard:` bullet in [task-format.md](./references/task-format.md).
 
+### 5b. Find the prerequisites
+
+Look for what the plan needs from outside before a phase can run: another ticket, a released version, access, a secret (its name only, never its value), a running service, or another team's work. Sources are the ticket and its dependencies, the grooming document, and what the exploration showed.
+
+1. Write each as one line of `## Prerequisites`, in the form of the [template](./references/plan-template.md): what is needed, how to check it, and which phase needs it. A plan that needs nothing leaves the section out. What a task needs from another task of the plan is a `depends on`, not a prerequisite.
+2. Check now what you can check read-only, such as a release, a merged PR, or a tool that is installed. Tick what is met, and add `met:` with a few words on how you checked it. Never tick an entry because it is probably met.
+3. Ask the user about the rest before the plan is approved. What only they can know, such as access or a secret, is ticked on their word: `met: the user said so on YYYY-MM-DD`. What is still missing stays open; it does not stop the planning.
+
 ### 6. Iterate until approved
 
 Show the draft in chat. Revise based on feedback. **Do not write the file yet.**
+
+For a `commit-aligned` plan, end the draft with the planned commits as a table: line number, title, and the tasks each one covers. The user approves them with the plan and changes them by line number, such as "2: fix instead of feat" or "join 3 and 4". Change the `commit:` bullet, never only the table, and show the table again.
 
 ### 6a. Decision carry-forward verification (required)
 
@@ -394,6 +404,8 @@ Header stamping at write time: set `commit_alignment:` per the interview answer 
 Stamp the header's `target_repos:` in every new plan: the same repositories as the **Target repo** line, as `owner/repo`, separated by commas. Tools read it, for example to check that an approved agenda still fits the plan.
 
 Stamp the **Target repo** line (template) from the interview answer: the single repo for a one-repo coding plan, or the declared repo set for a multi-repo plan that passed the cross-repo deviation gate or a mechanical objective — so the write surface is visible at the top of the plan, not buried in phase bodies.
+
+For a `commit-aligned` plan, run `markdown-plan-commit-table <file>` after writing it, and again after every later change to a `commit:` bullet or a task number: it writes the `## Commits` section after the phase table. Never write that section by hand.
 
 Revision policy: do not create, append, or normalize `## Revision History` in the plan. If an existing plan already contains that section, leave it unchanged unless the user explicitly asks to edit it.
 
@@ -459,9 +471,9 @@ A delegate run needs an agenda the user approved. `/devenv-delegate` asks for it
 
 On yes:
 
-1. Build the agenda per `/devenv-delegate`'s [agenda construction rules](../devenv-delegate/SKILL.md#6-confirm-and-start) and show the full table: phase, the plan's recommendation, mode, what happens at the boundary, and whether the plan stays synced to its issue. The user changes or approves it; an agenda that was not shown is not approved, except in an orchestrated run [in advance](#approval-in-advance).
+1. Build the agenda per `/devenv-delegate`'s [agenda construction rules](../devenv-delegate/SKILL.md#6-confirm-and-start) and show the full table: phase, the plan's recommendation, mode, what happens at the boundary, whether the plan stays synced to its issue, and in one line whether the run commits at the plan's commit points, with their titles from the `## Commits` table ([the rule](../devenv-delegate/SKILL.md#commits-during-the-run)). The user changes or approves it; an agenda that was not shown is not approved, except in an orchestrated run [in advance](#approval-in-advance).
    In an orchestrated run, propose `unattended` for the plan's AI-autonomous Review phase: the worker then decides on each finding itself, and the user can veto every decision at the hand-back. Say in the agenda table that the review [closes after at most 4 rounds](../common/references/plan-encoded-review.md#the-round-cap-under-unattended), also when findings are still open.
-2. Look for what would stop the run while nobody is there: open `[QUESTION]`s, `decision:` tasks, `owner: User` tasks and `guard:` marks. Settle the ones that can be settled now, and name the rest with the phase where the run will stop.
+2. Look for what would stop the run while nobody is there: open [prerequisites](#5b-find-the-prerequisites), `[QUESTION]`s, `decision:` tasks, `owner: User` tasks and `guard:` marks. Settle the ones that can be settled now, and name the rest with the phase where the run will stop.
 3. Put the sync answer at the end of the agenda line as `sync: auto` or `sync: off`; it is part of the approval. Get the fingerprint with `plan-parse <plan> --approval --agenda '<agenda line>'`, and write the section `## plan — approved YYYY-MM-DDTHH:MMZ` (UTC, no spaces in the time) with its two lines, without backticks, at the end of the plan's session file, exactly as described under [recorded approval](../common/references/session-coordination.md#recorded-approval-for-an-orchestrated-delegate-run). Copy the fingerprint; never work it out yourself. After a relayed approval it must be the one that the approval names; if it is not, ask again.
 4. Say what ends the approval: other target repos, a changed phase list, a changed agenda entry, or another plan sync. A plan that writes to several repos cannot run this way; say so instead of offering it.
 
@@ -485,7 +497,7 @@ When the discussion is enough, the user can say so before the plan is written, s
 - **It exists only in an orchestrated run**, for the plan of the worker's own ticket.
 - **Come back with a question** only when the plan goes beyond the discussion: another repo, a larger scope, a public contract that was not discussed, or an open decision that changes the result. The approval then does not cover the plan; ask for it again.
 - **It never covers** a commit, a permission, or work on another ticket.
-- **The report** has the link to the plan, each phase in one line, the agenda, the decisions you made after the approval, and what is needed before the run can start. The user can take the approval back until then.
+- **The report** has the link to the plan, each phase in one line, the agenda, the decisions you made after the approval, and what is needed before the run can start, with every open prerequisite. The user can take the approval back until then.
 
 #### Later changes
 
@@ -546,6 +558,10 @@ End-state paragraph, why the work is being done, and scope boundaries.
 ## Context and Orientation
 
 Human-oriented context loading section. Useful even if the reader stops here.
+
+## Prerequisites *(only when the plan needs something from outside)*
+
+- [ ] <what> — check: <how> — for: <phase>
 
 ## Phase TOC
 

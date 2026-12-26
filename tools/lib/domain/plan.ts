@@ -6,7 +6,7 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { headerField } from "./artifacts.ts";
-import { classifyCheckbox } from "./plan-grammar.ts";
+import { classifyCheckbox, inFence, inPrerequisites } from "./plan-grammar.ts";
 
 // One extracted record from the shared phase/AC/task pipeline.
 export interface PhaseRec { number: string; title: string; startLine: number }
@@ -23,8 +23,10 @@ export function parsePlan(content: string): Parsed {
   const tasks: TaskRec[] = [];
   const acs: AcRec[] = [];
   let currentPhase = "";
+  const outside = inPrerequisites(lines);
 
   for (let i = 0; i < lines.length; i++) {
+    if (outside[i]) continue;
     const line = lines[i] as string;
     const nr = i + 1;
 
@@ -71,6 +73,172 @@ export function parsePlan(content: string): Parsed {
     }
   }
   return { phases, tasks, acs };
+}
+
+// ---------------------------------------------------------------------------
+// Prerequisites: what the plan needs from outside, in a list of its own.
+// ---------------------------------------------------------------------------
+
+export interface Prerequisite {
+  /** What is needed. */
+  text: string;
+  /** How to find out whether it is there; "" when the entry does not say. */
+  check: string;
+  /** What needs it, such as "phase 2"; "" when the entry does not say. */
+  for: string;
+  /** How it was found to be there; "" while nobody has said so. */
+  met: string;
+  ticked: boolean;
+  /** Not ticked, or ticked without a word on how it was checked. */
+  open: boolean;
+}
+
+/**
+ * The entries of `## Prerequisites`, one checkbox line each:
+ * "- [ ] WHAT — check: HOW — for: phase N — met: HOW IT WAS CHECKED".
+ * A list item in another form is an open entry too, and so is a section that has
+ * text but no list, unless it says "None". An indented line without a checkbox
+ * belongs to the entry above it: a list item that names a field sets it, any other
+ * one adds to WHAT.
+ */
+export function planPrerequisites(content: string): Prerequisite[] {
+  return readPrerequisites(content).entries;
+}
+
+/** The entries, and the first line after them (or after "None") that belongs to none; "" without one. */
+function readPrerequisites(content: string): { entries: Prerequisite[]; stray: string } {
+  const lines = content.split(/\r?\n/);
+  const inside = inPrerequisites(lines);
+  const fenced = inFence(lines);
+  // Only the bare word: "None of the old clients may call v1" is a prerequisite.
+  const none = /^[*_(]*(?:none|nothing|n\/a|no (?:external )?prerequisites)[.)*_]*$/i;
+  const rule = /^(?:-{3,}|\*{3,}|_{3,})$/;
+  const entries: { ticked: boolean; body: string; notes: string; indent: number }[] = [];
+  let loose = "";
+  let stray = "";
+  let saidNone = false;
+  for (const [i, line] of lines.entries()) {
+    const text = line.trim();
+    if (!inside[i] || fenced[i] || text === "" || /^#+\s/.test(line) || /^<!--.*-->$/.test(text) || rule.test(text)) continue;
+    const item = /^(\s*)(?:[-*+]|\d+[.)])\s+(\[[ xX]?\](?!\())?\s*(.*)$/.exec(line);
+    const last = entries.at(-1);
+    const indent = /^\s*/.exec(line)![0].length;
+    if (last !== undefined && indent > last.indent && item?.[2] === undefined) {
+      if (item === null) last.body += ` ${text}`;
+      else if (/^(?:check|for|met):/.test(item[3] as string)) last.body += ` — ${item[3]}`;
+      else last.notes += ` ${item[3]}`;
+    } else if (item !== null) {
+      if (none.test(item[3] as string)) saidNone = true;
+      else if (item[3] !== "") entries.push({ ticked: /x/i.test(item[2] ?? ""), body: item[3] as string, notes: "", indent });
+    } else if (none.test(text)) saidNone = true;
+    else if (last !== undefined || saidNone) stray ||= text;
+    else loose ||= text;
+  }
+  if (entries.length === 0 && !saidNone && loose !== "") entries.push({ ticked: false, body: loose, notes: "", indent: 0 });
+  const read = entries.map(({ ticked, body, notes }) => {
+    const [text = "", ...rest] = body.split(/\s+(?:—|–|--?)\s+(?=(?:check|for|met):)/);
+    // A placeholder that was left in ("<how>") says nothing.
+    const field = (name: string): string => (rest.find((r) => r.startsWith(`${name}:`))?.slice(name.length + 1).trim() ?? "").replace(/^<(?![a-z][a-z0-9+.-]*:)[^<>]*>$/i, "");
+    const met = field("met");
+    return { text: `${text.trim()}${notes}`, check: field("check"), for: field("for"), met, ticked, open: !ticked || met === "" };
+  });
+  return { entries: read, stray };
+}
+
+// ---------------------------------------------------------------------------
+// Planned commits: the `commit:` bullets, and the `## Commits` section that
+// shows them.
+// ---------------------------------------------------------------------------
+
+export interface PlannedCommit {
+  title: string;
+  /** The tasks it covers as the bullet names them ("1.2–1.3, 1.6"), or the task that carries it. */
+  tasks: string;
+}
+
+/** Whether the plan declares commit points. */
+export function isCommitAligned(content: string): boolean {
+  return headerField(content, "commit_alignment") === "commit-aligned";
+}
+
+/** The planned commits in the order of the plan. An empty bullet names no commit. */
+export function planCommits(content: string): PlannedCommit[] {
+  const commits: PlannedCommit[] = [];
+  let task = "";
+  const lines = content.split(/\r?\n/);
+  const fenced = inFence(lines);
+  for (const [i, line] of lines.entries()) {
+    if (fenced[i]) continue;
+    if (/^#{1,6}\s/.test(line)) { task = ""; continue; }
+    const item = classifyCheckbox(line);
+    if (item !== null && item.indent === "") { task = item.kind === "task" ? item.id : ""; continue; }
+    const bullet = task === "" ? null : /^\s+-\s+commit:\s*(.*)$/.exec(line);
+    if (bullet === null) continue;
+    const text = (bullet[1] as string).trim();
+    const unit = /\(units?:\s*([^)]*)\)\s*$/.exec(text);
+    const title = (/^`([^`]+)`/.exec(text)?.[1] ?? text.slice(0, unit?.index ?? text.length)).trim();
+    if (title !== "") commits.push({ title, tasks: unit?.[1]?.trim() || task });
+  }
+  return commits;
+}
+
+/** The planned commits as a markdown table. */
+export function renderCommitTable(commits: readonly PlannedCommit[]): string {
+  const cell = (s: string): string => s.replaceAll("|", "\\|");
+  return [
+    "| # | Title | Tasks |",
+    "| --- | --- | --- |",
+    ...commits.map((c, i) => `| ${i + 1} | \`${cell(c.title)}\` | ${cell(c.tasks)} |`),
+  ].join("\n");
+}
+
+const COMMIT_SECTION = "## Commits";
+const COMMIT_NOTE = "<!-- Written by markdown-plan-commit-table from the commit: bullets of the tasks. Change those, not this table. -->";
+
+const sectionAt = (lines: readonly string[]): number => {
+  const fenced = inFence(lines);
+  return lines.findIndex((l, i) => !fenced[i] && l.trimEnd() === COMMIT_SECTION);
+};
+
+/**
+ * The plan with its `## Commits` section made from the bullets: replaced where it
+ * stands, else added after the phase table. A plan that is not commit-aligned, or
+ * that names no commit, has none. Only what this function writes is ever taken out:
+ * the heading, the note and the table below the note. Any other line stays.
+ */
+export function withCommitSection(content: string): string {
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
+  const lines = content.split(/\r?\n/);
+  const commits = isCommitAligned(content) ? planCommits(content) : [];
+  let at = sectionAt(lines);
+  if (at >= 0) {
+    let end = at + 1;
+    const skip = (what: (l: string) => boolean): void => {
+      while (end < lines.length && what(lines[end] as string)) end++;
+    };
+    const blank = (l: string): boolean => l === "";
+    skip(blank);
+    if (lines[end] === COMMIT_NOTE) {
+      end++;
+      skip(blank);
+      skip((l) => l.startsWith("|"));
+      skip(blank);
+    }
+    lines.splice(at, end - at);
+  }
+  if (commits.length === 0) return at >= 0 ? lines.join(eol) : content;
+  if (at < 0) {
+    const fenced = inFence(lines);
+    const find = (what: RegExp, from = 0): number => lines.findIndex((l, i) => i >= from && !fenced[i] && what.test(l));
+    const toc = find(/^##\s+Phase TOC\s*$/);
+    at = toc >= 0 ? find(/^##?\s/, toc + 1) : find(/^##\s+Phases\s*$|^#+\s+Phase\s+\d+/);
+    if (at < 0) at = lines.length;
+  }
+  const before = at > 0 && lines[at - 1] !== "" ? [""] : [];
+  lines.splice(at, 0, ...before, COMMIT_SECTION, "",
+    COMMIT_NOTE, "",
+    ...renderCommitTable(commits).split("\n"), "");
+  return lines.join(eol);
 }
 
 export interface LintReport {
@@ -138,6 +306,29 @@ export function lintPlan(file: string, parsed: Parsed, requireHeader: boolean,
     }
   }
 
+  // Prerequisites that nobody can check, or that count as met without a check.
+  const prerequisites = readPrerequisites(content);
+  if (prerequisites.stray !== "") warnings.push(`the text '${prerequisites.stray}' under the prerequisites belongs to no entry, so nobody is told about it — make it a list item`);
+  for (const p of prerequisites.entries) {
+    const missing = [p.check === "" ? "how to check it (check:)" : "", p.for === "" ? "what needs it (for:)" : "", p.ticked && p.met === "" ? "how it was checked, so it still counts as open (met:)" : ""].filter((m) => m !== "");
+    if (missing.length > 0) warnings.push(`prerequisite '${p.text}' does not say ${missing.join(", nor ")}`);
+  }
+
+  const planLines = content.split(/\r?\n/);
+  const read = inPrerequisites(planLines);
+  const fenced = inFence(planLines);
+  for (const [i, line] of planLines.entries()) {
+    if (/^##+\s.*\bprerequisites?\b/i.test(line) && !/^#+\s+Phase\s+\d/.test(line) && !fenced[i] && !read[i]) {
+      warnings.push(`the heading '${line.trim()}' at line ${i + 1} is not read as the plan's list of prerequisites — what the plan needs from outside belongs under '## Prerequisites'`);
+    }
+  }
+
+  // The table of planned commits — warning, so that a plan without one stays valid.
+  if (withCommitSection(content) !== content) {
+    const has = sectionAt(content.split(/\r?\n/)) >= 0;
+    warnings.push(`${has ? "the section '## Commits' does not match the commit: bullets" : "the plan has commit: bullets but no section '## Commits'"} — write it with: markdown-plan-commit-table ${file}`);
+  }
+
   // Header validation (only under --require-header — the upsert gate).
   const headerFound = content.slice(0, 1024).includes("DEVENV_ARTIFACT_V1");
   if (requireHeader) {
@@ -170,7 +361,7 @@ export function lintPlan(file: string, parsed: Parsed, requireHeader: boolean,
 }
 
 /** The --structure document. */
-export function planStructure(parsed: Parsed): object {
+export function planStructure(parsed: Parsed, content: string): object {
   const phases = parsed.phases.map((p) => ({
     number: p.number,
     title: p.title,
@@ -179,7 +370,7 @@ export function planStructure(parsed: Parsed): object {
       .filter((t) => t.phase === p.number)
       .map((t) => ({ id: t.id, done: t.done, text: t.text })),
   }));
-  return { phases, acs: parsed.acs.map((a) => ({ id: a.id, done: a.done })) };
+  return { phases, acs: parsed.acs.map((a) => ({ id: a.id, done: a.done })), prerequisites: planPrerequisites(content) };
 }
 
 /** The --census document. */

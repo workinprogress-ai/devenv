@@ -1,6 +1,6 @@
 // Tests for repo-commit, repo-create and repo-scratchpad.
 //
-// Subjects: the repo-commit wrapper (interactive-only contract), repo-create
+// Subjects: the repo-commit wrapper, repo-create
 // (types config + naming patterns + mocked-gh flows), and the repo-scratchpad
 // state machine (enter/carry/commit/reset/promote/exit/resume + restriction
 // refusals).
@@ -33,9 +33,10 @@ let TMP = "";
 function ensureTmp(): void {
   if (!TMP) {
     TMP = mkdtempSync(join(tmpdir(), `repotrio-${Date.now()}-${Math.random().toString(36).slice(2)}`));
-    // Empty global/system config: no ambient core.editor can leak into
-    // fixture repos (an opened editor tab is a real-session side effect).
-    writeFileSync(join(TMP, "gitconfig"), "");
+    // A global config with nothing but the identity the tools commit under, and an empty system
+    // one: no ambient core.editor can leak into fixture repos (an opened editor tab is a
+    // real-session side effect).
+    writeFileSync(join(TMP, "gitconfig"), "[user]\n\tname = Test\n\temail = test@example.com\n");
     writeFileSync(join(TMP, "gitconfig-system"), "");
   }
 }
@@ -51,10 +52,6 @@ function tmpPath(...parts: string[]): string {
 
 const GIT_ENV = (): Record<string, string> => ({
   ...process.env,
-  GIT_AUTHOR_NAME: "Test",
-  GIT_AUTHOR_EMAIL: "test@example.com",
-  GIT_COMMITTER_NAME: "Test",
-  GIT_COMMITTER_EMAIL: "test@example.com",
   // Config isolation: the ambient global core.editor (code --wait) must never
   // be reachable — repo-commit's editor fall-through would open an editor tab
   // in the user's session. Point both config scopes at throwaway files.
@@ -141,8 +138,6 @@ function commitRepo(): string {
   const repo = tmpPath(`rc-${Math.random().toString(36).slice(2)}`);
   mkdirSync(repo, { recursive: true });
   git(repo, ["init", "-q"]);
-  git(repo, ["config", "user.email", "test@example.com"]);
-  git(repo, ["config", "user.name", "Test"]);
   writeFileSync(join(repo, "init.txt"), "init\n");
   git(repo, ["add", "init.txt"]);
   git(repo, ["commit", "-q", "-m", "init"], { GIT_EDITOR: "true" });
@@ -166,19 +161,19 @@ describe("repo-commit wrapper", () => {
     C_REPO = commitRepo();
   });
 
-  it("--help exits 0 and mentions the interactive contract", () => {
+  it("--help exits 0 and mentions the editor contract", () => {
     const r = run(REPO_COMMIT, ["--help"]);
     expect(r.status).toBe(0);
-    expect(r.out).toContain("interactive");
+    expect(r.out).toContain("--edit");
   });
 
   it("refuses invocation with no arguments", () => {
     const r = run(REPO_COMMIT, [], { cwd: C_REPO });
     expect(r.status).not.toBe(0);
-    expect(r.out.includes("only argument") || r.out.includes("suggested commit message")).toBe(true);
+    expect(r.out.includes("only argument") || r.out.includes("commit message is required")).toBe(true);
   });
 
-  it("refuses -m (no non-interactive path)", () => {
+  it("refuses -m (the message is an argument)", () => {
     const r = run(REPO_COMMIT, ["-m", "sneaky message"], { cwd: C_REPO });
     expect(r.status).not.toBe(0);
     expect(r.out).toContain("refused");
@@ -208,7 +203,7 @@ describe("repo-commit wrapper", () => {
     stageOneFile(C_REPO);
     const saveEditor = writeEditor("save-editor", "#!/usr/bin/env bash\nexit 0\n");
     git(C_REPO, ["config", "core.editor", saveEditor]);
-    const r = run(REPO_COMMIT, ["sentinel overridden by config"], { cwd: C_REPO, env: { GIT_EDITOR: ":" } });
+    const r = run(REPO_COMMIT, ["sentinel overridden by config", "--edit"], { cwd: C_REPO, env: { GIT_EDITOR: ":" } });
     expect(r.status).toBe(0);
     expect(git(C_REPO, ["log", "-1", "--format=%s"]).stdout.trim()).toBe("sentinel overridden by config");
   });
@@ -217,7 +212,7 @@ describe("repo-commit wrapper", () => {
     stageOneFile(C_REPO);
     const shadow = shadowPathWithoutEditors();
     git(C_REPO, ["config", "core.editor", "true"]);
-    const r = run("node", [REPO_COMMIT, "should be refused"], {
+    const r = run("node", [REPO_COMMIT, "should be refused", "--edit"], {
       cwd: C_REPO,
       env: { PATH: shadow, GIT_EDITOR: "true", VISUAL: "true", EDITOR: "true" },
     });
@@ -229,7 +224,7 @@ describe("repo-commit wrapper", () => {
     stageOneFile(C_REPO);
     const shadow = shadowPathWithoutEditors();
     git(C_REPO, ["config", "core.editor", "true"]);
-    const r = run("node", [REPO_COMMIT, "should be refused"], {
+    const r = run("node", [REPO_COMMIT, "should be refused", "--edit"], {
       cwd: C_REPO,
       env: { PATH: shadow, GIT_EDITOR: undefined, VISUAL: undefined, EDITOR: undefined },
     });
@@ -242,7 +237,7 @@ describe("repo-commit wrapper", () => {
     // so the wrapper refuses rather than launching git's vi default.
     stageOneFile(C_REPO);
     const shadow = shadowPathWithoutEditors();
-    const r = run("node", [REPO_COMMIT, "refused"], {
+    const r = run("node", [REPO_COMMIT, "refused", "--edit"], {
       cwd: C_REPO,
       env: { PATH: shadow, GIT_EDITOR: ":", VISUAL: undefined, EDITOR: undefined },
     });
@@ -254,7 +249,7 @@ describe("repo-commit wrapper", () => {
     stageOneFile(C_REPO);
     // A "user who saves": editor keeps the file (deterministic, non-empty).
     const saveEditor = writeEditor("save-editor-keep", '#!/usr/bin/env bash\ncp "$1" "$1" 2>/dev/null || true\nexit 0\n');
-    const r = run(REPO_COMMIT, ["add greeting file"], { cwd: C_REPO, env: { GIT_EDITOR: saveEditor } });
+    const r = run(REPO_COMMIT, ["add greeting file", "--edit"], { cwd: C_REPO, env: { GIT_EDITOR: saveEditor } });
     expect(r.status).toBe(0);
     expect(git(C_REPO, ["log", "-1", "--format=%s"]).stdout.trim()).toBe("add greeting file");
     const files = git(C_REPO, ["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"]).stdout;
@@ -264,7 +259,7 @@ describe("repo-commit wrapper", () => {
   it("user editing the message in the editor wins over the suggestion", () => {
     stageOneFile(C_REPO);
     const editEditor = writeEditor("edit-editor", '#!/usr/bin/env bash\nprintf \'user-edited subject\\n\' > "$1"\n');
-    const r = run(REPO_COMMIT, ["suggested subject"], { cwd: C_REPO, env: { GIT_EDITOR: editEditor } });
+    const r = run(REPO_COMMIT, ["suggested subject", "--edit"], { cwd: C_REPO, env: { GIT_EDITOR: editEditor } });
     expect(r.status).toBe(0);
     expect(git(C_REPO, ["log", "-1", "--format=%s"]).stdout.trim()).toBe("user-edited subject");
   });
@@ -272,7 +267,7 @@ describe("repo-commit wrapper", () => {
   it("editor emptying the message aborts the commit (cancel path)", () => {
     stageOneFile(C_REPO);
     const emptyEditor = writeEditor("empty-editor", '#!/usr/bin/env bash\n: > "$1"\nexit 0\n');
-    const r = run(REPO_COMMIT, ["do not commit me"], { cwd: C_REPO, env: { GIT_EDITOR: emptyEditor } });
+    const r = run(REPO_COMMIT, ["do not commit me", "--edit"], { cwd: C_REPO, env: { GIT_EDITOR: emptyEditor } });
     expect(r.status).not.toBe(0);
     // Nothing committed; staged state preserved (diff --cached --quiet exit 1
     // = staged changes still present).
@@ -288,7 +283,7 @@ describe("repo-commit wrapper", () => {
     const hook = join(C_REPO, ".git", "hooks", "pre-commit");
     writeFileSync(hook, '#!/usr/bin/env bash\necho "Test suite failed! (mode: parallel)" >&2\necho "husky - pre-commit script failed (code 1)" >&2\nexit 1\n');
     chmodSync(hook, 0o755);
-    const r = run(REPO_COMMIT, ["hook should reject this"], { cwd: C_REPO, env: { GIT_EDITOR: saveEditor } });
+    const r = run(REPO_COMMIT, ["hook should reject this", "--edit"], { cwd: C_REPO, env: { GIT_EDITOR: saveEditor } });
     expect(r.status).not.toBe(0);
     expect(r.out).toContain("rejected by a pre-commit hook");
     expect(r.out).toContain("Test suite failed");
@@ -327,7 +322,7 @@ describe("repo-commit wrapper", () => {
       "FOO=1 true",
     ];
     for (const editor of editors) {
-      const r = run("node", [REPO_COMMIT, "should be refused"], {
+      const r = run("node", [REPO_COMMIT, "should be refused", "--edit"], {
         cwd: C_REPO,
         env: { PATH: shadow, GIT_EDITOR: editor, VISUAL: undefined, EDITOR: undefined },
       });
@@ -340,7 +335,7 @@ describe("repo-commit wrapper", () => {
   it("a real editor behind env still passes the gate", () => {
     stageOneFile(C_REPO);
     const saveEditor = writeEditor("save-editor-wrapped", "#!/usr/bin/env bash\nexit 0\n");
-    const r = run(REPO_COMMIT, ["wrapped real editor"], { cwd: C_REPO, env: { GIT_EDITOR: `env FOO=1 ${saveEditor}` } });
+    const r = run(REPO_COMMIT, ["wrapped real editor", "--edit"], { cwd: C_REPO, env: { GIT_EDITOR: `env FOO=1 ${saveEditor}` } });
     expect(r.status).toBe(0);
     expect(git(C_REPO, ["log", "-1", "--format=%s"]).stdout.trim()).toBe("wrapped real editor");
   });
@@ -599,8 +594,6 @@ function mockGitRepo(): string {
   const repo = tmpPath(`sp-${Math.random().toString(36).slice(2)}`);
   mkdirSync(repo, { recursive: true });
   git(repo, ["init", "-q"]);
-  git(repo, ["config", "user.email", "test@example.com"]);
-  git(repo, ["config", "user.name", "Test User"]);
   git(repo, ["remote", "add", "origin", "git@github.com:test-org/dummy.git"]);
   writeFileSync(join(repo, "README.md"), "");
   git(repo, ["add", "README.md"]);

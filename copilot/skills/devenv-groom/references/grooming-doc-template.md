@@ -10,7 +10,7 @@ updated_at_utc: <ISO-8601>
 
 # Grooming: <Feature / Epic Name>
 
-> **Status:** In Progress | Blocked | Complete
+> **Decisions:** open | settled
 > **Created:** YYYY-MM-DD
 > **Scope:** <one-line summary of the larger piece of work being groomed>
 
@@ -85,9 +85,9 @@ Write this section as the current target state. Do not include prior-state narra
 
 ## Related plans
 
-| Plan file | Repo | Phases | Status |
-| --------- | ---- | ------ | ------ |
-|           |      |        |        |
+| Plan | Repo |
+| ---- | ---- |
+|      |      |
 
 ## Revision History
 

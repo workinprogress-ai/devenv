@@ -3,7 +3,7 @@
 // grammar so these tools tick exactly the lines plan-parse counts.
 
 import { readFileSync, writeFileSync, renameSync, readdirSync } from "node:fs";
-import { classifyCheckbox, findCheckboxIndex } from "./plan-grammar.ts";
+import { classifyCheckbox, findCheckboxIndex, inPrerequisites } from "./plan-grammar.ts";
 
 /** AC numbers: AC-N, AC-N.N, AC-N.N.N */
 export function validateAcNumber(ac: string): boolean {
@@ -41,17 +41,24 @@ export function setItemCompleteAtLine(
   if (item === null) return;
   if ((state === "complete") === item.done) return;
   lines[lineNo - 1] = line.replace(/^([ \t]*-[ \t]+\[)[ xX](\])/, `$1${state === "complete" ? "x" : " "}$2`);
+  replaceFile(file, lines.join("\n"));
+}
+
+/** Write a file via temp+rename, so that a reader never sees half of it. */
+export function replaceFile(file: string, content: string): void {
   const tmp = `${file}.tmp-${process.pid}`;
-  writeFileSync(tmp, lines.join("\n"));
+  writeFileSync(tmp, content);
   renameSync(tmp, file);
 }
 
 // Counts cover top-level items only, matching what plan-parse counts.
 function countKind(content: string, kind: "task" | "ac"): { completed: number; total: number } {
   let total = 0, completed = 0;
-  for (const line of content.split("\n")) {
+  const lines = content.split("\n");
+  const outside = inPrerequisites(lines);
+  for (const [i, line] of lines.entries()) {
     const c = classifyCheckbox(line);
-    if (c === null || c.kind !== kind || c.indent !== "") continue;
+    if (outside[i] || c === null || c.kind !== kind || c.indent !== "") continue;
     total++;
     if (c.done) completed++;
   }

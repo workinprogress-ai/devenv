@@ -46,7 +46,7 @@ fi
 
 {
     echo "error: this commit did not come through the sanctioned commit wrapper ($signal marks an AI-host session)."
-    echo "       Commit with /devenv-commit (repo-commit), which opens the editor gate for the user."
+    echo "       Commit with /devenv-commit (repo-commit), after the user has approved the titles."
     echo "       A person committing from a normal terminal is not affected."
 } >&2
 exit 1

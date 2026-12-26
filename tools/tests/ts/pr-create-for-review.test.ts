@@ -26,10 +26,7 @@ let TO = "";
 const GIT_ENV = (): Record<string, string> => ({
   ...process.env,
   HOME: join(TMP, "home"),
-  GIT_AUTHOR_NAME: "t",
-  GIT_AUTHOR_EMAIL: "t@example.test",
-  GIT_COMMITTER_NAME: "t",
-  GIT_COMMITTER_EMAIL: "t@example.test",
+  GIT_CONFIG_GLOBAL: join(process.env.HOME ?? "", ".gitconfig"),
 });
 
 function git(args: string[], cwd = CLONE): { status: number; stdout: string } {
@@ -44,8 +41,6 @@ beforeEach(() => {
   CLONE = join(TMP, "work", "proj");
   spawnSync("git", ["init", "-q", "--bare", ORIGIN]);
   spawnSync("git", ["init", "-q", CLONE], { env: GIT_ENV() });
-  spawnSync("git", ["config", "user.email", "t@example.test"], { cwd: CLONE, env: GIT_ENV() });
-  spawnSync("git", ["config", "user.name", "t"], { cwd: CLONE, env: GIT_ENV() });
   spawnSync("git", ["remote", "add", "origin", ORIGIN], { cwd: CLONE, env: GIT_ENV() });
   for (const n of ["1", "2", "3"]) {
     writeFileSync(join(CLONE, "f.txt"), `c${n}\n`);

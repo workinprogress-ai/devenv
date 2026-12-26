@@ -37,10 +37,61 @@ export function classifyCheckbox(line: string): CheckboxLine | null {
   return { kind: "other", id: "", done, indent, body };
 }
 
+/** For each line whether it belongs to a fenced code block; an example in one is no part of the plan. */
+export function inFence(lines: readonly string[]): boolean[] {
+  const fenced: boolean[] = [];
+  let open = "";
+  let start = 0;
+  for (const [i, line] of lines.entries()) {
+    const mark = /^\s*(`{3,}(?!.*`)|~{3,})(.*)$/.exec(line.replace(/\r$/, ""));
+    if (open === "") {
+      open = mark?.[1] ?? "";
+      start = i;
+      fenced.push(open !== "");
+      continue;
+    }
+    if (mark !== null && (mark[1] as string).startsWith(open) && (mark[2] as string).trim() === "") open = "";
+    fenced.push(true);
+  }
+  // A block that is never closed must not hide the rest of the plan.
+  return open === "" ? fenced : fenced.fill(false, start);
+}
+
+const PREREQUISITES = /^(?:\d+(?:\.\d+)*[.)]?\s+)?[*_]*prerequisites?[*_]*\s*(?::|\(.*\))?[*_]*\s*#*\s*$/i;
+
+/**
+ * For each line whether it belongs to the "Prerequisites" section: what the plan
+ * needs from outside. Its checkboxes are neither tasks nor criteria. The heading
+ * may carry a number, bold marks, a colon or a remark in parentheses, and have any
+ * level from 2; below a phase only level 2 counts, because tasks may follow a
+ * lower one. lintPlan warns about a heading that is close to it but not read.
+ */
+export function inPrerequisites(lines: readonly string[]): boolean[] {
+  const fenced = inFence(lines);
+  let level = 0; // of the section's heading; 0 outside the section
+  let inPhase = false;
+  return lines.map((line, i) => {
+    const heading = fenced[i] ? null : /^(#+)\s+(.*)/.exec(line);
+    if (heading === null) return level > 0;
+    const own = (heading[1] as string).length;
+    const title = heading[2] as string;
+    if (/^Phase\s+\d/.test(title)) {
+      inPhase = true;
+      level = 0;
+      return false;
+    }
+    if (own <= 2) inPhase = false;
+    if (!inPhase && own >= 2 && PREREQUISITES.test(title)) level = own;
+    else if (own <= level) level = 0;
+    return level > 0;
+  });
+}
+
 /** The first line index (0-based) holding a checkbox item of this kind and id, or -1. */
 export function findCheckboxIndex(lines: readonly string[], kind: "task" | "ac", id: string): number {
+  const outside = inPrerequisites(lines);
   for (let i = 0; i < lines.length; i++) {
-    const c = classifyCheckbox(lines[i] as string);
+    const c = outside[i] ? null : classifyCheckbox(lines[i] as string);
     if (c && c.kind === kind && c.id === id && taskIdBoundaryOk(c)) return i;
   }
   return -1;

@@ -232,8 +232,6 @@ describe("repo-commit --fix", () => {
     const fixtureRoot = h.root;
     const fresh = join(fixtureRoot, "fresh");
     spawnSync("git", ["init", "-q", "-b", "master", fresh], { encoding: "utf8" });
-    spawnSync("git", ["-C", fresh, "config", "user.email", "t@example.com"], { encoding: "utf8" });
-    spawnSync("git", ["-C", fresh, "config", "user.name", "T"], { encoding: "utf8" });
     spawnSync("git", ["-C", fresh, "commit", "-q", "--allow-empty", "--no-verify", "-m", "chore: root"], { encoding: "utf8" });
     spawnSync("git", ["-C", fresh, "commit", "-q", "--allow-empty", "--no-verify", "-m", "chore: second"], { encoding: "utf8" });
     writeFileSync(join(fresh, "s.txt"), "s\n");

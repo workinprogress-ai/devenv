@@ -408,19 +408,21 @@ git merge-into <target> [<source>]
 
 ### `repo-commit`
 
-The single sanctioned commit wrapper (source: `tools/ts/repo-commit.ts`; invoke via the `tools/repo-commit` entry on `PATH`). The suggested message arrives on argv or via `--file <path>` (preferred for anything longer than a one-line subject — immune to shell mangling). On terminal and native VS Code paths, the configured editor opens with the message and only a non-empty human save commits. The tool refuses options (`-m`, `--yes`), non-interactive editors, and an empty index.
+The single sanctioned commit wrapper (source: `tools/ts/repo-commit.ts`; invoke via the `tools/repo-commit` entry on `PATH`). It commits the staged changes with the message given on argv or via `--file <path>` (preferred for anything longer than a title — immune to shell mangling), and opens no editor. It refuses other options (`-m`, `--yes`) and an empty index. The user approves the titles before `/devenv-commit` calls it; the tool itself asks nothing.
 
-No-TTY AI sessions use an approval broker. The invoking `/devenv-commit` skill starts the lane with `--approval-session <opaque-token>`; `repo-commit` writes a one-use owner-only request below the Git common dir and exits without committing. The request is bound to the session token, repository, HEAD, staged diff, proposed message, lane, target, and a 10-minute expiry. The skill presents those facts through the host's structured prompt and writes a typed approve/edit/cancel response. The resume invocation supplies `--approval-request <path>` and `--approval-response <path>`; the tool atomically consumes the request, rechecks every identity field and digest, then runs the exact normal/amend/reword Git path with normal hooks. The approved message keeps the `Change-Id` trailer that `prepare-commit-msg` adds (a `Change-Id` already in the approved message is kept instead), and `--approval-request` may be given as a relative path. Replay, cancellation, timeout, malformed data, cross-session/repository mismatch, staged drift, and message drift cannot create a commit. Passing `--approval-session` on a TTY session is inert — the editor lane applies and no request is written.
+**Message checks.** Before git runs, the message must pass the repo's commitlint rules and the AI-attribution check, have at most 5 bullets, and no bullet longer than 100 characters. A bullet includes its indented continuation lines; code blocks, trailers and a `BREAKING CHANGE:` footer do not count. A message identical to HEAD's is refused, because it is nearly always a stale one. With `--dry-run` the tool runs these checks, and with `--push` also those of the push, commits nothing, and needs nothing staged. The commit hooks always run, their output streams live, and nothing skips them.
 
-The existing no-terminal VS Code-tab exception remains available only when `core.editor` is exactly `code --wait`, a VS Code IPC hook is attached, and the real remote CLI exists below `~/.vscode-server/bin`. It is never discovered from an arbitrary `PATH` command. TTY paths and the VS Code-tab path use a generated launcher that records editor status; AI broker paths use the host prompt as the human-attribution boundary instead. Environment-supplied editors (`GIT_EDITOR`, `VISUAL`, `EDITOR`) never prove human approval on their own. Never stages (except via `--wip`), never bypasses hooks on gated lanes, never runs tests. A staged-stat echo (`staged: N files, +A −B`) keeps commit size visible before approval.
+**Identity.** Every lane commits only under the identity in the user's global git config, and `--push` refuses commits whose author or committer is nobody. See [Whose commit it is](Commit-Conventions.md#whose-commit-it-is). `git-wip`, `pr-create` and `pr-create-for-review` check the same.
 
-On a normal/editor failure, the tool classifies the result from the editor launch marker and saved message rather than stderr. On a broker failure, it reports the typed verification failure and leaves the index untouched. Git output is unredirected during the normal commit path: hook output streams live, and hook rejection means no commit exists.
+**`--edit`** opens the configured editor on the message, for a normal commit, `--amend` and `--reword`. Only a non-empty save commits, and what the user saves is not held to the bullet limits. The tool refuses non-interactive editors. Without a terminal it accepts only a VS Code tab: `core.editor` is exactly `code --wait`, a VS Code IPC hook is attached, and the real remote CLI exists below `~/.vscode-server/bin`. It is never discovered from an arbitrary `PATH` command, and editors from the environment (`GIT_EDITOR`, `VISUAL`, `EDITOR`) are no proof of a human. When such a commit fails, the tool tells an editor that did not launch, an emptied message and a rejecting hook apart by the editor's recorded exit status and the saved message.
 
-The `--amend` lane folds staged content into HEAD whose fold window is still open under the same editor gate, preloading HEAD's existing message under a leading `# EDIT of a previous commit` banner (stripped by `--cleanup=strip`); with a clean index the amend is a **message-only rewrite** of HEAD (git replaces the message, the tree is untouched) — the sanctioned route for editing HEAD's message when nothing is staged (the staged-stat echo and dry-run output state which case applies); the normal lane's editor file carries an analogous `# NEW commit on top of: <sha> <subject>` banner; refuses fail-closed when master has already landed HEAD — the boundary is master-reachability (`origin/master`, or local `master` in repos without one), or a tag naming the commit — not remote-ref presence, so a pushed-but-unlanded PR-branch HEAD stays foldable (remediation named: `--fix` or a plain fix commit).
+**`--push`** pushes the branch after the commit, or after `--amend`, `--fix` or `--reword`, and sets its upstream on the first push. Alone, with nothing staged, it pushes the commits that are there. It names every commit that it publishes, also earlier ones, and refuses when an unpushed `WIP:` commit is among them; with `--dry-run` it only names them. It pushes to the branch's own name, whatever `push.default` or the upstream say, and never by force. It refuses before anything is changed: on a protected branch (the remote's default branch, `master`, `main`, `develop`, `trunk`, `release/*`, `channels/*`), on a detached HEAD, without a remote, when the remote branch has commits the local one lacks, and when the lane would rewrite a commit the remote branch already has. The last two would need a force push, which is the user's. If the push itself fails, the commit stays and the tool says so.
 
-The `--fix <ref>` lane folds staged content into an earlier local commit as one editorless operation: preflight (staged required; target an ancestor of HEAD; not HEAD; not the root commit; fold window open — not landed in master, not tagged; HEAD redirects to `--amend`) → no other pending `fixup!`/`squash!`/`amend!` commit in the rewritten range (refused before any mutation: `--autosquash` would fold them too) → backup branch `backup/pre-fixup-<head>` → fixup commit (hooks run; this repo's commitlint config ignores `fixup!`/`squash!` subjects — a target repo without that ignores entry fails closed at the fixup commit, with the backup-branch recovery printed) → `GIT_SEQUENCE_EDITOR=: git rebase --autosquash --autostash -i <target>~1` (run with `rebase.updateRefs=false`, so a user-level `updateRefs=true` cannot move the backup branch) → verify against the saved old HEAD sha → report (folded target, backup ref, `--force-with-lease` reminder; never pushes). A conflict auto-aborts the rebase — the fixup commit survives at HEAD, nothing lost, state fully `git status`-describable. Bare `--fix` on a TTY opens an eligible-target picker (local-only ancestors, HEAD excluded); without a TTY it refuses with "pass a ref". `--dry-run` resolves and prints the target, staged stat, and rehash range without touching anything.
+The `--amend` lane folds staged content into HEAD while its fold window is open. It keeps HEAD's message, or replaces it with the one of `--file`; the commit's `Change-Id` is kept unless the new message carries its own. With a clean index it is a **message-only rewrite** of HEAD and needs `--file` or `--edit`. In the editor the message stands under a leading `# EDIT of a previous commit` banner (stripped by `--cleanup=strip`), and a new commit's under `# NEW commit on top of: <sha> <subject>`. It refuses fail-closed when master has already landed HEAD — the boundary is master-reachability (`origin/master`, or local `master` in repos without one), or a tag naming the commit — not remote-ref presence, so a pushed-but-unlanded PR-branch HEAD stays foldable (remediation named: `--fix` or a plain fix commit).
 
-The `--reword <ref>` lane changes an earlier commit's message only: preflight (target an ancestor of HEAD; HEAD is valid on a clean index — a message-only rewrite, with staged content refused in favor of `--amend`; not the root commit; fold window open, same boundary as `--amend`/`--fix`) → backup branch `backup/pre-reword-<head>` → a rebase whose sequence-editor script marks the target `reword` and opens the user's editor on its message (the save is the permission gate; emptying the message aborts) → verify (the target's full message, `%B`, at its ancestry depth in the rewritten stack is compared against its message saved before the rebase, and the tree is compared against the saved old HEAD sha — a reword never touches content) → report with the recovery recipe. A reword whose message is saved unchanged is a clean no-op: exit 0 with a plain message, the branch is restored to its old HEAD if the rebase re-stamped it, and the backup branch this run created is removed — nothing is left changed. Staged content is not required and is left untouched; hooks run on the rebase; `--dry-run` prints the plan and mutates nothing. `--reword` runs with `rebase.updateRefs=false` and `rebase.autoSquash=false` (a user-level `rebase.autoSquash=true` can never reorder or fold commits during a reword), and refuses a range that holds a `fixup!`/`squash!`/`amend!` commit before any mutation. It refuses a range that contains merge commits (an interactive rebase would flatten them; reword by hand with `git rebase --rebase-merges`). A body-only or trailer-only reword is accepted — the subject need not change. Mutually exclusive with the other lanes; the ref must immediately follow `--reword`. After `--fix` and `--reword` the report ends with a remote-tracking note that says `diverged` only when the branch is both ahead of and behind its upstream (push with `--force-with-lease`), and otherwise reports ahead-only (a plain push suffices), behind-only, in sync, or no remote tracking.
+The `--fix <ref>` lane folds staged content into an earlier local commit as one editorless operation: preflight (staged required; target an ancestor of HEAD; not HEAD; not the root commit; fold window open — not landed in master, not tagged; HEAD redirects to `--amend`) → no other pending `fixup!`/`squash!`/`amend!` commit in the rewritten range (refused before any mutation: `--autosquash` would fold them too) → backup branch `backup/pre-fixup-<head>` → fixup commit (hooks run; this repo's commitlint config ignores `fixup!`/`squash!` subjects — a target repo without that ignores entry fails closed at the fixup commit, with the backup-branch recovery printed) → `GIT_SEQUENCE_EDITOR=: git rebase --autosquash --autostash -i <target>~1` (run with `rebase.updateRefs=false`, so a user-level `updateRefs=true` cannot move the backup branch) → verify against the saved old HEAD sha → report (folded target, backup ref, `--force-with-lease` reminder). A conflict auto-aborts the rebase — the fixup commit survives at HEAD, nothing lost, state fully `git status`-describable. Bare `--fix` on a TTY opens an eligible-target picker (local-only ancestors, HEAD excluded); without a TTY it refuses with "pass a ref". `--dry-run` resolves and prints the target, staged stat, and rehash range without touching anything.
+
+The `--reword <ref>` lane changes an earlier commit's message only: preflight (target an ancestor of HEAD; HEAD is valid on a clean index — a message-only rewrite, with staged content refused in favor of `--amend`; not the root commit; fold window open, same boundary as `--amend`/`--fix`) → backup branch `backup/pre-reword-<head>` → a rebase whose sequence-editor script marks the target `reword` and puts the message of `--file` there, or opens the editor on it with `--edit` (emptying the message aborts); one of the two is required → verify (the target's full message, `%B`, at its ancestry depth in the rewritten stack is compared against its message saved before the rebase, and the tree is compared against the saved old HEAD sha — a reword never touches content) → report with the recovery recipe. A reword that leaves the message unchanged is a clean no-op: exit 0 with a plain message, the branch is restored to its old HEAD if the rebase re-stamped it, and the backup branch this run created is removed — nothing is left changed. Staged content is not required and is left untouched; hooks run on the rebase; `--dry-run` prints the plan and mutates nothing. `--reword` runs with `rebase.updateRefs=false` and `rebase.autoSquash=false` (a user-level `rebase.autoSquash=true` can never reorder or fold commits during a reword), and refuses a range that holds a `fixup!`/`squash!`/`amend!` commit before any mutation. It refuses a range that contains merge commits (an interactive rebase would flatten them; reword by hand with `git rebase --rebase-merges`). A body-only or trailer-only reword is accepted — the subject need not change. Mutually exclusive with the other lanes; the ref must immediately follow `--reword`. After `--fix` and `--reword` the report ends with a remote-tracking note that says `diverged` only when the branch is both ahead of and behind its upstream (push with `--force-with-lease`), and otherwise reports ahead-only (a plain push suffices), behind-only, in sync, or no remote tracking.
 
 The `--fold-window` lane is a read-only report: the branch's foldable commits (not landed in master, per the fold-window boundary above) newest-first, each with the files it touched, plus a cross-check naming fold candidates among them that the staged/working changes overlap. No staging requirement, no mutation; mutually exclusive with the other lanes.
 
@@ -430,11 +432,14 @@ The `--wip` lane delegates to `git-wip`: stages everything (unless `--staged-onl
 
 ```bash
 repo-commit "feat(sync): add retry with backoff"
-repo-commit --file .local-artifacts/msg.txt   # long messages: write to a temp file first
+repo-commit --file .local-artifacts/msg.txt --push   # commit, then push the branch
+repo-commit --push                               # push the commits that are there
+repo-commit --push --dry-run                     # name the commits that would be pushed
+repo-commit --edit "feat(sync): add retry"       # the user writes the message in the editor
 repo-commit --wip "checkpoint before refactor"   # WIP lane (delegates to git-wip)
 ```
 
-Governance: only the `/devenv-commit` skill invokes this tool (see the `no-mutating-git` rule in `copilot/copilot-rules.md`). All other skills hand off to that skill when the user says "commit this".
+Governance: only the `/devenv-commit` skill invokes this tool, `/devenv-delegate` at the commit points of its plan, and `/devenv-open-pr` its `--push` (see the `no-mutating-git` rule in `copilot/copilot-rules.md`). All other skills hand off to that skill when the user says "commit this".
 
 ### `repo-stage`
 
@@ -458,6 +463,27 @@ repo-stage --batch .local-artifacts/batch-1.md --group 2 --dry-run
 ```
 
 Exit 0 success/no-op, 1 validation failure, 2 usage error.
+
+### `repo-branch`
+
+Keeps the branches of cloned repos current without raw git. It is for you and for `/devenv-orchestrate`; no other skill may run it. REPO is the folder of a clone.
+
+```bash
+repo-branch status repos/app repos/web           # branch, open files, unpushed commits, how far behind (--json)
+repo-branch start repos/app --name 41-export-csv # new branch from the remote's default branch
+repo-branch switch repos/app 41-export-csv       # existing branch, local or only on the remote
+repo-branch update repos/app                     # fast-forward the current branch to its remote
+repo-branch finish repos/app                     # after the merge: back to the default branch
+repo-branch finish repos/app --branch 41-export-csv # the same for that branch, also when another one is checked out
+```
+
+- Every command fetches first, several repos side by side. When the fetch fails, nothing is changed, so a branch is never started from an old state.
+- A new branch does not track the default branch, so a push can never go there.
+- `finish` checks that the work is on the remote's default branch, with the same check as `git prune-branches`, which recognizes a rebase merge. Then it switches to the default branch, fast-forwards it and deletes the local branch. When commits are missing there, it names them and changes nothing. A squash merge of several commits is not recognized. With `--branch NAME`, and another branch checked out, it only deletes the local NAME once its work has landed: no file and no other branch changes, so the next ticket can already be at work in the clone.
+- It refuses uncommitted files, a rebase or merge in progress, `HEAD` on no branch, a repo that a worker which has not ended uses for another ticket, or for the same one when it changes code, is in the middle of a turn or is open with you, and the workspace itself. The ticket of a branch is the number its name starts with. `finish` also refuses while any worker of that ticket has not ended.
+- Ignored files, such as `.local-artifacts/`, do not count as uncommitted and are never overwritten.
+- It never stashes, resets, rebases, forces, pushes, or deletes a remote branch.
+- Of several repos, the ones that are not refused are done; exit code 3 says that one was refused.
 
 ### `repo-batch-draft`
 
@@ -699,8 +725,20 @@ Retrieves a pull request's details as structured JSON. Useful for scripting,
 automation, and feeding PR context to AI agents.
 
 ```bash
-pr-get PR# [--pretty]
+pr-get PR# [--checks] [--pretty]
 ```
+
+`--checks` answers whether the PR can be merged now. It adds each check with its
+result, who requested changes, and `merge` with a `state` and the `reasons`:
+
+| `merge.state` | Means |
+|---|---|
+| `ready` | Open, no draft, no conflict, no requested changes, and every check passed |
+| `wait` | Only something that is still running stands in the way |
+| `hold` | A draft, a conflict, requested changes, a failed check, or a rule of the repo stands in the way |
+
+It says `ready` also when there are no checks; `checks` is then empty. On GitHub the
+token needs the right to read checks.
 
 **Examples:**
 
@@ -3725,9 +3763,35 @@ markdown-plan-complete-ac --uncomplete AC-3 AC-4
   criterion could not be updated.
 - Relies on `tools/lib/domain/markdown.ts` for all checkbox manipulation logic.
 
+### `markdown-plan-commit-table`
+
+Writes the section `## Commits` of a plan: every planned commit with its line
+number, title and the tasks it covers. The table is made from the `commit:`
+bullets of the tasks, which stay the source. To change a commit, change its
+bullet and run the tool again; never edit the table.
+
+```bash
+# Write the section, or replace the one that is there
+markdown-plan-commit-table .local-artifacts/Plan-issue-42-001.md
+
+# Only show the table
+markdown-plan-commit-table .local-artifacts/Plan-issue-42-001.md --print
+```
+
+**Notes:**
+
+- The section stands after the phase table. It shows the planned layout only: no
+  progress and no commit hashes.
+- Only a plan with `commit_alignment: commit-aligned` in its header and at least
+  one `commit:` bullet has the section. For any other plan the tool adds none, and
+  removes one that is left over.
+- `plan-parse --lint` warns when the section is missing or does not match the
+  bullets. The plan stays valid.
+
 ### `plan-parse`
 
-Parse and validate plan files (JSON output). Modes: `--summary` (task counts,
+Parse and validate plan files (JSON output). Modes: `--structure` (the default:
+phases, tasks, criteria and prerequisites), `--summary` (task counts,
 weighted progress percentage, AC/question tallies), `--census` (per-phase task
 counts), `--anchors` (forward-comment anchor file list), `--lint` (structural
 validation, with `--require-header` making the artifact header mandatory), and
@@ -3736,7 +3800,7 @@ validation, with `--require-header` making the artifact header mandatory), and
 **Usage:**
 
 ```bash
-plan-parse <PLAN_FILE> --summary | --census | --anchors | --lint [--require-header]
+plan-parse <PLAN_FILE> [--structure] | --summary | --census | --anchors | --lint [--require-header]
 plan-parse <PLAN_FILE> --approval --agenda "1 delegate | 2 supervised (per-task) | 3 gate"
 ```
 
@@ -3767,6 +3831,14 @@ plan-parse <PLAN_FILE> --approval --agenda "1 delegate | 2 supervised (per-task)
 - AC: the item text starts with `AC-N[.N...]`, optionally after an
   `<a id="ac-N"></a>` anchor and bold. `AC-1.2` is an AC of its own, never
   `AC-1`; an AC mentioned mid-line does not make the item an AC.
+- Prerequisite: a list item under `## Prerequisites`, in the form
+  `- [ ] WHAT — check: HOW — for: phase N — met: HOW IT WAS CHECKED`. Nothing in
+  that section counts as a task or an AC, whatever it starts with. `--structure`
+  lists the entries; one is open while it is not ticked or has no `met:`.
+  A list item without a checkbox, or a section with text but no list, is read as
+  an open entry; a bare "None" is not. `--lint` warns about a similar heading that
+  is not read, about text that belongs to no entry, and about a missing `check:`,
+  `for:` or, on a ticked entry, `met:`.
 - Only top-level items (no indentation) are counted by `plan-parse` and the
   progress lines; nested bullets are detail.
 - `--anchors` keeps the full extension (`.json`, `.csproj`, `.yaml`).
@@ -3878,13 +3950,15 @@ what to start and talks to the user. Workers follow the
 |---|---|---|
 | `agent-trust` | User; the orchestrating session runs only `agent-trust check` | Trusts the repos of a run in one step, so that workers can start in them |
 | `agent-start` | Orchestrating session | Checks whether a worker may start, starts it with its launch brief, records it |
-| `agent-list` | Both; `--follow` only the user | Lists the workers of a run with their state, the reports that still wait for an answer, and the models in use; `--follow` keeps the list on the user's screen |
+| `agent-list` | Both | Lists the workers of a run with their state, the reports that still wait for an answer, and the models in use |
+| `agent-control-panel` | User | Keeps the list on the user's screen, shows what the highlighted worker last reported, and opens it in the terminal or in VS Code |
 | `agent-wait` | Orchestrating session | Waits until a worker reports or falls silent, and prints why as JSON |
 | `agent-report` | Worker | Writes a worker's report for the orchestrator |
 | `agent-send` | Orchestrating session | Gives a worker its next message, marked as the orchestrator's or the user's words |
 | `agent-model` | Both, at the user's request | Puts workers on another model at the user's request, with their conversation |
-| `agent-next` | User | Opens the worker that has waited longest, in the terminal or in VS Code, then the next |
-| `agent-open` | Orchestrating session | Stops a worker so that the user can open its session in the VS Code panel, and says how |
+| `agent-config` | Both, with the user's values | Shows and changes the personal settings for workers: the limit, the CLI, and the model for each level of work |
+| `agent-next` | User | Opens the worker that has waited longest, in the terminal or in VS Code |
+| `agent-open` | Orchestrating session; `--terminal` only the user | Stops a worker so that the user can open its session in the VS Code panel, and says how; with `--vscode`, opens it there in a tab. With `--terminal`, opens it in the user's terminal without stopping it |
 | `agent-stop` | Orchestrating session | Ends workers for good and releases a ticket's place |
 
 The user can run the tools of the orchestrating session as well. A worker can run
@@ -3896,12 +3970,18 @@ only `agent-report` and the read-only `agent-list`.
 agent-start --run sprint-12 --ticket acme/app#41 --skill devenv-plan \
     --repo repos/app --commission "Write the plan and publish it to the ticket."
 agent-wait --run sprint-12                         # returns when a worker reports
-agent-send --run sprint-12 --worker plan-41 --relay "Keep the old endpoint name."
-agent-wait --run sprint-12 --handled plan-41:1     # mark report 1 as handled, wait on
-agent-open --run sprint-12 --worker plan-41        # the user wants to work in it, in the VS Code panel
-agent-send --run sprint-12 --worker plan-41 --take-back --message "The user is done; finish and report."
-agent-stop --run sprint-12 --worker plan-41
+agent-send --run sprint-12 --worker plan-app-41 --relay "Keep the old endpoint name."
+agent-wait --run sprint-12 --handled plan-app-41:1     # mark report 1 as handled, wait on
+agent-open --run sprint-12 --worker plan-app-41        # the user wants to work in it, in the VS Code panel
+agent-send --run sprint-12 --worker plan-app-41 --take-back --message "The user is done; finish and report."
+agent-stop --run sprint-12 --worker plan-app-41
 ```
+
+**Names:** a worker is named after its skill, the last part of its ticket's repo name
+and the ticket: `plan-app-41` for `/devenv-plan` on `acme/app#41`, or
+`commit-try-chain-12` for `acme/lib.cs.flow.try-chain#12`. When the run needs the same
+name again, `-2` follows. The name is the `--worker` value of every tool, stands in the
+lists and the panel, and ends the session's name in the CLI and in VS Code.
 
 **Launch rules** (`agent-start`, exit 3 when one applies):
 
@@ -3917,7 +3997,9 @@ agent-stop --run sprint-12 --worker plan-41
   active session named in the repo's session files; a worker that writes
   documents in a repo where code is being changed, or the other way around; a
   delegate start in a repo without an `origin` remote to compare with
-  the plan; a skill that can change code, started for documents only. These are
+  the plan; a prerequisite of the plan that is not ticked, or is ticked without
+  `met:` (the tool reads the list and runs none of its checks); a skill that can
+  change code, started for documents only. These are
   for the user to judge. The refused call prints the token. It stands for
   this run, worker and ticket and for what the warnings are about, so another
   start or a warning about something else needs a new confirmation, and one more
@@ -3941,6 +4023,9 @@ agent-stop --run sprint-12 --worker plan-41
 **Reports and waiting:**
 
 - A worker reports with `agent-report --state question | handback | user-present | done`.
+  `--summary` is for the user, in plain words: what happened, what the worker waits
+  for and why, and what follows from the answer. A `question`, `handback` or `done`
+  without it is refused.
   `--where` names each document and result: an existing file or folder, a URL, or
   a ticket. A file that does not exist is refused.
   Reports are numbered files; nothing is lost when the orchestrating session
@@ -3951,13 +4036,22 @@ agent-stop --run sprint-12 --worker plan-41
   `agent-send --note WORKER:REPORT[:N]` and `agent-start --note` pass it on as
   reported, and only to a worker of that ticket. `agent-start --run-sheet REF`
   tells a worker where the run's other tickets are listed.
+- A finding for which there is no ticket names its repo instead:
+  `"finding: OWNER/REPO | WHAT | blocks TICKET: WHY"`, or `| does not block`. It
+  must say which of the two. No worker gets it; the orchestrating session asks you
+  what becomes of it, and the control panel shows it with the worker that found it.
 - `agent-wait` first returns the reports that are not handled yet. Then it
   looks every few seconds, without a time limit, and returns when a report
   arrives, or when a worker ended its turn or lost its process without one
   (`no-report`), sits in a dialog nobody answers (`blocked`), counts as
   working while its log no longer changes (`stalled`), or was left by the user
-  without a report (`user-left`). That one comes at once when the user had opened
-  the worker with `agent-next`, else after two quiet minutes. A session the user
+  without a report (`user-left`). That one comes as soon as a tool saw the
+  user leave, or the process of their session is gone, however they had opened it, else after two quiet minutes. When the worker's last
+  report still says where things stand, the event says so. A session that the user has open
+  while nothing happens in it for ten minutes is returned once (`open-quiet`). When the user
+  writes in a session after its last question or handback and the worker works again, that
+  is returned once per report (`user-active`); whether the question is answered, the next
+  report says. A session the user
   opened from Claude Code's own list of agents does not show as theirs, so it can
   come while they still read there. Silence counts once two looks in a row see it.
 - A wait goes on for as long as the run has a worker that has not ended, because
@@ -3974,53 +4068,104 @@ agent-stop --run sprint-12 --worker plan-41
   ends with exit 1.
 - **Opening a worker:** a question, a handback and an open dialog come with
   `open`, the command with which the user opens the worker in a terminal
-  (`agent-next --run RUN --worker ID`). The worker keeps running. `agent-list --json` has it for every worker that has not
+  (`agent-open --run RUN --worker ID --terminal`). The worker keeps running. `agent-list --json` has it for every worker that has not
   ended. While the user has it open, its state is `with-user`, and messages are
   refused.
 - The state a CLI reports is a hint. What a worker has to say is in its reports.
 
-**Following a run:** `agent-list --run RUN --follow` is for the user, in a
-terminal of their own. It refreshes the list every five seconds until Ctrl+C.
-Workers that need the user come first, the longest waiting on top, with the
-command that opens them; then those that run, then the rest. It also shows when
-each worker was last active, and for a delegate worker the phase and how many of
-the plan's tasks are ticked. Workers send nothing for this: it is read from their
-logs and plans. An orchestrating session waits with `agent-wait` instead, and the
-live view refuses it.
+**Following a run:** `agent-control-panel [--run RUN]` is for the user, in a
+terminal of their own, and refuses agents. It shows the workers and refreshes the
+list every five seconds. Workers that need the user come first, the longest waiting
+on top; then those that run, then the rest. It also shows when each worker was last
+active, and for a delegate worker the phase and how many of the plan's tasks are
+ticked, and in a few words what each waiting worker waits for. Workers send nothing for this: it is read from their logs and plans.
 
-**Going through the waiting workers:** `agent-next [--run RUN]` is for the user, in
+Below the list stands what the highlighted worker last reported, in its own words:
+first its summary for the user, then its questions, the result, what it decided on its own, what it did not check, and its
+documents with their whole paths.
+
+| Key | Does |
+|---|---|
+| `↑` `↓`, or a number | Chooses a worker. Each keeps its number while the panel runs |
+| `Enter` | Opens it in this terminal, whatever it is doing, without stopping it. When the user leaves it with Ctrl+Z, the panel comes back |
+| `v` | Opens it in a VS Code tab (see below), which stops it first. In the middle of a turn, the panel asks before it cuts that turn off. The panel stays usable while a window opens, and shows the worker as "opening in VS Code"; a worker cannot be opened or answered during that time. Ending the panel then cuts the opening off |
+| `a` | Opens a line for an answer. It goes to the worker exactly as typed, marked as the user's words. With several questions, the user picks one or answers all in one text; a question to discuss is offered in the session first. Esc goes back |
+| `p` | Approves the document the worker asks about, after a second key |
+| `PgUp` `PgDn` | Scrolls the report |
+| `e` | Shows or hides the ended workers of tickets that are released. They are hidden at first |
+| `q`, Ctrl+C | Ends the panel; the workers go on |
+
+`a` and `p` are shown when the worker has an open report. They follow the rules of
+`agent-send`: the request is still open, and the file is the one the worker asked about.
+A "yes" typed as an answer approves nothing. What cannot be sent now, because the worker
+works or is open somewhere, is explained in one line, and the typed text stays. When the
+worker has reported again meanwhile, the panel asks before it sends. The orchestrating
+session gets the answer from `agent-wait` as `answered` and does not send it again.
+
+While the user has a worker open, `agent-list` shows it as `with-user`, and
+`agent-send`, `agent-model`, `agent-open` and `agent-stop` refuse it. The panel notes
+when the user leaves: in the terminal when the session ends there, in VS Code when the
+process of the session is gone. The orchestrating session then hears of it at once.
+In Claude Code, leave with Ctrl+Z: `/exit` first shows Claude Code's own list of agents
+in the same terminal.
+
+**Opening the next waiting worker:** `agent-next [--run RUN]` is for the user, in
 a terminal, and refuses agents. It opens the worker that has waited longest for
-them: one with an open question or handback, a question dialog or a permission
-prompt. Nothing is stopped for it. When the user leaves the session, the next
-worker is shown for three seconds and then opened; Enter opens it at once, `s`
-skips it, `q` quits. A worker left without an answer goes to the back of the
-queue, and once only such workers are left, each is opened again only on Enter.
-With an empty queue the tool waits for the next one. `--worker ID` opens that one
-worker and ends.
+them, one with an open question or handback, a question dialog or a permission
+prompt, and ends when they leave it. One left without an answer comes after the
+others. When nobody waits, it says so and ends. Several terminals can run it side by
+side; each takes a worker for itself. `--vscode` opens the worker in VS Code instead.
+`agent-open --run RUN --worker ID --terminal` opens one particular worker.
 
-Several terminals can run it side by side. Each takes a worker for itself, and
-while it is open `agent-list` shows it as `with-user` and `agent-send`,
-`agent-model`, `agent-open` and `agent-stop` refuse it. That ends when the user
-leaves the session or closes the terminal. In Claude Code, leave with Ctrl+Z:
-`/exit` first shows Claude Code's own list of agents in the same terminal.
+**In VS Code:** `agent-open --vscode` stops the worker and opens its session in a tab
+of the window on its repo. That window comes to the front; without one, a new window
+opens, which takes about half a minute (the limit is 90 seconds). `v` in the control
+panel does the same, and `agent-next --vscode` for the worker that has waited longest.
+It works in any terminal of the container, as long as one VS Code window is connected.
+A worker handed over this way is held by the user until it reports. Closing the tab
+ends a turn that is still running.
 
-**In VS Code:** `agent-open --vscode` stops the worker, runs `code REPO` to open a
-window on its repo, and prints how to open the session there: by its name in
-Claude Code's session list, or with a `vscode://` link. The link works only while
-that window is in front; in a window on another folder it starts an empty
-session. Where `code` does not work, as in the shell of a session in the VS Code
-panel, the tool prints that step too. `agent-next --vscode` does the same for the worker
-that has waited longest, and ends. With `--stay` it keeps running: it lists the
-workers that wait and the ones that are open, Enter hands over the next one, and
-a number brings the window of an open one to the front. A worker handed over
-this way is held by the user until it reports. Closing the tab ends a turn that
-is still running.
+- VS Code asks whether the Claude Code extension may open the link. The tool waits 10
+  seconds, then says so and ends; the link is not sent again. "Do not ask me again for
+  this extension" stops the question, also in new windows, and lets any link open Claude
+  Code without a question. No tool changes that setting.
+- In a wrong window the link would start an empty session. So it is sent only when
+  exactly one window has the repo's folder name in its title. Two clones whose folders
+  have the same name, a multi-root workspace or a changed `window.title` prevent that.
+- When a step fails, the tool says what did not work and how to open the session by
+  hand: by its name in Claude Code's session list, or with a `vscode://` link while that
+  window is in front. The worker is ready for VS Code all the same.
+- It uses parts of VS Code and of the Claude Code extension that are not documented (lock
+  files, the command socket of a window, window titles), so an update can break it. The
+  steps by hand remain then.
+
+**Filtering the list:** `agent-list --active` shows the workers that have not ended,
+`--ended` those that have, and `--waiting` those that need the user. Each works with
+`--run` and `--json`. An ended worker whose ticket keeps its repo says why: "continued by
+commit-app-41" while another worker of the ticket goes on, or "repo kept for this ticket
+until its PR is open" when the next step is missing.
 
 **Models in use:** `agent-list` ends with one line per model and effort, with the
 workers on it. It comes from the last answer in each worker's log, so it is right
 for a worker on the CLI's default and after a change inside the session. Before a
 worker's first answer it shows what the worker was started with. `--json` has
 `model` and `effort` per worker.
+
+**Settings and levels:** the settings have two levels of work for each CLI,
+`standard` and `complex`, each with a model and an optional effort.
+`agent-start --level standard|complex` takes them from there; `--model` and
+`--effort` win over the level, and a level that is not set means the CLI's own
+default. `agent-list` shows the level next to the model.
+
+```bash
+agent-config show                                  # every setting, and whether it is a default
+agent-config set limit=4 claude.standard.model=sonnet claude.complex.model=opus
+agent-config unset claude.complex                  # back to the CLI's default
+```
+
+The whole result is checked before it is saved, and the change affects only workers
+that start later. A file from an earlier version with a single `model` and `effort`
+is refused with the command that replaces them.
 
 **Changing the model:** `agent-model --run RUN --worker ID... --model MODEL
 [--effort LEVEL]` is run by the user, or by the orchestrating session at their
@@ -4070,9 +4215,10 @@ until the first is done.
 |---|---|
 | `.runtime/agents/<run>/workers/<worker>.json` | One record per worker: ticket, skill, kind, repo, CLI and its version, model, effort, session ID, and what the orchestrator has handled |
 | `.runtime/agents/<run>/reports/<worker>/NNN.md` | The worker's numbered reports |
-| `.runtime/config/agents.json` | Personal settings, all optional: `limit` (6), `cli` (`claude`, the only one supported), `model`, `effort` |
+| `.runtime/config/agents.json` | Personal settings, all optional: `limit` (6), `cli` (`claude`, the only one supported), and `levels`. Only `agent-config` writes it |
 
-`DEVENV_AGENTS_DIR` replaces `.runtime/agents`, for tests and trials. A worker's
+`DEVENV_AGENTS_DIR` replaces `.runtime/agents`, and `DEVENV_AGENTS_CONFIG` the
+settings file, for tests and trials. A worker's
 environment carries `DEVENV_AGENT_RUN` and `DEVENV_AGENT_WORKER`, and never the
 orchestrating session's own variables, `DEVENV_REPO` or `DEVENV_IN_TOOL`.
 
@@ -4084,7 +4230,7 @@ resumes it by its full ID with no other option, because anything else makes
 Claude Code start a copy. `agent-model` uses exactly that: the copy has the whole
 conversation and the new model, takes the worker's place under a new session ID,
 and the old session is taken off the list. Claude Code ends the process of a worker that was idle
-for about an hour. `agent-next` runs `claude attach <id>`, which the user can also
+for about an hour. The tools that open a worker in the terminal run `claude attach <id>`, which the user can also
 do directly.
 Claude Code's own listing does not show that a session is attached, so the
 adapter looks for the running command. A worker opened from inside the

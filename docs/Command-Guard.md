@@ -258,7 +258,7 @@ stays the gate for the rest.
   command is not echoed.
 - **Raw git** is declared `prohibited` with no route, so every raw mutation gets the
   no-substitute text: show the user the exact command, or report the gap. No tool is named
-  because the tools that could be (`repo-commit`, `repo-stage`) are restricted to a skill or
+  because the tools that could be (`repo-commit`, `repo-stage`, `repo-branch`) are restricted to a skill or
   the user's own step, and a session that is handed a tool name runs it. `gh` is declared
   `prohibited` with the wrapper routes and its read forms; its route also says that an
   operation no wrapper covers is a tooling gap to report, not a reason to reach for `gh api`. `az` is declared `mutating` with per-form tiers: its `devops`,
@@ -285,6 +285,10 @@ stays the gate for the rest.
   `kube-pod-scale`, `kube-pod-label`, `kube-pod-annotate`, `kube-set-image`). Forms match literal words, so
   `kubectl delete pod/x` misses the `delete pod` form and gets that no-route refusal; a
   whole-program grant (`devenv-guard-grant kubectl`) still opens every form.
+- **Tools for the user's own terminal** are `prohibited`, and their route is to show the user
+  the command: `agent-control-panel`, `agent-next` and `agent-trust`. In the control panel the
+  user answers and approves, so an agent that could run it could do both in the user's name.
+  The tool itself refuses an agent session and a call without a terminal as well.
 - **Per-form tiers.** A descriptor may carry `forms`, each with a tier and, when prohibited,
   a route (or, with no route, a `reason` the refusal states) and an optional `grantable` mark. The most specific matching form wins (more
   literal words first, then a closed form over an open one, then declaration order); a form
@@ -657,6 +661,9 @@ a commit that did not come through a sanctioned wrapper is refused by the pre-co
 - **WIP commits go through `repo-commit --wip` only.** `git-wip` stays prohibited to an agent
   directly; `repo-commit --wip` is the sanctioned route that calls it, so an agent that is
   allowed `repo-commit` can stage, commit and push a WIP commit that way and no other.
+- **Ordinary pushes go through `repo-commit --push`.** Raw `git push` stays prohibited to an agent.
+  The tool pushes the checked-out branch to its own name, never by force, and never a protected
+  branch.
 - **It is accident prevention.** Clearing the variable (`env -u CLAUDECODE`), setting the
   marker, or committing with `-n` bypasses it, exactly as the command guard can be routed around.
 - **Not covered.** Pushes: there is no pre-push hook, and many sanctioned wrappers push, so

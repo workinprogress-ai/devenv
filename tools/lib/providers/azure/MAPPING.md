@@ -281,7 +281,10 @@ UNKNOWN/DIRTY, else UNKNOWN); `labels` are the PR's own labels (removed
 ones are inactive and left out); `reviewRequests`, `milestone`,
 `comments`, `reviews` are typed empties — supplementary fetches (threads,
 iterations) wait until a consumer needs real values. `isDraft` falls back
-to false.
+to false. `changesRequestedBy` lists the reviewers with a negative vote.
+`checks` is fetched only when asked for: the policy evaluations of the build
+and status policies (queued and running → running, approved → passed,
+rejected and broken → failed) and the newest PR status of each context.
 
 **List.** `--state open` is `status=active`, `merged` is `completed`, and
 `closed` fetches `all` and drops the active PRs, so it covers abandoned PRs

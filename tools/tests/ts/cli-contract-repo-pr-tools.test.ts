@@ -18,10 +18,7 @@ let REPO = "";
 const GIT_ENV = (): Record<string, string> => ({
   ...(process.env as Record<string, string>),
   HOME: join(TMP, "home"),
-  GIT_AUTHOR_NAME: "Test",
-  GIT_AUTHOR_EMAIL: "test@test.com",
-  GIT_COMMITTER_NAME: "Test",
-  GIT_COMMITTER_EMAIL: "test@test.com",
+  GIT_CONFIG_GLOBAL: join(process.env.HOME ?? "", ".gitconfig"),
 });
 
 function git(args: string[]): string {

@@ -56,13 +56,13 @@ describe("repo-commit streams hook output while the commit runs", () => {
   it("--amend lane", async () => {
     harnessSeedCommit(h, "feat: unpushed work", "work.txt");
     harnessStageFile(h, "extra.txt", "e\n");
-    expectStreamed(await harnessRunToolTimed(h, ["--amend"]));
+    expectStreamed(await harnessRunToolTimed(h, ["--amend", "--edit"]));
   });
 
   it("--reword lane", async () => {
     harnessSeedCommit(h, "feat: second", "b.txt");
     harnessSeedCommit(h, "feat: third", "c.txt");
-    expectStreamed(await harnessRunToolTimed(h, ["--reword", "HEAD~1"]));
+    expectStreamed(await harnessRunToolTimed(h, ["--reword", "HEAD~1", "--edit"]));
   });
 
   it("--fix lane", async () => {

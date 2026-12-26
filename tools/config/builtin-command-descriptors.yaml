@@ -240,14 +240,19 @@ commands:
   # --- commit / staging / scratchpad (the sanctioned git mutation lanes) ---
   - name: repo-commit
     tier: restricted
-    summary: "Commit the staged changes through the editor gate (the commit skill only)."
-    restricted-to: [devenv-commit]
-    note: the single sanctioned commit wrapper; editor save is the permission gate — licensed to the commit skill's sessions
+    summary: "Commit the staged changes and push the branch (the commit and delegate skills; the open-pr skill for --push)."
+    restricted-to: [devenv-commit, devenv-open-pr, devenv-delegate]
+    note: the single sanctioned commit wrapper; the message checks and the hooks always run, and a push never forces or touches a protected branch — licensed to the commit skill's sessions, to the delegate skill at the commit points of its plan, and to the open-pr skill for --push alone
   - name: repo-stage
     tier: restricted
-    summary: "Stage or unstage exactly the named files or hunks (the commit skill's staging tool)."
-    restricted-to: [devenv-commit]
-    note: the sanitized staging surface (content selection) — same owner, same license
+    summary: "Stage or unstage exactly the named files or hunks (the staging tool of the commit and delegate skills)."
+    restricted-to: [devenv-commit, devenv-delegate]
+    note: the sanitized staging surface (content selection), for the two skills that make commits
+  - name: repo-branch
+    tier: restricted
+    summary: "Create, switch, update and finish branches (the orchestrate skill only)."
+    restricted-to: [devenv-orchestrate]
+    note: the only way for an agent to change a branch; what keeps it safe is what it refuses
   - name: repo-batch-draft
     tier: read-only
     summary: "Draft a commit-batch manifest from a plan's file claims and the changed files."
@@ -534,6 +539,10 @@ commands:
     tier: mutating
     summary: "Tick or untick task checkboxes in a plan."
     note: mark task checkboxes in a plan file
+  - name: markdown-plan-commit-table
+    tier: mutating
+    summary: "Write a plan's table of planned commits from its commit: bullets."
+    note: write the Commits section of a plan file
   - name: skill-orient
     tier: read-only
     summary: "Report the active plan, staging state and markers as JSON for a skill session."
@@ -607,21 +616,33 @@ commands:
     summary: "Change the model of workers."
     note: continues the workers' conversations on another model, at the user's request; a busy worker changes with its next message
     read-only-forms: ["--dry-run"]
+  - name: agent-config
+    tier: mutating
+    summary: "Show and change the settings for workers."
+    note: writes the user's personal settings file, with the values the user chose; 'show' only prints
+    forms:
+      - form: "show"
+        tier: read-only
   - name: agent-open
     tier: mutating
     summary: "Hand a worker's session to the user."
-    note: stops the worker's background process so that the user can open its session
+    note: stops the worker's background process so that the user can open its session; --terminal opens it in the user's own terminal and refuses agents
     read-only-forms: ["--dry-run"]
   - name: agent-stop
     tier: mutating
     summary: "End workers of a run and release their tickets."
     note: stops only sessions that the run's records name; the sessions stay on disk
     read-only-forms: ["--dry-run"]
+  - name: agent-control-panel
+    tier: prohibited
+    summary: "Follow the workers of a run and open them."
+    route: "show the user the command; it runs in their own terminal. An orchestrating session waits with agent-wait"
+    note: for the user's terminal only; a live list of the workers with their last report, which opens a worker's session there or in VS Code
   - name: agent-next
     tier: prohibited
-    summary: "Go through the workers that wait for the user."
+    summary: "Open the worker that has waited longest for the user."
     route: "show the user the command; it opens a worker's session in their own terminal"
-    note: for the user's terminal only; opens the session of the worker that has waited longest, then the next one
+    note: for the user's terminal only; opens the session of the worker that has waited longest, and ends
   - name: agent-trust
     tier: prohibited
     summary: "Trust the repos of a run in one step."

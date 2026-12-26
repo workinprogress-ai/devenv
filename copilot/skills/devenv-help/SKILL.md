@@ -46,6 +46,7 @@ Read the mapped source (search it, don't guess) before answering. Paths are work
 | Wrapper commands (`issue-*`, `pr-*`, `cs-*`, `repo-*`, …) | `copilot/skills/_tools-reference.md` · `docs/Additional-Tooling.md` · [wrapper protocol reference](../_shared/references/protocol-common.md) | tools-reference = invocation reference; Additional-Tooling = deep reference pages; protocol reference = canonical recipes (repo targeting, deterministic issue creation, PR ops) |
 | Workflow principles & methodology | `docs/Workflow.md` | Principles section is non-negotiable — quote, don't paraphrase |
 | Human workflow advice (session management, execution modes, review setup, context/tangent handling) | `docs/Workflow.md` § The two-session pattern · § Session discipline · § Fork or restore · § Context hygiene · § Managing multiple sessions · § Choose the execution mode | Read the specific sections at question time; never paraphrase from memory |
+| How to run a large piece of work across repos (audit and fix, bug sweep) | [work patterns](../common/references/work-patterns.md) | Summarize the pattern; steps made for the user's case come from `/devenv-orchestrate` |
 | Tooling standards (bash conventions, script layout) | `docs/Tooling-Standards.md` · `docs/Function-Naming-Conventions.md` | |
 | Container, env vars, folder layout, bootstrap/startup | `docs/Dev-container-environment.md` · `docs/Forking.md` · `docs/Bootstrap-Customization.md` | |
 | `devenv.config` keys | `docs/Forking.md` § Configuring within the surfaces: devenv.config reference · read `devenv.config` itself | |
@@ -105,6 +106,7 @@ Advice domains and their canonical sources (read live, never from memory):
 | Pair vs delegate vs ad-hoc | § Choose the execution mode + routing-mechanics decision logic |
 | Issue pipeline next step | § Issue pipeline guidance (routing mode above) — state-aware, fetch the issue |
 | Skill usage and chains | [`references/skills-registry.md`](references/skills-registry.md) |
+| Running one large piece of work across repos or tickets | [work patterns](../common/references/work-patterns.md); then offer `/devenv-orchestrate`, which works the steps out |
 
 Rules the advisory lane inherits:
 

@@ -9,6 +9,7 @@ import { claudeLogPath } from "../../lib/domain/agents/claude-adapter.ts";
 import { readReportsAfter } from "../../lib/domain/agents/reports.ts";
 import { agentFixture, RUN, type AgentFixture } from "./harness/agent-fixture.ts";
 import { REPO_ROOT, toolScript } from "./harness/run-tool.ts";
+import { vscodeStub } from "./harness/vscode-stub.ts";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 
@@ -19,28 +20,29 @@ beforeEach(() => {
 afterEach(() => f.remove());
 
 const T1 = "acme/app#41";
-const W1 = "plan-41";
+const W1 = "plan-app-41";
 const idle = (worker: string, state = "done"): void => f.stub.patch(f.record(worker).sessionId, (s) => { s.status = "idle"; s.state = state; });
-const report = (worker: string, args: string[]): number => f.tool("agent-report", args, { DEVENV_AGENT_RUN: RUN, DEVENV_AGENT_WORKER: worker }).status;
+const SUMMARY = ["--summary", "It went well."];
+const report = (worker: string, args: string[]): number => f.tool("agent-report", [...args, ...(args.includes("note") || args.includes("user-present") ? [] : SUMMARY)], { DEVENV_AGENT_RUN: RUN, DEVENV_AGENT_WORKER: worker }).status;
 const wait = (args: string[] = []): { events: { worker: string; event: string; open?: string; report?: { number: number; state: string } }[]; pending: number; note?: string; timed_out?: boolean } =>
   // A wait goes on until the last worker has ended, so every test gives it a limit; a later --timeout replaces this one.
   JSON.parse(f.tool("agent-wait", ["--run", RUN, "--interval", "0.2", "--timeout", "20", ...args]).stdout);
 
 /** The command for the user's own terminal; it names the run folder because this one is not the usual. */
-const opens = (worker: string): string => `DEVENV_AGENTS_DIR=${f.agents} agent-next --run ${RUN} --worker ${worker}`;
+const opens = (worker: string): string => `DEVENV_AGENTS_DIR=${f.agents} agent-open --run ${RUN} --worker ${worker} --terminal`;
 
 describe("agent-start", () => {
   it("starts the worker with its brief and records it", () => {
     const r = f.start(T1, ["--orchestrator", "main", "--model", "small"]);
-    expect(r.output).toMatch(/started worker plan-41 \(run run-a\)/);
+    expect(r.output).toMatch(/started worker plan-app-41 \(run run-a\)/);
     expect(r.status).toBe(0);
     expect(r.stdout).toMatch(/kind: attended, documents/);
-    expect(r.stdout).toMatch(/cli: claude 9\.9\.9 \| model: small \| effort: \(none\)/);
+    expect(r.stdout).toMatch(/cli: claude 9\.9\.9 \| level: \(none\) \| model: small \| effort: \(none\)/);
     const rec = f.record(W1);
-    expect(rec).toMatchObject({ ticket: T1, skill: "devenv-plan", attended: true, changesCode: false, repo: f.repo, cli: "claude", cliVersion: "9.9.9", model: "small", name: "run-a-plan-41", ended: false, released: false, orchestrator: "main" });
+    expect(rec).toMatchObject({ ticket: T1, skill: "devenv-plan", attended: true, changesCode: false, repo: f.repo, cli: "claude", cliVersion: "9.9.9", model: "small", name: "run-a-plan-app-41", ended: false, released: false, orchestrator: "main" });
     const session = f.stub.sessions()[0]!;
     expect(session.sessionId).toBe(rec.sessionId);
-    expect(session.messages![0]).toMatch(new RegExp(`^${BRIEF_HEADER}\\nrun: run-a\\nworker: plan-41\\norchestrator: main\\nticket: acme/app#41\\n`));
+    expect(session.messages![0]).toMatch(new RegExp(`^${BRIEF_HEADER}\\nrun: run-a\\nworker: plan-app-41\\norchestrator: main\\nticket: acme/app#41\\n`));
     expect(session.messages![0]).toMatch(/saved in \.local-artifacts\/ before you report.*look in the file for answers on lines that start with ">>"/);
     expect(session.messages![0]).not.toMatch(/run-sheet:/);
   });
@@ -61,7 +63,7 @@ describe("agent-start", () => {
   it("prints everything and starts nothing with --dry-run", () => {
     const r = f.start(T1, ["--dry-run"]);
     expect(r.status).toBe(0);
-    expect(r.stdout).toMatch(/would start worker plan-41/);
+    expect(r.stdout).toMatch(/would start worker plan-app-41/);
     expect(r.stdout).toContain(BRIEF_HEADER);
     expect(f.stub.sessions()).toEqual([]);
     expect(f.tool("agent-list", []).stdout).toMatch(/no workers/);
@@ -176,6 +178,16 @@ describe("agent-start", () => {
     writeFileSync(planFile, plan.replace("Build", "Build something else"));
     expect(delegate(["--plan", planFile]).stdout).toMatch(/the plan changed since the agenda was approved/);
 
+    // An open prerequisite does not touch the approval; it holds the start back until the user has confirmed it.
+    writeFileSync(planFile, plan.replace("## Phases", "## Prerequisites\n\n- [ ] acme/lib#12 is released — check: `false` — for: phase 1\n\n## Phases"));
+    const held = delegate(["--plan", planFile]);
+    expect(held.status).toBe(3);
+    expect(held.stdout).toMatch(/warning: the plan needs something that is not marked as met: acme\/lib#12 is released \(for phase 1; check: `false`\)/);
+    const token = /--confirm-warnings ([0-9a-f]{8})$/m.exec(held.stdout)![1]!;
+    expect(delegate(["--plan", planFile, "--confirm-warnings", token, "--dry-run"]).status).toBe(0);
+    // The plan of another skill is not judged.
+    expect(f.start("acme/app#42", ["--skill", "devenv-pair", "--plan", planFile, "--dry-run"]).status).toBe(0);
+
     writeFileSync(planFile, plan.replace("- [ ] **1.1", "- [x] **1.1"));
     const ok = delegate(["--plan", planFile]);
     expect(ok.status).toBe(0);
@@ -253,7 +265,7 @@ n="${f.dir}/looks"; if [ "$1" = "agents" ] && [ "$(wc -l < "$n" 2>/dev/null || e
     f.start(T1);
     idle(W1);
     f.tool("agent-stop", ["--run", RUN, "--worker", W1]);
-    expect(f.start(T1).stdout).toMatch(/started worker plan-41-2 /);
+    expect(f.start(T1).stdout).toMatch(/started worker plan-app-41-2 /);
   });
 
   it("explains an untrusted folder and records nothing", () => {
@@ -292,7 +304,7 @@ describe("agent-report", () => {
     const places = ["sub/draft.md", "sub", f.repo, "https://example.com/issues/41#comment-1", "acme/app#41", "#41"];
     expect(report(W1, ["--state", "handback", ...places.flatMap((p) => ["--where", p])])).toBe(0);
     expect(readReportsAfter(f.agents, RUN, W1, 0)[0]!.where).toEqual([join(f.repo, "sub", "draft.md"), join(f.repo, "sub"), f.repo, ...places.slice(3)]);
-    const r = f.tool("agent-report", ["--state", "handback", "--where", "missing.md"], { DEVENV_AGENT_RUN: RUN, DEVENV_AGENT_WORKER: W1 });
+    const r = f.tool("agent-report", ["--state", "handback", "--where", "missing.md", ...SUMMARY], { DEVENV_AGENT_RUN: RUN, DEVENV_AGENT_WORKER: W1 });
     expect(r.status).toBe(2);
     expect(r.stderr).toMatch(/missing\.md, which does not exist; save the file first/);
     expect(readReportsAfter(f.agents, RUN, W1, 0)).toHaveLength(1);
@@ -316,8 +328,8 @@ describe("agent-report", () => {
 
   it("refuses a worker or ticket the run does not have, and a session without identity", () => {
     expect(report("ghost", ["--state", "handback"])).toBe(3);
-    expect(f.tool("agent-report", ["--state", "handback", "--run", RUN, "--ticket", "acme/app#99"]).status).toBe(3);
-    expect(f.tool("agent-report", ["--state", "handback"]).status).toBe(2);
+    expect(f.tool("agent-report", ["--state", "handback", "--run", RUN, "--ticket", "acme/app#99", ...SUMMARY]).status).toBe(3);
+    expect(f.tool("agent-report", ["--state", "handback", ...SUMMARY]).status).toBe(2);
   });
 });
 
@@ -329,15 +341,33 @@ describe("agent-list", () => {
     report(W1, ["--state", "handback"]);
     wait();
     f.tool("agent-open", ["--run", RUN, "--worker", W1]);
-    report("plan-42", ["--state", "question", "--question", "quick: x?"]);
-    writeFileSync(join(f.agents, RUN, "workers", "plan-42.json"), JSON.stringify({ ...f.record("plan-42"), cliVersion: "1.0.0" }));
+    report("plan-app-42", ["--state", "question", "--question", "quick: x?"]);
+    writeFileSync(join(f.agents, RUN, "workers", "plan-app-42.json"), JSON.stringify({ ...f.record("plan-app-42"), cliVersion: "1.0.0" }));
     const out = f.tool("agent-list", ["--run", RUN]).stdout;
     expect(out).toMatch(/^RUN +WORKER +TICKET +SKILL +KIND +STATE +REPORTS +NOTES$/m);
-    expect(out).toMatch(/plan-41 +acme\/app#41 +devenv-plan +attended, documents +stopped +0\/1 +open report 1; held by the user for \d+ s/);
-    expect(out).toMatch(/plan-42 .* working +1\/1 +open report 1; claude is now 9\.9\.9, started with 1\.0\.0/);
+    expect(out).toMatch(/plan-app-41 +acme\/app#41 +devenv-plan +attended, documents +stopped +0\/1 +open report 1; held by the user for \d+ s/);
+    expect(out).toMatch(/plan-app-42 .* working +1\/1 +open report 1; claude is now 9\.9\.9, started with 1\.0\.0/);
     const json = JSON.parse(f.tool("agent-list", ["--json"]).stdout) as { runs: string[]; workers: { worker: string; state: string }[] };
     expect(json.runs).toEqual([RUN]);
-    expect(json.workers.map((w) => [w.worker, w.state])).toEqual([["plan-41", "stopped"], ["plan-42", "working"]]);
+    expect(json.workers.map((w) => [w.worker, w.state])).toEqual([["plan-app-41", "stopped"], ["plan-app-42", "working"]]);
+  });
+
+  it("filters by --active, --ended or --waiting, and says why an ended worker's ticket keeps its repo", () => {
+    f.start(T1, ["--skill", "devenv-commit"]);
+    const first = "commit-app-41";
+    idle(first);
+    f.tool("agent-stop", ["--run", RUN, "--worker", first]);
+    const listed = (flag: string): unknown[] => (JSON.parse(f.tool("agent-list", ["--json", flag]).stdout) as { workers: { worker: string }[] }).workers.map((w) => w.worker);
+    expect(f.tool("agent-list", ["--ended"]).stdout).toMatch(/commit-app-41 .*repo kept for this ticket until its PR is open/);
+    expect(f.tool("agent-list", ["--active"]).stdout).toBe("no workers that have not ended\n");
+    f.start(T1, ["--skill", "devenv-open-pr", "--run", "run-b"]);
+    expect(f.tool("agent-list", ["--run", RUN]).stdout).toMatch(/continued by open-pr-app-41/);
+    const next = "open-pr-app-41";
+    expect([listed("--active"), listed("--ended"), listed("--waiting")]).toEqual([[next], [first], []]);
+    f.tool("agent-report", ["--state", "question", "--question", "quick: x?", ...SUMMARY], { DEVENV_AGENT_RUN: "run-b", DEVENV_AGENT_WORKER: next });
+    f.stub.patch(f.record(next, "run-b").sessionId, (s) => { s.status = "idle"; });
+    expect(listed("--waiting")).toEqual([next]);
+    expect(f.tool("agent-list", ["--active", "--ended"]).status).toBe(2);
   });
 
   it("names the reports that still wait for an answer, also after they were shown", () => {
@@ -370,13 +400,13 @@ describe("agent-list", () => {
     f.start(T1);
     f.start("acme/app#42");
     report(W1, ["--state", "handback"]);
-    report("plan-42", ["--state", "question", "--question", "quick: x?"]);
+    report("plan-app-42", ["--state", "question", "--question", "quick: x?"]);
     const broken = join(f.agents, RUN, "reports", W1, "001.md");
     writeFileSync(broken, "edited by hand\n");
     const r = f.tool("agent-list", []);
     expect(r.status).toBe(0);
-    expect(r.stdout).toMatch(/plan-41 .* working .*report 1 cannot be read: .*no agent-report:v1 block/);
-    expect(r.stdout).toMatch(/plan-42 .* working +1\/1 +open report 1$/m);
+    expect(r.stdout).toMatch(/plan-app-41 .* working .*report 1 cannot be read: .*no agent-report:v1 block/);
+    expect(r.stdout).toMatch(/plan-app-42 .* working +1\/1 +open report 1$/m);
     f.tool("agent-wait", ["--run", RUN, "--handled", `${W1}:1`, "--interval", "0.2"]);
     expect(f.tool("agent-list", []).stdout).toMatch(/report 1 cannot be read/);
   });
@@ -591,7 +621,7 @@ describe("agent-send", () => {
     writeFileSync(log, "{}\n");
     const old = new Date(Date.now() - 120_000);
     utimesSync(log, old, old);
-    expect(f.tool("agent-list", []).stdout).toMatch(/plan-41 .* stopped /);
+    expect(f.tool("agent-list", []).stdout).toMatch(/plan-app-41 .* stopped /);
     expect(wait().events.map((e) => e.event)).toEqual(["no-report"]);
     expect(send(["--message", "x"]).status).toBe(0);
     expect(f.stub.sessions()).toHaveLength(1);
@@ -632,7 +662,7 @@ describe("agent-send", () => {
   it("needs a message, and sends nothing with --dry-run or to an ended worker", () => {
     idle(W1);
     expect(send([]).status).toBe(2);
-    expect(send(["--message", "x", "--dry-run"]).stdout).toMatch(/would send to worker plan-41 \(idle\)/);
+    expect(send(["--message", "x", "--dry-run"]).stdout).toMatch(/would send to worker plan-app-41 \(idle\)/);
     f.tool("agent-stop", ["--run", RUN, "--worker", W1]);
     expect(send(["--message", "x"]).stderr).toMatch(/was ended/);
     expect(f.stub.calls().filter((c) => c.args.includes("--resume"))).toEqual([]);
@@ -649,25 +679,61 @@ describe("agent-open", () => {
     idle(W1);
     const r = open();
     expect(r.status).toBe(0);
-    expect(r.stdout).toMatch(/VS Code: open the Claude Code panel .* "run-a-plan-41"/);
+    expect(r.stdout).toMatch(/VS Code: open the Claude Code panel .* "run-a-plan-app-41"/);
     // What a report from that terminal needs to reach this run.
     expect(r.stdout).toContain(`DEVENV_AGENTS_DIR=${f.agents} DEVENV_AGENT_RUN=${RUN} DEVENV_AGENT_WORKER=${W1} claude --resume ${f.record(W1).sessionId}`);
     expect(f.stub.sessions()[0]!.pid).toBeUndefined();
     expect(f.record(W1).heldSince).not.toBe("");
   });
 
-  it("opens a window on the repo with --vscode and links the session, or prints the command", () => {
+  it("says with --vscode how to open the session by hand when no window is connected", () => {
     idle(W1);
     const { sessionId } = f.record(W1);
     expect(open(["--vscode", "--dry-run"]).stdout).toContain(`code ${f.repo}\n`);
     expect(existsSync(join(f.stub.binDir, "code.calls"))).toBe(false);
     const r = open(["--vscode"]);
     expect(r.status).toBe(0);
-    expect(r.stdout).toMatch(new RegExp(`VS Code opens a window on ${f.repo}\\.\\n.*choose "run-a-plan-41"\\.\\n.*vscode://anthropic\\.claude-code/open\\?session=${sessionId}\\n`));
+    expect(r.stdout).toMatch(new RegExp(`not opened in a tab: no VS Code window .*\\n.*in a terminal of VS Code: code ${f.repo}\\n.*choose "run-a-plan-app-41"\\.\\n.*vscode://anthropic\\.claude-code/open\\?session=${sessionId}\\n`));
     expect(readFileSync(join(f.stub.binDir, "code.calls"), "utf8")).toBe(`${f.repo}\n`);
-    expect(f.record(W1).heldSince).not.toBe("");
-    writeFileSync(join(f.stub.binDir, "code.missing"), "");
-    expect(open(["--vscode"]).stdout).toMatch(new RegExp(`Open a VS Code window on the repo, in a terminal of VS Code: code ${f.repo}\\n`));
+    expect(f.record(W1)).toMatchObject({ openedIn: "vscode", claim: "", heldSince: expect.stringMatching(/^2/) as string });
+  });
+
+  describe("with a VS Code window", () => {
+    let code: ReturnType<typeof vscodeStub>;
+    beforeEach(async () => {
+      code = vscodeStub(f.dir, join(f.dir, "claude-config"));
+      await code.window(f.repo);
+      code.titles([7, code.title(f.repo)]);
+      idle(W1);
+    });
+    afterEach(() => code.close());
+
+    it("opens the session in its tab, and explains the question of VS Code once per run", () => {
+      const { sessionId } = f.record(W1);
+      const r = open(["--vscode"]);
+      expect(r.status).toBe(0);
+      expect(r.stdout).toMatch(new RegExp(`opens the session in a tab of its window on ${f.repo}\\.\\n.*Closing the tab.*\\n.*"Do not ask me again`));
+      expect(r.stdout).not.toMatch(/vscode:\/\//);
+      expect(code.sent()).toEqual([expect.stringMatching(new RegExp(` vscode://anthropic\\.claude-code/open\\?session=${sessionId}&windowId=7$`))]);
+      expect(open(["--vscode"]).stdout).not.toMatch(/Do not ask me again/);
+    });
+
+    it("does not take the time until the session is there for the user leaving, also when they had it before", () => {
+      const path = join(f.agents, RUN, "workers", `${W1}.json`);
+      writeFileSync(path, JSON.stringify({ ...f.record(W1), leftAt: new Date(Date.now() - 1000).toISOString() }));
+      expect(open(["--vscode"]).status).toBe(0);
+      expect(wait(["--timeout", "3"])).toMatchObject({ events: [], timed_out: true });
+      expect(f.record(W1)).toMatchObject({ userSince: "", openedIn: "vscode", claim: "" });
+    });
+
+    it("says that VS Code may be asking when it does not answer, and prints the steps as well", () => {
+      code.links("unanswered");
+      const r = open(["--vscode"]);
+      expect(r.status).toBe(0);
+      expect(r.stdout).toMatch(/has not answered yet[\s\S]*choose Open[\s\S]*If it asks nothing[\s\S]*VS Code has a window on [\s\S]*choose "run-a-plan-app-41"/);
+      expect(code.sent()).toHaveLength(1);
+      expect(f.record(W1).claim).toBe("");
+    });
   });
 
   it("refuses a working worker, and one whose question dialog would be lost", () => {
@@ -675,7 +741,7 @@ describe("agent-open", () => {
     f.stub.patch(f.record(W1).sessionId, (s) => { s.status = "waiting"; s.state = "blocked"; s.waitingFor = "input needed"; });
     const r = open();
     expect(r.status).toBe(3);
-    expect(r.stderr).toMatch(/would lose the question.*agent-next --run run-a --worker plan-41/s);
+    expect(r.stderr).toMatch(/would lose the question.*agent-open --run run-a --worker plan-app-41 --terminal/s);
     expect(f.stub.sessions()[0]!.pid).toBeDefined();
     expect(f.record(W1).heldSince).toBe("");
   });
@@ -685,10 +751,11 @@ describe("agent-open", () => {
     report(W1, ["--state", "user-present"]);
     const path = join(f.agents, RUN, "workers", `${W1}.json`);
     writeFileSync(path, JSON.stringify({ ...f.record(W1), heldSince: "2026-01-01T00:00:00Z", leftAt: "2026-01-01T00:01:00Z" }));
-    expect(wait().events.map((e) => e.event)).toEqual(["report", "user-left"]);
+    expect(wait().events.map((e) => e.event)).toEqual(["report"]);
+    expect(wait(["--handled", `${W1}:1`]).events.map((e) => e.event)).toEqual(["user-left"]);
     expect(open().status).toBe(0);
     expect(f.record(W1)).toMatchObject({ heldBy: "" });
-    expect(wait(["--handled", `${W1}:1`, "--timeout", "1"]).events).toEqual([]);
+    expect(wait(["--handled", W1, "--timeout", "1"]).events).toEqual([]);
   });
 
   it("leaves a worker alone that the user has attached in a terminal", async () => {
@@ -702,7 +769,7 @@ describe("agent-open", () => {
 
   it("stops nothing with --dry-run", () => {
     idle(W1);
-    expect(open(["--dry-run"]).stdout).toMatch(/would hand worker plan-41 \(idle\) to the user/);
+    expect(open(["--dry-run"]).stdout).toMatch(/would hand worker plan-app-41 \(idle\) to the user/);
     expect(f.stub.sessions()[0]!.pid).toBeDefined();
   });
 });
@@ -732,11 +799,11 @@ describe("approvals from the orchestrator", () => {
     expect(approve()).toMatch(/has not returned report 1 yet/);
     wait();
     writeFileSync(draft, `${PLAN}more\n`);
-    expect(approve()).toMatch(/is not what worker plan-41 asked about in report 1 any more/);
+    expect(approve()).toMatch(/is not what worker plan-app-41 asked about in report 1 any more/);
     rmSync(draft);
     expect(approve()).toMatch(/any more/);
     writeFileSync(draft, PLAN);
-    expect(send(["--approve", "2", "--relay", "ok"]).stderr).toMatch(/report 2 of worker plan-41 is not waiting for an answer \(open: 1\)/);
+    expect(send(["--approve", "2", "--relay", "ok"]).stderr).toMatch(/report 2 of worker plan-app-41 is not waiting for an answer \(open: 1\)/);
     expect(f.stub.sessions()[0]!.messages).toHaveLength(1);
     expect(approve()).toBe("");
     idle(W1);
@@ -778,7 +845,7 @@ describe("agent-model", () => {
     idle(W1);
     const before = f.record(W1);
     const started = f.stub.sessions()[0]!.launchArgs!;
-    expect(model(["--worker", W1, "--model", "big"]).stdout).toBe("worker plan-41: now uses big\n");
+    expect(model(["--worker", W1, "--model", "big"]).stdout).toBe("worker plan-app-41: now uses big\n");
     const [copy, ...others] = f.stub.sessions();
     expect(others).toEqual([]);
     expect(copy!.messages).toHaveLength(2);
@@ -792,7 +859,7 @@ describe("agent-model", () => {
     idle(W1);
     expect(send("go on").status).toBe(0);
     expect(f.stub.sessions()[0]!.messages).toHaveLength(3);
-    expect(f.tool("agent-list", []).stdout).toMatch(/MODELS\n {2}big, effort low: plan-41/);
+    expect(f.tool("agent-list", []).stdout).toMatch(/MODELS\n {2}big, effort low: plan-app-41/);
   });
 
   it("does not interrupt a busy worker: the choice waits for the next message", () => {
@@ -843,18 +910,18 @@ describe("agent-model", () => {
     f.stub.setCopyFails(true);
     const r = model(["--worker", W1, "--model", "big"]);
     expect(r.status).toBe(1);
-    expect(r.stderr).toMatch(/plan-41: not changed, .*model not available/);
+    expect(r.stderr).toMatch(/plan-app-41: not changed, .*model not available/);
     expect(f.record(W1)).toEqual(before);
     expect(send("go on").status).toBe(0);
     f.stub.setCopyFails(false);
     f.start("acme/app#42");
-    idle("plan-42");
+    idle("plan-app-42");
     idle(W1);
     f.tool("agent-open", ["--run", RUN, "--worker", W1]);
-    const both = model(["--worker", W1, "--worker", "plan-42", "--model", "big"]);
+    const both = model(["--worker", W1, "--worker", "plan-app-42", "--model", "big"]);
     expect(both.status).toBe(3);
-    expect(both.stderr).toMatch(/plan-41: not changed, the user has it/);
-    expect(f.record("plan-42").model).toBe("big");
+    expect(both.stderr).toMatch(/plan-app-41: not changed, the user has it/);
+    expect(f.record("plan-app-42").model).toBe("big");
   });
 
   it("refuses a worker as the caller, and changes nothing with --dry-run", () => {
@@ -876,7 +943,7 @@ describe("agent-model", () => {
       const start = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
       const claim = (value: string): void => writeFileSync(join(f.agents, RUN, "workers", `${W1}.json`), JSON.stringify({ ...f.record(W1), claim: value }));
       claim(`${holder.pid} ${start} agent-model`);
-      expect(send("x").stderr).toMatch(/agent-model is changing worker plan-41 right now/);
+      expect(send("x").stderr).toMatch(/agent-model is changing worker plan-app-41 right now/);
       expect(f.tool("agent-stop", ["--run", RUN, "--worker", W1]).status).toBe(3);
       expect(f.tool("agent-list", []).stdout).toMatch(/ working /);
       // A process that merely has the same ID, or none at all, holds nothing.
@@ -893,24 +960,24 @@ describe("agent-stop", () => {
     f.start(T1);
     idle(W1);
     const r = f.tool("agent-stop", ["--run", RUN, "--worker", W1]);
-    expect(r.stdout).toMatch(/worker plan-41: ended$/m);
+    expect(r.stdout).toMatch(/worker plan-app-41: ended$/m);
     expect(f.record(W1)).toMatchObject({ ended: true, released: true });
     expect(f.stub.sessions()[0]!.pid).toBeUndefined();
     expect(f.tool("agent-stop", ["--run", RUN, "--worker", W1]).stdout).toMatch(/already ended/);
-    expect(f.tool("agent-list", []).stdout).toMatch(/ended +0\/0 +ticket released/);
+    expect(f.tool("agent-list", []).stdout).toMatch(/ended +0\/0$/m);
   });
 
   it("keeps the repo for an ended code worker until its ticket is released", () => {
     f.start(T1, ["--skill", "devenv-pair"]);
     const next = (): number => f.start("acme/app#42", ["--skill", "devenv-pair"]).status;
     expect(next()).toBe(3);
-    idle("pair-41");
+    idle("pair-app-41");
     expect(f.tool("agent-stop", ["--run", RUN, "--all"]).stdout).toMatch(/keeps the repo until --release/);
-    expect(f.record("pair-41")).toMatchObject({ ended: true, released: false });
+    expect(f.record("pair-app-41")).toMatchObject({ ended: true, released: false });
     expect(next()).toBe(3);
     // The ticket's own next worker takes the repo over.
     expect(f.start(T1, ["--skill", "devenv-commit"]).status).toBe(0);
-    idle("commit-41");
+    idle("commit-app-41");
     expect(f.tool("agent-stop", ["--run", RUN, "--ticket", T1, "--release"]).stdout).toMatch(/ticket acme\/app#41: released \(2 record\(s\)\)/);
     expect(next()).toBe(0);
   });
@@ -921,13 +988,13 @@ describe("agent-stop", () => {
     f.start("acme/app#43");
     const rec = f.record(W1);
     f.stub.add({ id: "", sessionId: rec.sessionId, name: rec.name, cwd: f.repo, kind: "interactive", pid: 5, status: "idle" });
-    f.stub.patch(f.record("plan-42").sessionId, (s) => { s.status = "waiting"; s.waitingFor = "input needed"; });
-    idle("plan-43");
+    f.stub.patch(f.record("plan-app-42").sessionId, (s) => { s.status = "waiting"; s.waitingFor = "input needed"; });
+    idle("plan-app-43");
     const r = f.tool("agent-stop", ["--run", RUN, "--all"]);
     expect(r.status).toBe(3);
-    expect(["plan-41", "plan-42", "plan-43"].map((w) => f.record(w).ended)).toEqual([false, false, true]);
+    expect(["plan-app-41", "plan-app-42", "plan-app-43"].map((w) => f.record(w).ended)).toEqual([false, false, true]);
     expect(f.tool("agent-stop", ["--run", RUN, "--all", "--force"]).status).toBe(0);
-    expect(["plan-41", "plan-42"].map((w) => f.record(w).ended)).toEqual([true, true]);
+    expect(["plan-app-41", "plan-app-42"].map((w) => f.record(w).ended)).toEqual([true, true]);
   });
 
   it("leaves a worker alone at a permission prompt, or handed over with no tab open, unless forced", () => {
@@ -935,11 +1002,11 @@ describe("agent-stop", () => {
     f.start("acme/app#42");
     f.stub.patch(f.record(W1).sessionId, (s) => { s.status = "waiting"; s.waitingFor = "permission prompt"; });
     expect(f.tool("agent-open", ["--run", RUN, "--worker", W1]).stderr).toMatch(/has a permission prompt open/);
-    idle("plan-42");
-    f.tool("agent-open", ["--run", RUN, "--worker", "plan-42"]);
+    idle("plan-app-42");
+    f.tool("agent-open", ["--run", RUN, "--worker", "plan-app-42"]);
     const r = f.tool("agent-stop", ["--run", RUN, "--all"]);
     expect(r.status).toBe(3);
-    expect(r.stderr).toMatch(/plan-41: left alone, a permission prompt is open.*\n.*plan-42: left alone, it was given to the user, who does not have it open now/);
+    expect(r.stderr).toMatch(/plan-app-41: left alone, a permission prompt is open.*\n.*plan-app-42: left alone, it was given to the user, who does not have it open now/);
     expect(f.stub.sessions()[0]!.pid).toBeDefined();
     expect(f.tool("agent-stop", ["--run", RUN, "--all", "--force"]).status).toBe(0);
   });
@@ -947,7 +1014,7 @@ describe("agent-stop", () => {
   it("ends the session a worker has when its turn comes, not the one it had at the start", async () => {
     f.start(T1);
     f.start("acme/app#42");
-    idle("plan-42");
+    idle("plan-app-42");
     // agent-stop waits here for the end of a turn, and meanwhile the other worker changes its model.
     report(W1, ["--state", "done", "--result", "ok"]);
     const stopping = new Promise<number>((resolve) => {
@@ -955,10 +1022,10 @@ describe("agent-stop", () => {
       p.on("close", (code) => resolve(code ?? -1));
     });
     await vi.waitFor(() => expect(f.record(W1).claim).toMatch(/agent-stop$/), { timeout: 10_000, interval: 50 });
-    const old = f.record("plan-42").sessionId;
-    expect(f.tool("agent-model", ["--run", RUN, "--worker", "plan-42", "--model", "big"]).status).toBe(0);
-    expect(f.record("plan-42").sessionId).not.toBe(old);
-    idle("plan-42");
+    const old = f.record("plan-app-42").sessionId;
+    expect(f.tool("agent-model", ["--run", RUN, "--worker", "plan-app-42", "--model", "big"]).status).toBe(0);
+    expect(f.record("plan-app-42").sessionId).not.toBe(old);
+    idle("plan-app-42");
     idle(W1);
     expect(await stopping).toBe(0);
     expect(f.stub.sessions().map((s) => s.pid)).toEqual([undefined, undefined]);
@@ -1012,7 +1079,7 @@ describe("agent-stop", () => {
   it("ends a worker whose start was cut off before its session ID was recorded", () => {
     f.start(T1);
     idle(W1);
-    writeFileSync(join(f.agents, RUN, "workers", "plan-41.json"), JSON.stringify({ ...f.record(W1), sessionId: "" }));
+    writeFileSync(join(f.agents, RUN, "workers", "plan-app-41.json"), JSON.stringify({ ...f.record(W1), sessionId: "" }));
     expect(f.tool("agent-stop", ["--run", RUN, "--worker", W1]).status).toBe(0);
     expect(f.stub.sessions()[0]!.pid).toBeUndefined();
   });
@@ -1023,12 +1090,12 @@ describe("agent-stop", () => {
       f.stub.setServiceGone(true);
     };
     for (const n of [41, 42, 43]) expect(f.start(`acme/app#${n}`).status).toBe(0);
-    for (const w of [W1, "plan-42", "plan-43"]) retire(w);
+    for (const w of [W1, "plan-app-42", "plan-app-43"]) retire(w);
     expect(f.tool("agent-open", ["--run", RUN, "--worker", W1]).status).toBe(0);
-    const ended = f.tool("agent-stop", ["--run", RUN, "--worker", "plan-42"]);
-    expect(ended.output).toMatch(/worker plan-42: ended/);
+    const ended = f.tool("agent-stop", ["--run", RUN, "--worker", "plan-app-42"]);
+    expect(ended.output).toMatch(/worker plan-app-42: ended/);
     expect(ended.status).toBe(0);
-    expect(f.tool("agent-send", ["--run", RUN, "--worker", "plan-43", "--message", "go on"]).status).toBe(0);
+    expect(f.tool("agent-send", ["--run", RUN, "--worker", "plan-app-43", "--message", "go on"]).status).toBe(0);
     expect(f.stub.sessions()).toHaveLength(3);
   });
 
@@ -1071,10 +1138,73 @@ describe("agent-stop", () => {
     f.start(T1);
     idle(W1);
     const r = f.tool("agent-stop", ["--run", RUN, "--all", "--release", "--dry-run"]);
-    expect(r.stdout).toMatch(/would end worker plan-41[\s\S]*would release ticket/);
+    expect(r.stdout).toMatch(/would end worker plan-app-41[\s\S]*would release ticket/);
     expect(r.status).toBe(0);
     expect(f.record(W1).ended).toBe(false);
-    expect(readFileSync(join(f.agents, RUN, "workers", "plan-41.json"), "utf8")).toContain('"released": false');
+    expect(readFileSync(join(f.agents, RUN, "workers", "plan-app-41.json"), "utf8")).toContain('"released": false');
+  });
+});
+
+describe("agent-config", () => {
+  const saved = (): unknown => JSON.parse(readFileSync(f.config, "utf8"));
+
+  it("shows the defaults without a file, and creates the file and its folder on the first change", () => {
+    const shown = JSON.parse(f.tool("agent-config", ["show", "--json"]).stdout) as { settings: { name: string; value: string; source: string }[]; unset_levels: string[] };
+    expect(shown.settings).toContainEqual({ name: "limit", value: "6", source: "default" });
+    expect(shown.unset_levels).toEqual(["claude.standard", "claude.complex"]);
+    expect(existsSync(f.config)).toBe(false);
+    const r = f.tool("agent-config", ["set", "limit=2", "claude.complex.model=opus", "claude.complex.effort=high"]);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toMatch(/^limit: 6 -> 2\nclaude\.complex\.model: \(not set\) -> opus\n/);
+    expect(saved()).toEqual({ limit: 2, levels: { claude: { complex: { model: "opus", effort: "high" } } } });
+    expect(f.tool("agent-config", ["show"]).stdout).toMatch(/^limit +2 +file$/m);
+  });
+
+  it("keeps the other settings, and returns one or a whole level to the default", () => {
+    f.tool("agent-config", ["set", "limit=2", "claude.standard.model=sonnet", "claude.complex.model=opus", "claude.complex.effort=high"]);
+    expect(f.tool("agent-config", ["unset", "claude.complex.effort", "limit"]).stdout).toMatch(/limit: 2 -> 6 \(default\)/);
+    expect(saved()).toEqual({ levels: { claude: { standard: { model: "sonnet" }, complex: { model: "opus" } } } });
+    f.tool("agent-config", ["unset", "claude.complex"]);
+    expect(saved()).toEqual({ levels: { claude: { standard: { model: "sonnet" } } } });
+  });
+
+  it("saves nothing that agent-start could not read, and refuses a worker", () => {
+    f.tool("agent-config", ["set", "limit=2"]);
+    for (const [args, status] of [[["set", "limit=0"], 1], [["set", "limit=many"], 1], [["set", "cli=vim"], 1], [["set", "claude.standard.effort=high"], 1], [["set", "claude.standard.model=two words"], 1], [["set", "limit=3", "claude.standard.model=--x"], 1], [["set", "speed=1"], 2], [["set", "limit"], 2], [["set", "limit=1", "limit=2"], 2], [["unset", "limit=2"], 2], [["show", "limit"], 2], [[], 2]] as const) {
+      expect(f.tool("agent-config", [...args]).status, args.join(" ")).toBe(status);
+    }
+    expect(f.tool("agent-config", ["set", "limit=5"], { DEVENV_AGENT_WORKER: "w" }).status).toBe(3);
+    expect(saved()).toEqual({ limit: 2 });
+  });
+
+  it("names the command that replaces the single model of an old file, and that command works", () => {
+    mkdirSync(dirname(f.config));
+    writeFileSync(f.config, JSON.stringify({ limit: 3, model: "sonnet", effort: "low" }));
+    const r = f.start(T1);
+    expect(r.status).toBe(1);
+    const command = /agent-config (set .*)$/m.exec(r.stderr)![1]!;
+    expect(command).toBe("set claude.standard.model=sonnet claude.standard.effort=low");
+    expect(f.tool("agent-config", command.split(" ")).status).toBe(0);
+    expect(saved()).toEqual({ limit: 3, levels: { claude: { standard: { model: "sonnet", effort: "low" } } } });
+  });
+});
+
+describe("the level of a worker", () => {
+  it("gives the model and effort of the settings, which --model and --effort override, and is listed", () => {
+    f.tool("agent-config", ["set", "claude.standard.model=small", "claude.standard.effort=low"]);
+    expect(f.start(T1, ["--level", "standard"]).stdout).toMatch(/level: standard \| model: small \| effort: low/);
+    expect(f.record(W1)).toMatchObject({ level: "standard", model: "small", effort: "low" });
+    expect(f.start("acme/app#42", ["--level", "standard", "--model", "big", "--effort", "high"]).stdout).toMatch(/level: standard \| model: big \| effort: high/);
+    expect(f.start("acme/app#43", ["--level", "complex"]).stdout).toMatch(/level: complex \| model: \(CLI default\)/);
+    expect(f.start("acme/app#44", ["--level", "huge"]).status).toBe(2);
+    expect(f.tool("agent-list", ["--run", RUN]).stdout).toMatch(/small, effort low \(standard\): plan-app-41/);
+  });
+
+  it("is gone once the model was changed", () => {
+    f.start(T1, ["--level", "complex"]);
+    idle(W1);
+    expect(f.tool("agent-model", ["--run", RUN, "--worker", W1, "--model", "small"]).status).toBe(0);
+    expect(f.record(W1)).toMatchObject({ level: "", model: "small" });
   });
 });
 
@@ -1090,20 +1220,20 @@ describe("notes between tickets", () => {
     f.start(T2);
     expect(report(W1, NOTE)).toBe(0);
     expect(wait().events).toMatchObject([{ worker: W1, event: "report", report: { state: "note", notes: [{ source: "user", ticket: T2 }, { source: "finding", ticket: "acme/app#99" }] } }]);
-    idle("plan-42");
-    const send = (note: string): ReturnType<AgentFixture["tool"]> => f.tool("agent-send", ["--run", RUN, "--worker", "plan-42", "--note", note]);
+    idle("plan-app-42");
+    const send = (note: string): ReturnType<AgentFixture["tool"]> => f.tool("agent-send", ["--run", RUN, "--worker", "plan-app-42", "--note", note]);
     expect(send(`${W1}:1:2`)).toMatchObject({ status: 3, stderr: expect.stringMatching(/no note for ticket acme\/app#42 \(its notes are for acme\/app#42, acme\/app#99\)/) });
     expect(send(`${W1}:2`)).toMatchObject({ status: 3, stderr: expect.stringMatching(/has no report 2/) });
     expect(send(`${W1}:1`).status).toBe(0);
-    expect(last("plan-42")).toBe('[user, relayed note] The user said to worker plan-41 (acme/app#41): "use the v2 name"\nWhat it means for your ticket, in that worker\'s words: the endpoint is /v2/items');
+    expect(last("plan-app-42")).toBe('[user, relayed note] The user said to worker plan-app-41 (acme/app#41): "use the v2 name"\nWhat it means for your ticket, in that worker\'s words: the endpoint is /v2/items');
   });
 
   it("gives a new worker the notes for its ticket and the run-sheet with its brief", () => {
     report(W1, NOTE);
     expect(f.start("acme/app#99", ["--note", `${W1}:1`, "--run-sheet", "https://example.com/7#c1"]).status).toBe(0);
-    expect(last("plan-99")).toMatch(/\nrun-sheet: https:\/\/example\.com\/7#c1 \(/);
-    expect(last("plan-99")).toMatch(/\[worker finding\] Worker plan-41 \(acme\/app#41\) found: the table has no index\n.*: plan one\n$/);
-    expect(last("plan-99")).not.toContain("v2 name");
+    expect(last("plan-app-99")).toMatch(/\nrun-sheet: https:\/\/example\.com\/7#c1 \(/);
+    expect(last("plan-app-99")).toMatch(/\[worker finding\] Worker plan-app-41 \(acme\/app#41\) found: the table has no index\n.*: plan one\n$/);
+    expect(last("plan-app-99")).not.toContain("v2 name");
   });
 
   it("is no report about the worker's own work", () => {
@@ -1121,6 +1251,17 @@ describe("notes between tickets", () => {
     expect(wait(["--handled", `${W1}:1`]).events).toMatchObject([{ worker: W1, event: "no-report" }]);
   });
 
+  it("takes a finding that has no ticket, when it says whether it blocks, and gives it to no worker", () => {
+    f.start(T2);
+    const found = (note: string): number => report(W1, ["--state", "note", "--note", note]);
+    expect(found("finding: Acme/Web | the export drops the last row, src/export.ts:40 | blocks acme/app#41: its test needs all rows")).toBe(0);
+    expect(found("finding: acme/web | the export drops the last row | it is bad")).toBe(2);
+    expect(found("user: acme/web | fix the export | does not block")).toBe(2);
+    expect(wait().events).toMatchObject([{ report: { state: "note", notes: [{ source: "finding", ticket: "acme/web", effect: "blocks acme/app#41: its test needs all rows" }] } }]);
+    idle("plan-app-42");
+    expect(f.tool("agent-send", ["--run", RUN, "--worker", "plan-app-42", "--note", `${W1}:1`]).status).toBe(3);
+  });
+
   it("refuses a note about the worker's own ticket, and one mixed with a report", () => {
     expect(report(W1, ["--state", "note", "--note", `user: ${T1} | x | y`])).toBe(2);
     expect(report(W1, ["--state", "note"])).toBe(2);
@@ -1130,7 +1271,7 @@ describe("notes between tickets", () => {
 });
 
 describe("help", () => {
-  it.each(["start", "list", "wait", "send", "open", "stop", "report", "trust", "model", "next"])("agent-%s says below its usage line who it is for", (name) => {
+  it.each(["start", "list", "wait", "send", "open", "stop", "report", "trust", "model", "config", "next", "control-panel"])("agent-%s says below its usage line who it is for", (name) => {
     expect(f.tool(`agent-${name}`, ["--help"]).stdout.split("\n").slice(0, 3)).toEqual([expect.stringMatching(/^Usage: /), "", expect.stringMatching(/^For: /)]);
   });
 });

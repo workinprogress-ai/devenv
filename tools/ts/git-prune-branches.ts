@@ -10,7 +10,8 @@
 //              an ancestor of it, or — rebase merges rewrite commit hashes —
 //              every commit on it is patch-equivalent (`git cherry`) to
 //              something on it ("fully merged by patch content"). Any other
-//              branch is left in place. --force deletes every upstream-gone branch
+//              branch is left in place, also one with a merge commit that
+//              holds changes of its own. --force deletes every upstream-gone branch
 //              unconditionally (still behind the Y-confirm preview).
 // Requirements: Node >= 23.6 (native type-stripping execution)
 
@@ -26,7 +27,7 @@ assertNodeFloor();
 const GONE_TRACK = "[gone]";
 const SCRIPT_VERSION = "1.2.0";
 
-import { gitCapture } from "../lib/core/git.ts";
+import { branchLanded, defaultRemoteRef, gitCapture } from "../lib/core/git.ts";
 
 function git(args: string[], input?: string): { status: number; out: string } {
   return gitCapture(null, args, input);
@@ -104,34 +105,9 @@ if (conf !== "y" && conf !== "Y") {
   process.exit(0);
 }
 
-/** The remote default branch every merge proof is measured against, or null
- * when it cannot be determined (then nothing counts as merged). */
-function defaultRef(): string | null {
-  const head = git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
-  if (head.status === 0 && head.out.trim() !== "") return head.out.trim();
-  for (const candidate of ["origin/main", "origin/master"]) {
-    if (git(["rev-parse", "--verify", "--quiet", `${candidate}^{commit}`]).status === 0) return candidate;
-  }
-  return null;
-}
-
-const base = defaultRef();
-
-/** The branch tip is already reachable from the remote default branch. */
-function mergedAsAncestor(branch: string): boolean {
-  return base !== null && git(["merge-base", "--is-ancestor", branch, base]).status === 0;
-}
-
-/** Every commit on the branch is patch-equivalent to something on the remote
- * default branch: the rebase-merge proof that the work landed (git cherry
- * prints '+' for commits the base lacks; none means fully merged by patch
- * content). */
-function fullyMergedByPatch(branch: string): boolean {
-  if (base === null) return false;
-  const r = git(["cherry", base, branch]);
-  if (r.status !== 0) return false;
-  return !r.out.split("\n").some((l) => l.startsWith("+"));
-}
+// The remote default branch every merge proof is measured against. When it
+// cannot be determined, nothing counts as merged.
+const base = defaultRemoteRef(null);
 
 let anyDeleted = false;
 for (const branch of gone) {
@@ -144,7 +120,8 @@ for (const branch of gone) {
     }
     continue;
   }
-  const how = mergedAsAncestor(branch) ? "" : fullyMergedByPatch(branch) ? " (fully merged by patch content)" : null;
+  const landed = base === null ? false : branchLanded(null, branch, base).landed;
+  const how = landed === "ancestor" ? "" : landed === "patch" ? " (fully merged by patch content)" : null;
   if (how === null) {
     console.error(
       base === null

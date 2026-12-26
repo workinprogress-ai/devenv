@@ -1,40 +1,33 @@
 #!/usr/bin/env node
-// repo-commit.ts - The single sanctioned commit wrapper. Interactive-only by design.
-// Version: 1.1.0
+// repo-commit.ts - The single sanctioned commit wrapper.
+// Version: 2.0.0
 //
-// Contract (copilot-instructions.md §7):
-//   - Suggested message comes in on argv or via --file; the user's configured git editor ALWAYS opens.
-//   - The commit is created from the EXISTING index only, and only if the editor session
-//     produces a non-empty message (i.e. the user saved). Abort (empty message) = no commit.
-//   - There is NO non-interactive path. -m/--message/--yes and editor-bypass env are refused.
+// Contract:
+//   - The commit is made from the EXISTING index only, with the message given on argv or via
+//     --file. Who approved it is settled before the call; the tool asks nothing.
+//   - --edit opens the user's configured git editor on the message instead: the save is then the
+//     approval, and an emptied message means no commit.
+//   - The message is checked before git runs (the repo's commitlint rules, AI attribution, the
+//     number and length of bullets), and the commit hooks always run. No option skips either.
+//   - --push pushes the branch afterwards under its own name. Never by force, never a protected
+//     branch, and what forbids it is found out before anything is committed.
 //   - --wip delegates to git-wip (stage-all, hooks bypassed, WIP: prefix, push, refs/wip/last);
-//     WIP commit shape lives in git-wip alone. The editor gate does not apply to this lane:
-//     git-wip has no editor step, so invoking --wip IS the confirmation.
-//   - This tool never stages (except via the --wip delegation), never tests, never checks hooks.
+//     WIP commit shape lives in git-wip alone.
+//   - This tool never stages (except via the --wip delegation) and never tests.
 //
-// Only /devenv-commit may invoke this tool (governance rule; not technically enforceable).
+// Only /devenv-commit may invoke this tool, /devenv-delegate at the commit points of its plan, and /devenv-open-pr its --push (governance rule; not technically enforceable).
 // Requirements: Node >= 23.6 (native type-stripping execution)
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { scopedTempDir } from "../lib/core/temp-dir.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { attributionRejection, findAttribution } from "../lib/core/attribution-patterns.ts";
-import {
-  claimCommitApprovalRequest,
-  commitApprovalDigest,
-  commitApprovalNeedsBroker,
-  commitApprovalRequestPath,
-  createCommitApprovalRequest,
-  parseCommitApprovalResponse,
-  readCommitApprovalRequest,
-  verifyCommitApproval,
-  writeCommitApprovalRequest,
-  type CommitApprovalIdentity,
-  type CommitApprovalLane,
-  type CommitApprovalRequest,
-} from "../lib/core/commit-approval.ts";
+import { outgoing, planPush, pushBranch, rewriteNeedsForce, type PushPlan } from "../lib/core/branch-push.ts";
+import { formatIdentity, identityProblems, notOnProtected, rangeIdentityProblems, userIdentity, wrongAuthor } from "../lib/core/commit-identity.ts";
+import { changeIdGetTrailer } from "../lib/core/change-id.ts";
+import { bulletProblems } from "../lib/core/commit-format.ts";
 import { gitCapture, gitCheck, gitInherit, getDefaultBranch } from "../lib/core/git.ts";
 import { toolCli } from "../lib/core/cli.ts";
 import { editorIsNoninteractive, vscodeRemoteCli } from "../lib/core/editor.ts";
@@ -126,82 +119,74 @@ function pickCommentChar(...texts: string[]): string {
 }
 
 function usage(): void {
-  console.log(`Usage: repo-commit "<suggested commit message>"
-       repo-commit --file <message-file>
-       repo-commit --amend [--dry-run]
-       repo-commit --fix [<ref>] [--dry-run]
+  console.log(`Usage: repo-commit "<commit message>" [--edit] [--push]
+       repo-commit --file <message-file> [--edit] [--push] [--dry-run]
+       repo-commit --push [--dry-run]
+       repo-commit --amend [--file <message-file>] [--edit] [--push] [--dry-run]
+       repo-commit --reword <ref> (--file <message-file> | --edit) [--push] [--dry-run]
+       repo-commit --fix [<ref>] [--push] [--dry-run]
        repo-commit --wip ["<wip message words...>"] [--file <message-file>] [--staged-only]
        repo-commit --fold-window
-       repo-commit --reword <ref> [--dry-run]
-       repo-commit --approval-session <id> <normal|--amend|--reword args>
-       repo-commit --approval-session <id> --approval-request <path> --approval-response <path>
 
-Opens the user's configured git editor pre-loaded with the suggested message.
-Commits the existing index only if the editor session yields a non-empty message.
+Commits the staged changes with the given message. The message is checked before git
+runs, and the commit hooks run as always.
 
-  --file <path>   Read the suggested message from a file (verbatim; use for long
-                  messages instead of a giant argv string).
-  --amend         Fold staged content into HEAD not yet landed in master, under
-                  the editor gate (HEAD's message preloaded; refuses HEAD that
-                  master already reached). With a clean index this is a
-                  message-only rewrite of HEAD — the sanctioned route for
-                  editing HEAD's message when nothing is staged.
-  --fix [<ref>]   Fold staged content into an earlier local commit as ONE
-                  editorless operation: preflight -> backup branch -> fixup
-                  commit -> autosquash rebase -> verify -> report. Bare --fix on
-                  a TTY opens the eligible-target picker.
-  --dry-run       With --amend/--fix: print what would happen, mutate nothing.
-  --fold-window   Read-only report: the branch's foldable commits (not landed
-                  in master) newest-first with the files each touched, plus a
-                  cross-check of staged/working changes that overlap a foldable
-                  commit's files. No staging requirement, no mutation.
-  --reword <ref>  Change an earlier commit's message only (no content folds):
-                  preflight -> backup branch -> editor gate on the new message
-                  -> autosquash reword -> verify -> report. Staged content is
-                  irrelevant for earlier targets and untouched; <ref> may be
-                  HEAD on a clean index (with staged content, use --amend).
-  --wip           WIP snapshot lane: delegates to git-wip (stages everything unless
+  --file <path>   Read the message from a file (verbatim; use it for more than a
+                  title instead of a long argument).
+  --edit          Open the configured git editor on the message. Saving it is the
+                  approval; an emptied message cancels.
+  --push          Push the branch after the commit, and set its upstream on the
+                  first push. Alone, with nothing staged, it pushes the commits
+                  that are there. Names every commit it publishes, and refuses
+                  unpushed WIP commits. If the push fails, the commit stays.
+  --amend         Fold the staged changes into HEAD and keep its message, or replace
+                  the message with --file. With nothing staged only the message
+                  changes. Refused once master has HEAD.
+  --reword <ref>  Change an earlier commit's message only: preflight -> backup branch
+                  -> reword -> verify -> report. <ref> may be HEAD when nothing is
+                  staged.
+  --fix [<ref>]   Fold the staged changes into an earlier commit: preflight -> backup
+                  branch -> fixup commit -> autosquash rebase -> verify -> report.
+                  Bare --fix on a TTY opens the eligible-target picker.
+  --dry-run       Check and print what would happen, change nothing. For a normal commit it
+                  checks the message, the identity and the push; nothing need be staged.
+                  With --push it names the commits that are there and would go along.
+  --fold-window   Read-only report: the branch's foldable commits (not landed in
+                  master) newest-first with the files each touched, plus a cross-check
+                  of staged/working changes that overlap a foldable commit's files.
+  --wip           WIP snapshot: delegates to git-wip (stages everything unless
                   --staged-only, hooks bypassed, "WIP: " prefix added by git-wip,
-                  pushes, records refs/wip/last). No editor step — the invocation is
-                  the confirmation.
-  --approval-session <id>
-                  Opaque AI-session binding for a no-TTY approval broker request.
-  --approval-request <path> / --approval-response <path>
-                  Resume a pending broker request with the structured human
-                  decision returned by the invoking AI skill.
+                  pushes, records refs/wip/last).
 
-Refuses (normal, --amend and --reword lanes):
-  - running without a terminal unless the AI skill resumes a valid approval
-    broker request: stdin AND stdout must both be a TTY; an env-supplied
-    GIT_EDITOR/EDITOR/VISUAL is never accepted as proof of a human. The one exception
-    is a VS Code tab: git config core.editor exactly "code --wait", a VS Code session
-    attached (VSCODE_IPC_HOOK_CLI) and the real remote-cli under ~/.vscode-server/bin —
-    the tool opens that tab by absolute path (never via PATH) and the save is the gate
-  - any option other than --file (there is no -m, no --yes, no non-interactive path)
-  - a finally resolved editor that is a non-interactive command (true, :, echo, cat, exit),
-    also behind a wrapper (env, nice, timeout, ...) or a shell (sh -c ...)
+Refuses:
   - an empty index (nothing staged)
-A non-interactive GIT_EDITOR/core.editor value inherited from the environment is
-TREATED AS UNSET (resolution falls through to the next source) — automation hosts
-inject no-op editors like ':' into terminals; the user's own git config must
-outrank them. Only when the RESOLVED editor is non-interactive is the commit
-refused: the editor save is the permission gate.
+  - a message that breaks the repo's commitlint rules, credits an AI, has more than 5
+    bullets or a bullet longer than 100 characters. What the user saves in the editor is
+    not held to the bullet limits
+  - a message identical to HEAD's, unless --edit is given
+  - --push on a protected branch (the default branch, master, main, develop, trunk,
+    release/*, channels/*), or when it would need force: after rewriting a commit that
+    is already on the remote, or when the remote has commits the branch lacks
+  - a commit under any identity but the one in the user's global git config, whether the other
+    one comes from the repo's config or the environment; and --push of commits whose author or
+    committer is nobody, such as t@t. --amend and --fix put the user's identity in place of
+    such an author, unless the commit is already on the remote
+  - --edit without a terminal, except in a VS Code tab: git config core.editor exactly
+    "code --wait", a VS Code session attached (VSCODE_IPC_HOOK_CLI) and the real
+    remote-cli under ~/.vscode-server/bin. An editor from the environment is no proof
+    of a human
+  - --edit with a non-interactive editor (true, :, echo, cat, exit), also behind a
+    wrapper or a shell. Such a value in GIT_EDITOR or core.editor counts as unset, and
+    the next source is tried
 
-git's output is never captured: pre-commit hooks run before the editor opens and
-their output streams live, so a long gate is visible rather than looking like a hang.
+git's output is never captured: the hooks stream live, so a long gate is visible.
 
-Never stages (except via the --wip delegation to git-wip), never runs tests, never
-inspects hooks.
-Only /devenv-commit may invoke this tool.`);
+Never stages (except via --wip), never runs tests, never skips hooks.
+Only /devenv-commit may invoke this tool, /devenv-delegate at the commit points of its
+plan, and /devenv-open-pr its --push.`);
 }
 
 let editor = "";
-let approvalSessionId = "";
-let approvalRequestArg = "";
-let approvalResponseArg = "";
-let brokerApprovedMessage: string | null = null;
-let brokerEditorTmp = "";
-
 // The one human gate accepted without a terminal: a VS Code tab. The user's own
 // git config must name exactly this editor, a VS Code session must be attached,
 // and the tab is opened through the real remote-cli found by absolute path
@@ -211,9 +196,9 @@ const GUI_EDITOR_CONFIG = "code --wait";
 
 function refuseWithoutTerminal(reason: string): never {
   dieUsage(
-    "refusing to open an editor without a terminal: stdin and stdout must both be a TTY — the editor save is the permission gate",
+    "--edit: refusing to open an editor without a terminal: stdin and stdout must both be a TTY — the save is the approval",
     `the no-terminal VS Code gate is not available: ${reason}`,
-    "run repo-commit from an interactive terminal (an env-supplied GIT_EDITOR/EDITOR/VISUAL is not accepted as proof of a human)",
+    "run it from an interactive terminal, or without --edit (an env-supplied GIT_EDITOR/EDITOR/VISUAL is not accepted as proof of a human)",
   );
 }
 
@@ -269,7 +254,7 @@ function resolveEditor(): void {
     }
   }
   if (editor === "") {
-    die("refusing non-interactive editor — the editor save is the permission gate");
+    die("refusing non-interactive editor — with --edit the save is the approval");
   }
 }
 
@@ -307,17 +292,19 @@ let rewordLane = false;
 let fixRef = "";
 let rewordRef = "";
 let dryRun = false;
+let editFlag = false;
+let pushFlag = false;
 const wipArgs: string[] = [];
 const rest: string[] = [];
 
 // One strict parse (toolCli): unknown options are refused by design — there
-// is no non-interactive path — and exit as misuse. --fix/--reword take their
+// is no -m and no way to skip a check — and exit as misuse. --fix/--reword take their
 // optional ref as the first positional; --wip takes message words; a message
 // that looks like an option is only reachable after `--`.
 try {
   const cli = toolCli({
     name: "repo-commit",
-    version: "1.1.0",
+    version: "2.0.0",
     argv: process.argv.slice(2),
     options: {
       file: { type: "string" },
@@ -327,9 +314,8 @@ try {
       "fold-window": { type: "boolean", default: false },
       reword: { type: "boolean", default: false },
       "staged-only": { type: "boolean", default: false },
-      "approval-session": { type: "string" },
-      "approval-request": { type: "string" },
-      "approval-response": { type: "string" },
+      edit: { type: "boolean", default: false },
+      push: { type: "boolean", default: false },
     },
   });
   if (cli.common.help) {
@@ -346,20 +332,11 @@ try {
   foldWindowLane = cli.values["fold-window"] === true;
   rewordLane = cli.values["reword"] === true;
   dryRun = cli.common.dryRun; // context validated below (order-free)
-  if (typeof cli.values["approval-session"] === "string") {
-    approvalSessionId = cli.values["approval-session"];
-  }
-  if (typeof cli.values["approval-request"] === "string") {
-    // Absolute from here on: the pending request is identified by its absolute
-    // path, so a relative argument must resolve before it is compared.
-    approvalRequestArg = cli.values["approval-request"] === "" ? "" : resolve(cli.values["approval-request"]);
-  }
-  if (typeof cli.values["approval-response"] === "string") {
-    approvalResponseArg = cli.values["approval-response"];
-  }
+  editFlag = cli.values["edit"] === true;
+  pushFlag = cli.values["push"] === true;
   const positionals = [...cli.positionals];
   if (cli.values["staged-only"] === true) {
-    if (!wipLane) dieUsage("options are refused by design ('--staged-only' outside --wip); there is no non-interactive path");
+    if (!wipLane) dieUsage("options are refused by design ('--staged-only' outside --wip)");
     wipArgs.push("--staged-only");
   }
   if (fixLane) fixRef = positionals.shift() ?? "";
@@ -368,7 +345,7 @@ try {
   else rest.push(...positionals);
 } catch (err) {
   const unknown = /Unknown option '([^']+)'/.exec(errorMessage(err));
-  if (unknown !== null) console.error(`repo-commit: options are refused by design ('${unknown[1] ?? ""}'); there is no non-interactive path`);
+  if (unknown !== null) console.error(`repo-commit: options are refused by design ('${unknown[1] ?? ""}'); the message is an argument or --file, and no check can be skipped`);
   else console.error(`repo-commit: ${errorMessage(err)}`);
   console.error("Use --help for usage information");
   process.exit(EXIT_MISUSE);
@@ -379,8 +356,8 @@ try {
 // guard after the wip/amend lanes would be dead code — those lanes exit
 // first, silently swallowing the other flag).
 {
-  if (dryRun && !fixLane && !amendLane && !rewordLane) {
-    dieUsage("--dry-run applies to the --amend, --fix, and --reword lanes only");
+  if (dryRun && (wipLane || foldWindowLane)) {
+    dieUsage("--dry-run applies to a normal commit, --amend, --fix and --reword");
   }
   const lanes = [wipLane, amendLane, fixLane, foldWindowLane, rewordLane].filter(Boolean).length;
   if (lanes > 1) dieUsage("--wip, --amend, --fix, --fold-window, and --reword are mutually exclusive");
@@ -391,164 +368,26 @@ try {
   if (fixLane && (msgfileArg !== "" || rest.length > 0)) {
     dieUsage("--fix takes no message (its fixup! subject is machine-written and consumed by the fold)");
   }
-  const approvalResume = approvalRequestArg !== "" || approvalResponseArg !== "";
-  if (approvalResume && (approvalRequestArg === "" || approvalResponseArg === "")) {
-    dieUsage("--approval-request and --approval-response must be supplied together");
+  if ((amendLane || rewordLane) && rest.length > 0) {
+    dieUsage(`${amendLane ? "--amend" : "--reword"} takes its new message with --file`);
   }
-  if (approvalResume && (approvalSessionId === "" || dryRun || msgfileArg !== "" || rest.length > 0
-    || wipLane || amendLane || fixLane || foldWindowLane || rewordLane)) {
-    dieUsage("approval resume takes only --approval-session, --approval-request, and --approval-response");
+  if (rewordLane && !dryRun && msgfileArg === "" && !editFlag) {
+    dieUsage("--reword needs the new message: --file <message-file>, or --edit to write it in the editor");
   }
-  if (!approvalResume && approvalSessionId === "" && (approvalRequestArg !== "" || approvalResponseArg !== "")) {
-    dieUsage("--approval-session is required for approval broker use");
+  if (lanes === 0) {
+    if (msgfileArg !== "" && rest.length > 0) dieUsage("--file and a positional message are mutually exclusive");
+    if (rest.length > 1) dieUsage("exactly one argument (the message) or --file is required");
+    if (msgfileArg === "" && rest.length === 0 && !pushFlag) {
+      console.error("Usage: repo-commit \"<commit message>\"");
+      dieUsage("a commit message is required as the only argument (or pass --file <message-file>)");
+    }
   }
-  if (!approvalResume && approvalSessionId !== "" && (wipLane || fixLane || foldWindowLane || dryRun)) {
-    dieUsage("--approval-session is not valid for --wip, --fix, --fold-window, or --dry-run");
+  if (editFlag && (wipLane || fixLane || foldWindowLane)) {
+    dieUsage("--edit applies to a normal commit, --amend and --reword");
   }
-}
-
-function approvalRepositoryIdentity(sessionId: string, proposedMessage: string): CommitApprovalIdentity {
-  const repositoryRoot = git(["rev-parse", "--path-format=absolute", "--show-toplevel"]).out.trim();
-  const gitCommonDir = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]).out.trim();
-  const head = git(["rev-parse", "HEAD"]).out.trim();
-  const staged = git(["diff", "--cached", "--binary"]);
-  if (repositoryRoot === "" || gitCommonDir === "" || head === "" || staged.status !== 0) {
-    die("cannot derive approval request identity from the current repository");
+  if (pushFlag && (wipLane || foldWindowLane)) {
+    dieUsage(wipLane ? "--wip already pushes; leave --push out" : "--fold-window is a read-only report and takes no --push");
   }
-  return {
-    repositoryRoot,
-    gitCommonDir,
-    head,
-    stagedDigest: commitApprovalDigest(staged.out),
-    proposedMessageDigest: commitApprovalDigest(proposedMessage),
-    sessionId,
-  };
-}
-
-function requestCommitApproval(lane: CommitApprovalLane, message: string, target: string): never {
-  if (approvalSessionId === "") {
-    dieUsage("--approval-session is required to create a no-TTY approval request");
-  }
-  const identity = approvalRepositoryIdentity(approvalSessionId, message);
-  const request = createCommitApprovalRequest({
-    ...identity,
-    lane,
-    target,
-    proposedMessage: message,
-  });
-  const path = writeCommitApprovalRequest(identity.gitCommonDir, request);
-  console.log("repo-commit: human approval required");
-  console.log(`repo-commit: approval-request=${path}`);
-  console.log(`repo-commit: approval-session=${approvalSessionId}`);
-  console.log("repo-commit: no commit exists; the invoking AI skill must present the request to the human and resume it");
-  process.exit(EXIT_CONFLICT);
-}
-
-function noTtyBrokerRequested(): boolean {
-  return brokerApprovedMessage === null
-    && commitApprovalNeedsBroker(approvalSessionId, process.stdin.isTTY, process.stdout.isTTY);
-}
-
-function installBrokerEditor(message: string, request: CommitApprovalRequest): void {
-  if (brokerEditorTmp === "") {
-    brokerEditorTmp = scopedTempDir("repo-commit-approval-editor-").path;
-  }
-  const approved = join(brokerEditorTmp, "approved-message");
-  const script = join(brokerEditorTmp, "editor.mjs");
-  writeFileSync(approved, message, { mode: 0o600 });
-  writeFileSync(
-    script,
-    [
-      'import { createHash } from "node:crypto";',
-      'import { existsSync, readFileSync, writeFileSync } from "node:fs";',
-      'import { spawnSync } from "node:child_process";',
-      `const request = ${JSON.stringify(request)};`,
-      'const git = (args) => {',
-      '  const result = spawnSync("git", args, { encoding: "buffer" });',
-      '  if (result.status !== 0) {',
-      '    process.stderr.write(result.stderr ?? "");',
-      '    process.exit(1);',
-      '  }',
-      '  return result.stdout ?? Buffer.alloc(0);',
-      '};',
-      'const text = (args) => git(args).toString().trim();',
-      'const repo = text(["rev-parse", "--path-format=absolute", "--show-toplevel"]);',
-      'const common = text(["rev-parse", "--path-format=absolute", "--git-common-dir"]);',
-      'const staged = git(["diff", "--cached", "--binary"]);',
-      'const stagedDigest = createHash("sha256").update(staged).digest("hex");',
-      'const expectedHead = request.lane === "reword" ? undefined : text(["rev-parse", "HEAD"]);',
-      'if (repo !== request.repositoryRoot || common !== request.gitCommonDir) {',
-      '  console.error("repo-commit: broker state changed: repository-mismatch");',
-      '  process.exit(1);',
-      '}',
-      'if (expectedHead !== undefined && expectedHead !== request.head) {',
-      '  console.error("repo-commit: broker state changed: head-mismatch");',
-      '  process.exit(1);',
-      '}',
-      'if (stagedDigest !== request.stagedDigest) {',
-      '  console.error("repo-commit: broker state changed: staged-mismatch");',
-      '  process.exit(1);',
-      '}',
-      'if (request.lane === "reword") {',
-      '  const rebaseMerge = text(["rev-parse", "--git-path", "rebase-merge"]);',
-      '  const rebaseApply = text(["rev-parse", "--git-path", "rebase-apply"]);',
-      '  if (!existsSync(rebaseMerge) && !existsSync(rebaseApply)) {',
-      '    console.error("repo-commit: broker state changed: reword-lane-mismatch");',
-      '    process.exit(1);',
-      '  }',
-      '}',
-      '// The message file already holds what prepare-commit-msg added: the',
-      '// Change-Id trailer. Replacing the message must keep that identity, so the',
-      '// approved text gets it back unless it carries a Change-Id of its own.',
-      'const messageFile = process.argv[2];',
-      'const changeIdOf = (path) => {',
-      '  const parsed = spawnSync("git", ["interpret-trailers", "--parse", path], { encoding: "utf8" });',
-      '  const match = /^Change-Id:[ \\t]*(\\S+)[ \\t]*$/im.exec(parsed.stdout ?? "");',
-      '  return match === null ? "" : match[1];',
-      '};',
-      'const priorChangeId = changeIdOf(messageFile);',
-      `writeFileSync(messageFile, readFileSync(${JSON.stringify(approved)}));`,
-      'if (priorChangeId !== "" && changeIdOf(messageFile) === "") {',
-      '  git(["interpret-trailers", "--in-place", "--if-exists", "doNothing", "--trailer", `Change-Id: ${priorChangeId}`, messageFile]);',
-      '}',
-      "",
-    ].join("\n"),
-  );
-  editor = `${shellQuote(process.execPath)} ${shellQuote(script)}`;
-}
-
-function consumeCommitApproval(): void {
-  if (approvalRequestArg === "" || approvalResponseArg === "" || approvalSessionId === "") return;
-  const request = readCommitApprovalRequest(approvalRequestArg);
-  if (request === null) die("approval request is missing or malformed");
-  const currentIdentity = approvalRepositoryIdentity(approvalSessionId, request.proposedMessage);
-  if (approvalRequestArg !== commitApprovalRequestPath(currentIdentity.gitCommonDir, request.requestId)) {
-    die("approval request is not the pending request for this repository");
-  }
-  const claim = claimCommitApprovalRequest(approvalRequestArg);
-  if (!claim.ok) die(`approval request cannot be claimed: ${claim.reason}`);
-  let responseText: string;
-  try {
-    responseText = readFileSync(approvalResponseArg, "utf8");
-  } catch (err) {
-    rmSync(claim.path, { force: true });
-    die(`approval response cannot be read: ${errorMessage(err)}`);
-  }
-  const response = parseCommitApprovalResponse(responseText);
-  const verification = verifyCommitApproval(request, response, currentIdentity);
-  rmSync(claim.path, { force: true });
-  if (!verification.ok) die(`approval rejected: ${verification.reason}`);
-  if (verification.outcome === "cancel") {
-    console.log("repo-commit: human cancelled the approval request — no commit exists, index untouched");
-    process.exit(EXIT_CONFLICT);
-  }
-  brokerApprovedMessage = verification.finalMessage;
-  if (request.lane === "amend") amendLane = true;
-  else if (request.lane === "reword") {
-    rewordLane = true;
-    rewordRef = request.target;
-  }
-  installBrokerEditor(verification.finalMessage, request);
 }
 
 // --- Scratchpad refusal: repo-commit is blocked while a scratchpad is active in
@@ -567,7 +406,113 @@ if (git(["rev-parse", "--is-inside-work-tree"]).status === 0) {
   }
 }
 
-consumeCommitApproval();
+// --- Every commit made here is the user's, under the identity of their global git config.
+if (!foldWindowLane && !wipLane) {
+  const problems = identityProblems();
+  if (problems.length > 0) die(...problems, "nothing was changed");
+}
+
+// --- Everything that forbids the push is refused here, before any lane changes something.
+const pushPlan: PushPlan | null = pushFlag ? plannedPush() : null;
+
+function plannedPush(): PushPlan {
+  const check = planPush();
+  if (!check.ok) die(`--push: ${check.reason[0] ?? ""}`, ...check.reason.slice(1), "nothing was changed");
+  // The commit an amend or a fix puts right is not held against it: the check runs again before the push.
+  if (!amendLane && !fixLane) refuseWrongIdentities(check.plan, "nothing was changed");
+  // An amend or a rewording can be what gives a snapshot its real message.
+  const renamed = amendLane ? "HEAD" : rewordLane ? rewordRef : "";
+  refuseSnapshots(check.plan, "nothing was changed", renamed === "" ? "" : git(["rev-parse", "--verify", "--quiet", `${renamed}^{commit}`]).out.trim());
+  return check.plan;
+}
+
+/** Refuse to publish an unpushed WIP snapshot together with real commits. */
+function refuseSnapshots(plan: PushPlan, state: string, except = ""): void {
+  const wip = outgoing(plan).filter((c) => c.sha !== except && /^WIP:/i.test(c.subject));
+  if (wip.length > 0) die("--push refused: these commits are WIP snapshots and would be published too:", ...wip.map((c) => `${c.sha.slice(0, 9)} ${c.subject}`), "git-unwip takes them back; the user decides", state);
+}
+
+/** Name what the push publishes, so that an earlier commit does not go along unseen. */
+function listOutgoing(plan: PushPlan, heading: string): void {
+  const commits = outgoing(plan);
+  if (commits.length === 0) return;
+  console.log(`repo-commit: ${heading}`);
+  for (const c of commits) console.log(`  ${c.sha.slice(0, 9)} ${c.subject}`);
+}
+
+/** Refuse to publish commits under an identity that is not a person's. */
+function refuseWrongIdentities(plan: PushPlan, state: string): void {
+  const problems = rangeIdentityProblems(null, ["HEAD", ...notOnProtected(null, plan.remote)]);
+  if (problems.length > 0) die("--push refused:", ...problems, state);
+}
+
+/**
+ * The user's identity to put in place of the author of `sha`, when that one is nobody's; null
+ * when the author stays. A commit that is already on a remote is the user's to correct.
+ */
+function authorCorrection(sha: string): string | null {
+  const wrong = wrongAuthor(null, sha);
+  const user = userIdentity(null);
+  if (wrong === null || user === null) return null;
+  if (git(["branch", "-r", "--contains", sha]).out.trim() !== "") {
+    die(
+      `the author ${formatIdentity(wrong)} is not a person's identity, and the commit is already on the remote`,
+      ...rangeIdentityProblems(null, [sha, `^${sha}^@`]).slice(2),
+      "nothing was changed",
+    );
+  }
+  console.log(`repo-commit: the author ${formatIdentity(wrong)} is not a person's identity — putting ${formatIdentity(user)} in its place`);
+  return formatIdentity(user);
+}
+
+/** Refuse `--push` when the lane is about to rewrite a commit the remote branch already has. */
+function refuseForcePush(sha: string): void {
+  if (pushPlan === null) return;
+  const reason = rewriteNeedsForce(pushPlan, sha);
+  if (reason !== null) die(`--push: ${reason[0] ?? ""}`, ...reason.slice(1), "nothing was changed");
+}
+
+/** The end of every successful lane: push when asked, and say plainly what is where. */
+function finish(): never {
+  if (pushPlan === null) process.exit(0);
+  refuseWrongIdentities(pushPlan, "nothing was pushed; the local commits stay as they are");
+  refuseSnapshots(pushPlan, "nothing was pushed; the local commits stay as they are");
+  const target = `${pushPlan.remote}/${pushPlan.branch}`;
+  listOutgoing(pushPlan, `pushing to ${target}:`);
+  if (!pushBranch(pushPlan)) {
+    die(`the push to ${target} failed (git's output is above)`, "the commits stay on the local branch; push them later with: repo-commit --push");
+  }
+  console.log(`repo-commit: pushed to ${target}.`);
+  process.exit(0);
+}
+
+/** The message of --file, or a refusal. */
+function readMessageFile(): string {
+  if (!existsSync(msgfileArg)) die(`message file not found: ${msgfileArg}`);
+  const text = readFileSync(msgfileArg, "utf8");
+  if (text.trim() === "") die(`message file is empty: ${msgfileArg}`);
+  return text;
+}
+
+/** Every check a message passes before git runs; the first failure ends the tool. */
+function validateMessage(message: string): void {
+  validateAttribution(message);
+  const problems = bulletProblems(message);
+  if (problems.length > 0) {
+    die("commit message rejected:", ...problems, "keep what a reader of the history must know; reasons and details belong in the PR");
+  }
+  validateWithCommitlint(message);
+}
+
+/** A new message for an existing commit keeps that commit's Change-Id unless it carries its own. */
+function keepChangeId(message: string, old: string): string {
+  const id = changeIdGetTrailer(old, "Change-Id");
+  if (id === "" || changeIdGetTrailer(message, "Change-Id") !== "") return message;
+  // git takes trailing comment lines for no part of the message and would put the trailer above them.
+  const r = gitCheck(null, ["-c", `core.commentChar=${pickCommentChar(message)}`, "interpret-trailers", "--trailer", `Change-Id: ${id}`], message.endsWith("\n") ? message : `${message}\n`);
+  return r.ok ? r.out : die(`cannot carry over the Change-Id: ${r.err.trim()}`);
+}
+
 
 // --- Fold-window report: read-only map of the branch's foldable commits.
 if (foldWindowLane) {
@@ -617,6 +562,20 @@ if (foldWindowLane) {
   process.exit(0);
 }
 
+// --- Push only: no message, no lane, nothing staged.
+if (pushFlag && !amendLane && !fixLane && !rewordLane && rest.length === 0 && msgfileArg === "") {
+  if (dryRun) {
+    if (outgoing(pushPlan!).length === 0) console.log("repo-commit: dry-run: there is nothing to push");
+    else listOutgoing(pushPlan!, `dry-run: --push would publish to ${pushPlan!.remote}/${pushPlan!.branch}:`);
+    process.exit(0);
+  }
+  if (editFlag) dieUsage("--push alone makes no commit, so there is nothing to --edit");
+  if (git(["diff", "--cached", "--quiet"]).status !== 0) {
+    dieUsage("there are staged changes: give a message to commit them, or unstage them to push only what is committed");
+  }
+  finish();
+}
+
 // --- WIP lane: delegate to git-wip; WIP commit shape lives there alone.
 if (wipLane) {
   if (msgfileArg !== "") wipArgs.unshift("--file", msgfileArg);
@@ -625,20 +584,15 @@ if (wipLane) {
   process.exit(r.status ?? EXIT_GENERAL_ERROR);
 }
 
-// --- Amend lane: rewrite HEAD not yet landed in master. The editor preloads HEAD's existing
-// message (the user is editing it, not replacing it); hooks run; the save is
-// the permission gate exactly as the normal lane. Refuses fail-closed when
+// --- Amend lane: rewrite HEAD not yet landed in master. It keeps HEAD's message, takes a new
+// one from --file, or opens either in the editor with --edit; hooks run. Refuses fail-closed when
 // master already reached HEAD — amending landed history must never happen
 // silently (remediation: --fix for an earlier commit, or a plain fix commit).
 // A commit reachable from a remote branch but NOT from master stays foldable:
 // pushed-but-unlanded is the normal state of PR branches here.
 if (amendLane) {
-  // Empty index is ALLOWED: an amend with nothing staged is a message-only
-  // rewrite (git replaces the message; the tree is untouched) — the one
-  // sanctioned route for editing HEAD's message on a clean tree. Staged
-  // content folds as usual. The staged-stat echo below makes which case this
-  // is visible at the save decision, and the editor banner already labels the
-  // session as a re-edit of an existing commit.
+  // An empty index is allowed when the message changes: git replaces the message and leaves the
+  // tree alone. That is the route for changing HEAD's message on a clean tree.
   const hasStaged = git(["diff", "--cached", "--quiet"]).status !== 0;
   if (foldWindowClosed("HEAD")) {
     die(
@@ -646,46 +600,68 @@ if (amendLane) {
       "remediation: use --fix <ref> for an earlier commit, or land a plain fix commit",
     );
   }
+  const newAuthor = authorCorrection("HEAD");
+  if (!hasStaged && msgfileArg === "" && !editFlag && !dryRun && newAuthor === null) {
+    die("nothing is staged and no new message is given — --amend has nothing to change", "stage the changes, or give the new message with --file or --edit");
+  }
+  refuseForcePush("HEAD");
   const headMsg = git(["log", "-1", "--format=%B"]).out;
   if (headMsg.trim() === "") die("HEAD has no message to preload — refusing to amend blindly");
+  let amendMessage = headMsg;
+  if (msgfileArg !== "") {
+    amendMessage = keepChangeId(readMessageFile(), headMsg);
+    validateMessage(amendMessage);
+  } else if (!editFlag) {
+    // The message stays as it is, but not when it credits an AI: that is what a new one is for.
+    validateAttribution(headMsg);
+  }
   if (dryRun) {
     console.log(`repo-commit: --amend dry-run`);
     console.log(hasStaged
-      ? `  would fold staged content into HEAD and open the editor with its current message`
-      : `  message-only rewrite (index clean): opens the editor with HEAD's current message; no content changes`);
+      ? `  would fold staged content into HEAD`
+      : `  message-only rewrite (index clean); no content changes`);
+    console.log(`  message:  ${msgfileArg !== "" ? "replaced from --file" : "kept"}${editFlag ? ", opened in the editor first" : ""}`);
     console.log(`  staged: ${stagedStat()}`);
     process.exit(0);
   }
-  if (noTtyBrokerRequested()) {
-    requestCommitApproval("amend", headMsg, git(["rev-parse", "HEAD"]).out.trim());
-  }
-  if (brokerApprovedMessage === null) resolveEditor();
+  if (editFlag) resolveEditor();
   const headSha = git(["log", "-1", "--format=%h %s"]).out.trim();
   console.log(`repo-commit: staged: ${stagedStat()}${hasStaged ? "" : "  (index clean: this amend rewrites HEAD's message only)"}`);
-  console.log(`repo-commit: opening editor: ${editor}  (amend: save & close to fold staged content into HEAD; empty/abort cancels)`);
   const amendTmp = scopedTempDir("repo-commit-msg-");
   const amendMsgfile = join(amendTmp.path, "message");
-  // Leading comment lines make the re-edit unmistakable in the editor; git's
-  // --cleanup=strip removes every comment line before the message is used.
-  const ac = pickCommentChar(headMsg);
-  const amendBanner = [
-    `${ac} EDIT of a previous commit — this is NOT a new commit.`,
-    `${ac} Re-editing: ${headSha}`,
-    `${ac} Save & close to fold the staged content into it; empty the message to cancel.`,
-    "",
-  ].join("\n");
-  writeFileSync(amendMsgfile, `${amendBanner}${headMsg.endsWith("\n") ? headMsg : `${headMsg}\n`}`);
-  const amend = spawnSync("git", ["-c", `core.commentChar=${ac}`, "commit", "--cleanup=strip", "--amend", "--edit", "-F", amendMsgfile], {
+  const body = amendMessage.endsWith("\n") ? amendMessage : `${amendMessage}\n`;
+  let amendArgs: string[];
+  if (editFlag) {
+    console.log(`repo-commit: opening editor: ${editor}  (amend: save & close to fold staged content into HEAD; empty/abort cancels)`);
+    // Leading comment lines make the re-edit unmistakable in the editor; git's
+    // --cleanup=strip removes every comment line before the message is used.
+    const ac = pickCommentChar(amendMessage);
+    const amendBanner = [
+      `${ac} EDIT of a previous commit — this is NOT a new commit.`,
+      `${ac} Re-editing: ${headSha}`,
+      `${ac} Save & close to fold the staged content into it; empty the message to cancel.`,
+      "",
+    ].join("\n");
+    writeFileSync(amendMsgfile, `${amendBanner}${body}`);
+    amendArgs = ["-c", `core.commentChar=${ac}`, "commit", "--cleanup=strip", "--amend", "--edit", "-F", amendMsgfile];
+  } else {
+    // whitespace: with no editor there are no comment lines, so a line starting with # is text.
+    // The comment character is for the hooks, which add a trailer below the last line of text.
+    writeFileSync(amendMsgfile, body);
+    amendArgs = ["-c", `core.commentChar=${pickCommentChar(amendMessage)}`, "commit", "--cleanup=whitespace", "--amend", "--no-edit", "-F", amendMsgfile];
+  }
+  if (newAuthor !== null) amendArgs.push(`--author=${newAuthor}`);
+  const amend = spawnSync("git", amendArgs, {
     stdio: "inherit",
-    env: { ...process.env, GIT_EDITOR: editor },
+    env: editFlag ? { ...process.env, GIT_EDITOR: editor } : process.env,
   });
   amendTmp.cleanup();
   if (amend.status !== 0) {
-    die("amend did not complete (editor session aborted or git failed) — index left untouched");
+    die(`amend did not complete (${editFlag ? "editor session aborted, or " : ""}a commit hook or git refused it; the output is above) — index left untouched`);
   }
   const amendLog = git(["log", "-1", "--format=%h %s"]).out.trim();
   console.log(`repo-commit: amended. ${amendLog}`);
-  process.exit(0);
+  finish();
 }
 
 // --- Fix lane: fold staged content into an EARLIER commit as one operation,
@@ -780,6 +756,8 @@ if (fixLane) {
       "remediation: fold or drop those commits first (git rebase -i --autosquash), then re-run --fix",
     );
   }
+  refuseForcePush(targetSha);
+  const newAuthor = authorCorrection(targetSha);
   const targetSubject = git(["log", "-1", "--format=%s", targetSha]).out.trim();
   const oldHead = git(["rev-parse", "HEAD"]).out.trim();
   const oldHeadShort = git(["rev-parse", "--short", oldHead]).out.trim();
@@ -819,13 +797,33 @@ if (fixLane) {
   // Autosquash fold: GIT_SEQUENCE_EDITOR=: runs the todo-list editor as a
   // no-op — the standard non-interactive autosquash. --autostash preserves
   // unstaged work (built to be reversible).
+  // A corrected author needs one step more, right after the fixup. It changes neither content nor
+  // message, which both passed the hooks before, so like the rebase's own steps it runs none.
+  const seqTemp = scopedTempDir("repo-commit-fix-");
+  let sequenceEditor = ":";
+  if (newAuthor !== null) {
+    const step = `exec git commit --amend --no-edit --no-verify --author=${shellQuote(newAuthor)}`;
+    const seqEditor = join(seqTemp.path, "seq.mjs");
+    writeFileSync(seqEditor, [
+      'import { readFileSync, writeFileSync } from "node:fs";',
+      "const file = process.argv[2];",
+      'const lines = readFileSync(file, "utf8").split("\\n");',
+      "const at = lines.findIndex((l) => /^(?:fixup|f) /.test(l));",
+      "if (at === -1) process.exit(1);",
+      `lines.splice(at + 1, 0, ${JSON.stringify(step)});`,
+      'writeFileSync(file, lines.join("\\n"));',
+      "",
+    ].join("\n"));
+    sequenceEditor = `${shellQuote(process.execPath)} ${shellQuote(seqEditor)}`;
+  }
   const fold = spawnSync(
     "git",
     // updateRefs=false: a user-level rebase.updateRefs=true would otherwise
     // drag the backup branch (which names the old tip) onto the new stack.
     ["-c", "rebase.updateRefs=false", "rebase", "--autosquash", "--autostash", "-i", `${targetSha}~1`],
-    { encoding: "utf8", env: { ...process.env, GIT_SEQUENCE_EDITOR: ":" } },
+    { encoding: "utf8", env: { ...process.env, GIT_SEQUENCE_EDITOR: sequenceEditor } },
   );
+  seqTemp.cleanup();
   const foldDiagnostics = `${fold.stdout ?? ""}${fold.stderr ?? ""}`.trim();
   if (fold.status !== 0) {
     // Fail to a describable state: abort the rebase (the fixup commit
@@ -862,12 +860,12 @@ if (fixLane) {
   console.log(`repo-commit: folded staged content into ${newTarget || targetSubject}`);
   console.log(`  old stack: ${backup}`);
   console.log(`  note: ${remoteNote()}`);
-  process.exit(0);
+  finish();
 }
 
 // --- Reword lane: change an earlier commit's message only. No staged content
-// required (a reword changes no content); the editor gate on the new message
-// is the permission gate, exactly as the normal/amend lanes. Safety spine
+// required (a reword changes no content). The new message comes from --file, or
+// is written in the editor with --edit. Safety spine
 // mirrors --fix: preflight -> backup branch -> reword -> verify -> report.
 if (rewordLane) {
   // Preflight. Staged content is explicitly NOT required — a reword rewrites
@@ -926,8 +924,11 @@ if (rewordLane) {
       "remediation: fold or drop those commits first (git rebase -i --autosquash), then re-run --reword",
     );
   }
+  refuseForcePush(targetSha);
   const targetSubject = git(["log", "-1", "--format=%s", targetSha]).out.trim();
   const targetMessage = git(["log", "-1", "--format=%B", targetSha]).out.trim();
+  const newText = msgfileArg === "" ? null : keepChangeId(readMessageFile(), targetMessage);
+  if (newText !== null) validateMessage(newText);
   const oldHead = git(["rev-parse", "HEAD"]).out.trim();
   const oldHeadShort = git(["rev-parse", "--short", oldHead]).out.trim();
 
@@ -940,12 +941,8 @@ if (rewordLane) {
     process.exit(0);
   }
 
-  // Editor resolution FIRST (before any mutation): the editor save is the
-  // permission gate, so a non-interactive editor must refuse pre-backup.
-  if (noTtyBrokerRequested()) {
-    requestCommitApproval("reword", targetMessage, targetSha);
-  }
-  if (brokerApprovedMessage === null) resolveEditor();
+  // The editor is resolved before any mutation, so a refusal leaves no backup branch behind.
+  if (editFlag) resolveEditor();
 
   // Force-create: same rationale as the fix lane — a same-named backup can
   // only come from a previous attempt at this same HEAD (the name encodes
@@ -956,9 +953,9 @@ if (rewordLane) {
   if (bk.status !== 0) die(`failed to create backup branch ${backup}: ${bk.out.trim()}`);
 
   // The reword: one rebase whose GIT_SEQUENCE_EDITOR script flips the target's
-  // todo entry from "pick" to "reword" and lets git open the user's editor on
-  // the message file. The editor save is the permission gate; git aborts the
-  // rebase when the editor session empties the message (the cancel path).
+  // todo entry from "pick" to "reword"; git then runs GIT_EDITOR on the message
+  // file. That is a script which puts the new message there, the user's editor
+  // (--edit; an emptied message aborts the rebase), or one after the other.
   // Todo shas vary in length (core.abbrev, repository size) and the command
   // word is a single letter under rebase.abbreviateCommands, so the entry is
   // matched as `<pick|p> <sha7><more hex> `. The edit is verified: zero or
@@ -984,15 +981,26 @@ if (rewordLane) {
       "",
     ].join("\n"),
   );
+  const messageEditor = join(seqDir.path, "message.sh");
+  const newMessageFile = join(seqDir.path, "message");
+  if (newText !== null) writeFileSync(newMessageFile, newText);
+  writeFileSync(messageEditor, [
+    "#!/bin/sh",
+    ...(newText !== null ? [`cp ${shellQuote(newMessageFile)} "$1" || exit 1`] : []),
+    ...(editFlag ? [`${editor} "$1"`] : []),
+    "",
+  ].join("\n"), { mode: 0o700 });
+  // The message file is stripped of comment lines, so none of the message may look like one.
+  const rc = pickCommentChar(targetMessage, newText ?? "");
   const reword = spawnSync(
     "git",
     // updateRefs=false: keeps the backup branch on the old tip (see the fix lane).
-    ["-c", "rebase.updateRefs=false", "-c", "rebase.autoSquash=false", "rebase", "--autostash", "-i", `${targetSha}~1`],
+    ["-c", `core.commentChar=${rc}`, "-c", "rebase.updateRefs=false", "-c", "rebase.autoSquash=false", "rebase", "--autostash", "-i", `${targetSha}~1`],
     {
       stdio: "inherit",
       env: {
         ...process.env,
-        GIT_EDITOR: editor,
+        GIT_EDITOR: shellQuote(messageEditor),
         GIT_SEQUENCE_EDITOR: `${shellQuote(process.execPath)} ${shellQuote(seqEditor)}`,
         REPO_COMMIT_REWORD_SHA: todoSha,
       },
@@ -1002,7 +1010,7 @@ if (rewordLane) {
   if (reword.status !== 0) {
     gitCheck(null, ["rebase", "--abort"]);
     die(
-      "reword rebase failed (conflict or editor abort) — rebase aborted; the stack is unchanged",
+      "reword rebase failed (a conflict, a commit hook, or an aborted editor; the output is above) — rebase aborted; the stack is unchanged",
       `recovery: git reset --keep ${backup}`,
     );
   }
@@ -1020,7 +1028,7 @@ if (rewordLane) {
   const newSubject = git(["log", "-1", "--format=%s", newTargetSha]).out.trim();
   const newMessage = git(["log", "-1", "--format=%B", newTargetSha]).out.trim();
   if (newMessage === targetMessage) {
-    // The editor was saved without edits: nothing to rewrite. Put the branch
+    // The message is the one the commit already has: nothing to rewrite. Put the branch
     // back exactly where it was (the rebase may have re-stamped the commits)
     // and drop the backup this run created, so the repository is unchanged.
     if (git(["rev-parse", "HEAD"]).out.trim() !== oldHead) {
@@ -1031,7 +1039,7 @@ if (rewordLane) {
     }
     if (!backupPreexisting) git(["branch", "-D", backup]);
     console.log("repo-commit: reword: the message was left unchanged — nothing to do, no commits were rewritten.");
-    process.exit(0);
+    finish();
   }
   console.log(`repo-commit: backup branch ${backup} (recovery: git reset --keep ${backup})`);
   // Compared against the saved old tip, not the backup branch name.
@@ -1043,7 +1051,7 @@ if (rewordLane) {
   console.log(`  now: ${newSubject}`);
   console.log(`  old stack: ${backup}`);
   console.log(`  note: ${remoteNote()}`);
-  process.exit(0);
+  finish();
 }
 
 /** Subjects git's autosquash acts on (fixup!/squash!/amend!) among the commits
@@ -1077,32 +1085,17 @@ function escapeGrep(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-// --- Resolve the suggested message.
-let suggested: string;
-if (brokerApprovedMessage !== null) {
-  suggested = brokerApprovedMessage;
-} else if (msgfileArg !== "") {
-  if (rest.length > 0) dieUsage("--file and a positional message are mutually exclusive");
-  if (!existsSync(msgfileArg)) die(`message file not found: ${msgfileArg}`);
-  suggested = readFileSync(msgfileArg, "utf8");
-  if (suggested === "") die(`message file is empty: ${msgfileArg}`);
-} else {
-  if (rest.length === 0) {
-    console.error("Usage: repo-commit \"<suggested commit message>\"");
-    dieUsage("a suggested commit message is required as the only argument (or pass --file <message-file>)");
-  }
-  if (rest.length > 1) dieUsage("exactly one argument (the suggested message) or --file is required");
-  suggested = rest[0] ?? "";
-}
+// --- Resolve the message.
+const suggested = msgfileArg !== "" ? readMessageFile() : rest[0] ?? "";
 
 // --- Refuse an empty index (staging stays 100% manual).
-if (git(["diff", "--cached", "--quiet"]).status === 0) {
+if (!dryRun && git(["diff", "--cached", "--quiet"]).status === 0) {
   die("nothing is staged — staging is manual; use git add yourself, then re-run");
 }
 
 // User-authored via --file: validated below, never rewritten (the wrap at the
 // write site applies only to the tool-crafted argv message).
-const wrapEligible = brokerApprovedMessage === null && msgfileArg === "";
+const wrapEligible = msgfileArg === "";
 
 // --- Resolve the editor: VS Code first, nano fallback (user ruling).
 // Non-interactive values are treated as UNSET: automation hosts inject no-op
@@ -1226,11 +1219,9 @@ function validateWithCommitlint(message: string): void {
   }
 }
 
-// AI attribution in the suggested message is rejected before git or the editor
+// AI attribution in a message is rejected before git or the editor
 // runs: every change is attributed to the human who owns it. The check applies
-// to every repository (no commitlint setup needed) and only to the suggested
-// message of this lane; amend, reword and fix lanes edit an existing message in
-// the editor, where removing attribution is the fix. Nothing is modified on a
+// to every repository (no commitlint setup needed). Nothing is modified on a
 // rejection, so the caller's message (argv or --file) stays as it was.
 function validateAttribution(message: string): void {
   const hits = findAttribution(message);
@@ -1238,14 +1229,14 @@ function validateAttribution(message: string): void {
   die(...attributionRejection(hits, "commit message").split("\n"), "nothing was committed and the index is untouched; fix the message and run repo-commit again.");
 }
 
-// A suggested message identical to HEAD's is almost never intended for a NEW
-// commit — it is the signature of a stale suggestion (the previous commit's
-// message reused verbatim). The editor save is the permission gate — a
-// duplicate is a judgment call, not a structural impossibility — so this
-// warns loudly instead of refusing, and the banner below shows the message
-// directly above HEAD's for the save decision.
+// A message identical to HEAD's is almost never intended for a NEW commit — it is the signature
+// of a stale one (the previous commit's message reused). Only the user, who sees both in the
+// editor, can decide that it is meant.
 const headMsg = git(["log", "-1", "--format=%B"]).out.trim();
 const duplicateOfHead = suggested.trim() === headMsg && headMsg !== "";
+if (duplicateOfHead && !editFlag) {
+  die("the message is identical to HEAD's — a new commit needs its own", "to change HEAD instead use --amend; if the duplicate is meant, confirm it in the editor with --edit");
+}
 if (duplicateOfHead) {
   console.warn(`repo-commit: WARNING — the suggested message is byte-identical to HEAD's (${git(["log", "-1", "--format=%h"]).out.trim()}).`);
   console.warn("repo-commit:   if this is a re-edit, abort and use --amend (or --fix <ref>); if a true duplicate is wanted, save as-is.");
@@ -1264,13 +1255,30 @@ const msgfile = join(tmpDir, "message");
 // over-length — a 160-char bullet is legal once folded to 72 columns
 // (body-max-line-length fired before the wrap could run).
 const finalMessage = wrapEligible ? wrapBodyAt72(suggested) : suggested;
-validateAttribution(finalMessage);
-validateWithCommitlint(finalMessage);
-if (noTtyBrokerRequested()) {
-  requestCommitApproval("commit", finalMessage, git(["rev-parse", "HEAD"]).out.trim());
+// The bullets are measured as they were written: the wrap only folds them.
+validateMessage(finalMessage);
+if (dryRun) {
+  messageTemp.cleanup();
+  console.log(`repo-commit: dry-run: the message passes the checks; staged now: ${stagedStat()}`);
+  if (pushPlan !== null) listOutgoing(pushPlan, `--push would publish, before the new commit, to ${pushPlan.remote}/${pushPlan.branch}:`);
+  if (pushPlan !== null) console.log(`  would push to ${pushPlan.remote}/${pushPlan.branch} after the commit`);
+  process.exit(0);
 }
-if (brokerApprovedMessage === null) resolveEditor();
+if (editFlag) resolveEditor();
 console.log(`repo-commit: staged: ${stagedStat()}`);
+if (!editFlag) {
+  writeFileSync(msgfile, `${finalMessage}\n`);
+  console.log("repo-commit: the commit hooks run now and their output streams below; a repository with a full test gate takes minutes.");
+  // whitespace: with no editor there are no comment lines, so a line starting with # is text.
+  // The comment character is for the hooks, which add a trailer below the last line of text.
+  const made = spawnSync("git", ["-c", `core.commentChar=${pickCommentChar(finalMessage)}`, "commit", "--cleanup=whitespace", "-F", msgfile], { stdio: "inherit" });
+  messageTemp.cleanup();
+  if (made.status !== 0) {
+    die("a commit hook or git refused the commit (the output is above) — no commit exists, index untouched");
+  }
+  confirmCommit();
+}
+
 // Context banner: what this commit lands on, so a stale prefill is visible
 // against its neighbor. Comment lines are stripped by --cleanup=strip.
 const cc = pickCommentChar(finalMessage);
@@ -1284,17 +1292,13 @@ writeFileSync(msgfile, `${contextBanner}${finalMessage}\n`);
 
 // GIT_EDITOR must win over any config for this invocation; export explicitly.
 // --edit forces the editor open on the supplied message; without it git skips
-// the editor entirely — the editor open IS the permission gate. git aborts the
+// the editor entirely — the save IS the approval. git aborts the
 // commit when the editor session empties the message; that abort IS the cancel
 // path. git's stdout/stderr pass through UNREDIRECTED (stdio inherit): terminal
 // editors draw their UI on the TTY. The one-line notice says which editor is
 // taking over the terminal.
-if (brokerApprovedMessage === null) {
-  console.log(`repo-commit: opening editor: ${editor}  (after the pre-commit hooks; save & close to commit; empty/abort cancels)`);
-  console.log("repo-commit: pre-commit hooks run first and their output streams below; on this repo the suite takes minutes — wait for the editor to open, do not assume a hang.");
-} else {
-  console.log("repo-commit: human approval verified; applying the approved message and running normal Git hooks");
-}
+console.log(`repo-commit: opening editor: ${editor}  (after the pre-commit hooks; save & close to commit; empty/abort cancels)`);
+console.log("repo-commit: pre-commit hooks run first and their output streams below; on this repo the suite takes minutes — wait for the editor to open, do not assume a hang.");
 // All three stdio streams are inherited: hook output (git forwards it to
 // stderr) must reach the terminal live, and terminal editors draw their UI on
 // the TTY. Nothing is captured, so the failure class is read from observed
@@ -1344,11 +1348,12 @@ if (commit.status !== 0) {
   );
 }
 
-// --- Confirm outcome honestly.
-if (git(["diff", "--cached", "--quiet"]).status === 0) {
+confirmCommit();
+
+/** Say what was committed, then push when asked. */
+function confirmCommit(): never {
+  if (git(["diff", "--cached", "--quiet"]).status !== 0) die("commit did not complete — index left untouched");
   console.log("repo-commit: commit created.");
-  const log = git(["log", "-1", "--format=%h %s"]).out.trim();
-  console.log(`repo-commit: ${log}`);
-} else {
-  die("commit did not complete — index left untouched");
+  console.log(`repo-commit: ${git(["log", "-1", "--format=%h %s"]).out.trim()}`);
+  finish();
 }

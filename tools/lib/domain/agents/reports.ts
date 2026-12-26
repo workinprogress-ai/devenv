@@ -8,6 +8,8 @@
 //   state: question|handback|user-present|done|note
 //   at: <ISO time>
 //   <!-- /agent-report -->
+//   ## Summary         what happened and what the worker waits for, for the user;
+//                      older reports have none
 //   ## Questions       - quick: <text> | - discuss: <text>
 //                      - approve: <what> | <file> | <fingerprint>
 //                      - approve-agenda: <agenda line> | <plan file> | <fingerprint>
@@ -17,6 +19,7 @@
 //   ## Not checked     - <text>
 //   ## Notes           - user: <ticket> | <words> | <effect>
 //                      - finding: <ticket> | <finding> | <effect>
+//                      - finding: <owner/repo> | <finding> | blocks … or: does not block …
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -40,6 +43,7 @@ export interface ReportQuestion {
 /** Something for another ticket: the user's words about it, or a finding of the worker. */
 export interface ReportNote {
   source: "user" | "finding";
+  /** The other ticket; for a finding without one, the repo it is about (owner/repo). */
   ticket: string;
   /** The user's words, or what the worker found. */
   text: string;
@@ -47,10 +51,15 @@ export interface ReportNote {
   effect: string;
 }
 
+/** A finding that no ticket covers yet: it names a repo instead. */
+export const withoutTicket = (n: Pick<ReportNote, "source" | "ticket">): boolean => n.source === "finding" && /^[\w.-]+\/[\w.-]+$/.test(n.ticket);
+
 export const isApproval = (q: ReportQuestion): boolean => q.kind === "approve" || q.kind === "approve-agenda";
 
 export interface ReportInput {
   state: ReportState;
+  /** For the user, who has not read the session. Empty in older reports, "user-present" and notes. */
+  summary: string;
   questions: ReportQuestion[];
   decisions: string[];
   result: string;
@@ -106,10 +115,11 @@ function parseStoredQuestion(raw: string): ReportQuestion | string {
 export function validateReport(input: ReportInput): string[] {
   const problems: string[] = [];
   if (!(REPORT_STATES as readonly string[]).includes(input.state)) problems.push(`state "${input.state}" is not one of ${REPORT_STATES.join(", ")}`);
+  if (["question", "handback", "done"].includes(input.state) && input.summary.trim() === "") problems.push(`a "${input.state}" report needs --summary: what happened, ${input.state === "done" ? "and what the result is" : "what you wait for and why, and what follows from the answer"}, in two to four plain sentences for a user who has not read this session`);
   if (input.state === "question" && input.questions.length === 0) problems.push('a "question" report needs at least one --question');
   if (input.state === "note" && input.notes.length === 0) problems.push('a "note" report needs at least one --note');
   if (input.state !== "note" && input.notes.length > 0) problems.push('--note belongs into a report of its own with --state note');
-  if (input.state === "note" && (input.result.trim() !== "" || [input.questions, input.decisions, input.where, input.notChecked].some((l) => l.length > 0))) problems.push('a "note" report carries only --note; report the rest with another state');
+  if (input.state === "note" && ([input.summary, input.result].some((t) => t.trim() !== "") || [input.questions, input.decisions, input.where, input.notChecked].some((l) => l.length > 0))) problems.push('a "note" report carries only --note; report the rest with another state');
   if (input.state === "done" && input.result.trim() === "") problems.push('a "done" report needs --result');
   if (input.questions.some((q) => q.kind === "approve-agenda") && input.result.trim() === "") problems.push('a request to approve an agenda needs the full agenda table in --result');
   if (input.state === "done" && input.questions.length > 0) problems.push('a "done" report cannot carry questions; report "question" or "handback" instead');
@@ -130,6 +140,7 @@ export function formatReport(r: Report): string {
     `at: ${r.at}`,
     "<!-- /agent-report -->",
     "",
+    ...(r.summary.trim() === "" ? [] : ["## Summary", "", `${escapeText(r.summary.trim())}\n`]),
     "## Questions",
     "",
     list(r.questions.map(formatQuestion)),
@@ -190,6 +201,7 @@ export function parseReport(text: string, number: number, source: string): Repor
     number,
     at: head.get("at") ?? "",
     state: state as ReportState,
+    summary: unescapeText((sections.get("Summary") ?? []).join("\n").trim()),
     questions,
     decisions: items("Decisions"),
     result: result === "none" ? "" : unescapeText(result),

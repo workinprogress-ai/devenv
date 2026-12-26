@@ -160,7 +160,10 @@ describe("guard/tiers: resolving", () => {
   });
 
   it("restricted answers carry the license; egress is carried", () => {
-    expect(r("repo-commit")).toMatchObject({ tier: "restricted", license: ["devenv-commit"] });
+    expect(r("repo-commit")).toMatchObject({
+      tier: "restricted",
+      license: ["devenv-commit", "devenv-open-pr", "devenv-delegate"],
+    });
     expect(r("curl")).toMatchObject({ tier: "mutating", egress: true });
   });
 

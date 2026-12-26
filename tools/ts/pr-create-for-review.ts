@@ -16,6 +16,7 @@ import { rejectAttribution } from "../lib/core/attribution-gate.ts";
 import { logError } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
+import { rangeIdentityProblems } from "../lib/core/commit-identity.ts";
 import { gitCheck, gitInherit } from "../lib/core/git.ts";
 import { toolCli, usageEnvBlock } from "../lib/core/cli.ts";
 import { providerRepoTarget, requireRepoTarget } from "../lib/providers/provider-core.ts";
@@ -147,6 +148,12 @@ async function main(argv: string[]): Promise<number> {
   const parent = git(["-C", repoDir, "rev-parse", `${firstCommit}^`], { capture: true });
   if (!parent.ok || parent.out === "") {
     console.error(`Error: Failed to get the parent commit ${firstCommit}`);
+    return EXIT_GENERAL_ERROR;
+  }
+
+  const identity = rangeIdentityProblems(repoDir, [finalCommit, `^${parent.out}`]);
+  if (identity.length > 0) {
+    for (const line of identity) logError(line);
     return EXIT_GENERAL_ERROR;
   }
 

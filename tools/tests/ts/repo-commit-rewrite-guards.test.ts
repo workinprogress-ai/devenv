@@ -41,7 +41,7 @@ describe("reword lane with pending autosquash subjects", () => {
       harnessSeedCommit(h, "feat: two", "two.txt");
       harnessSeedCommit(h, `${prefix} feat: one`, "three.txt");
       const head = harnessGit(h, "rev-parse", "HEAD").trim();
-      const r = harnessRunTool(h, ["--reword", one], { envEditor: subjectEditor() });
+      const r = harnessRunTool(h, ["--reword", one, "--edit"], { envEditor: subjectEditor() });
       expect(r.status).not.toBe(0);
       expect(r.out).toContain(prefix);
       expect(harnessGit(h, "rev-parse", "HEAD").trim()).toBe(head);
@@ -80,7 +80,7 @@ describe("post-rewrite remote status line", () => {
   it("unpushed commits on a tracking branch are ahead, not diverged", () => {
     const one = harnessSeedCommit(h, "feat: one", "one.txt");
     harnessSeedCommit(h, "feat: two", "two.txt");
-    const r = harnessRunTool(h, ["--reword", one], { envEditor: subjectEditor() });
+    const r = harnessRunTool(h, ["--reword", one, "--edit"], { envEditor: subjectEditor() });
     expect(r.status).toBe(0);
     expect(r.out).not.toContain("diverged");
     expect(r.out).toMatch(/ahead of its remote/);
@@ -91,7 +91,7 @@ describe("post-rewrite remote status line", () => {
     const one = harnessSeedCommit(h, "feat: one", "one.txt");
     harnessSeedCommit(h, "feat: two", "two.txt");
     harnessGit(h, "push", "-q", "-u", "origin", "feat");
-    const r = harnessRunTool(h, ["--reword", one], { envEditor: subjectEditor() });
+    const r = harnessRunTool(h, ["--reword", one, "--edit"], { envEditor: subjectEditor() });
     expect(r.status).toBe(0);
     expect(r.out).toContain("diverged");
     expect(r.out).toContain("--force-with-lease");
@@ -101,7 +101,7 @@ describe("post-rewrite remote status line", () => {
     harnessGit(h, "checkout", "-q", "-b", "local-only");
     const one = harnessSeedCommit(h, "feat: one", "one.txt");
     harnessSeedCommit(h, "feat: two", "two.txt");
-    const r = harnessRunTool(h, ["--reword", one], { envEditor: subjectEditor() });
+    const r = harnessRunTool(h, ["--reword", one, "--edit"], { envEditor: subjectEditor() });
     expect(r.status).toBe(0);
     expect(r.out).toContain("no remote tracking");
     expect(r.out).not.toContain("diverged");
@@ -113,7 +113,7 @@ describe("reword with an unchanged message", () => {
     const one = harnessSeedCommit(h, "feat: one", "one.txt");
     harnessSeedCommit(h, "feat: two", "two.txt");
     const head = harnessGit(h, "rev-parse", "HEAD").trim();
-    const r = harnessRunTool(h, ["--reword", one], { envEditor: keepEditor() });
+    const r = harnessRunTool(h, ["--reword", one, "--edit"], { envEditor: keepEditor() });
     expect(r.status).toBe(0);
     expect(r.out).toMatch(/unchanged/i);
     expect(r.out).not.toMatch(/recovery|verification failed|reset --hard/);

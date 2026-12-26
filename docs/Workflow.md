@@ -92,8 +92,16 @@ worked scenarios, cost mitigations — is the [Rebase Commit Guide](./Rebase-Com
   the exact commands.
 - **Every commit must stand alone.** Introduce-then-reverse breaking pairs get
   restructured *before* merge; a commit that only patches its sibling gets squashed
-  into it locally first. `/devenv-commit` assesses this before each commit enters
-  history.
+  into it locally first. `/devenv-commit` assesses this when it divides the changes.
+- **You approve the titles, once.** `/devenv-commit` shows a table of the commits it
+  will make, takes your changes by line number, and after your approval makes all of
+  them, and pushes if you asked for it. When it is not clear how to divide the changes,
+  it shows the possible layouts and lets you choose. Say "commit without asking" to
+  skip the look. `/devenv-delegate` commits at the commit points of its plan while it runs
+  on a ticket branch, and shows you the titles once before anything is pushed. The title carries the message; the details belong in the PR.
+- **"Open a PR" opens it.** `/devenv-open-pr` pushes what is unpushed, opens the PR and
+  shows the link with the points it decided itself. Ask to see the draft first if you
+  want to. The PR documents the change: what, why, the decisions, and how it was tested.
 - **`WIP:` commits never reach master.** The merge tooling hard-rejects WIP-bearing
   ranges; `git-unwip` soft-resets past them. The `git wip` escape hatch stays
   available for mid-work saves — it just cannot ride a PR in.
@@ -172,10 +180,10 @@ Read this as tool support layered onto the workflow, not as a replacement for th
 
 Recommended for work where pre-commit review matters: run **two chat sessions** side by side.
 
-- **Partner session** — `/devenv-pair` or `/devenv-delegate` doing the implementation. It never reviews its own work deeply and never commits.
+- **Partner session** — `/devenv-pair` or `/devenv-delegate` doing the implementation. It never reviews its own work deeply. `/devenv-pair` never commits. `/devenv-delegate` commits at the commit points of its plan when it runs on a ticket branch; say "do not commit during the run" if you want the reviewer session to do it.
 - **Reviewer session** — `/devenv-review` and `/devenv-commit` in a **tick/tock cycle**: tick = the partner finishes a chunk; tock = the reviewer runs `"review uncommitted"` (targets staged + working-tree changes vs HEAD), the user works the findings, then `/devenv-commit` lands the approved state. Reviewing can even happen while the partner starts the next chunk.
 
-The point is **separation of concerns**: the reviewer session stays unpolluted from partner bias — a session that wrote the code reviewing it itself is adversarially weak. Deep review lives in the reviewer session; the commit skill stays slim (staged-glance + marker gate only). Within a single pairing conversation, ordinary quick looks at each other's changes remain exactly that — conversation, not formal review rounds.
+The point is **separation of concerns**: the reviewer session stays unpolluted from partner bias — a session that wrote the code reviewing it itself is adversarially weak. Deep review lives in the reviewer session; the commit skill stays slim (a look at the changes + marker gate only). Within a single pairing conversation, ordinary quick looks at each other's changes remain exactly that — conversation, not formal review rounds.
 
 ### Context pollution (why the separation works)
 
@@ -283,10 +291,12 @@ What keeps it safe:
 
 `/devenv-orchestrate` takes the opening of sessions and the watching of them off you. The decisions stay with you.
 
+Not sure how to run a large goal? Ask `/devenv-orchestrate` how to run it. It recommends the steps and starts nothing.
+
 1. **Prepare.** `/devenv-groom` and `/devenv-create-roadmap` write a wave table: which tickets can go at the same time, and what each one waits for. Without one, the orchestrator proposes it.
 2. **Agree the run-sheet.** You see every ticket with its skill, kind, model and effort, change what you like, and say yes. It is kept on the root ticket.
-3. **Answer.** Workers run in the background and report. Quick questions are answered in the orchestrating session. For discussions, and for approving a plan, a commit or a PR draft, you open the worker's own session.
-4. **Land the work.** Only one worker at a time changes code in a repo, and the repo stays with its ticket until the PR is open. Commit finished work early: it lets the next ticket start. Branches and pushing stay with you: push before the PR, and switch to a new branch before the next ticket's code.
+3. **Answer.** Workers run in the background and report. Quick questions are answered in the orchestrating session. You approve documents and the titles of commits there too, or in the control panel. For discussions you open the worker's own session.
+4. **Land the work.** Only one worker at a time changes code in a repo, and the repo stays with its ticket until the PR is open. When the run-sheet includes commits and PRs, you see the titles of a ticket's commits once; then they are made and pushed, and the PR is opened. The orchestrator creates the branch of each ticket, merges a PR when you say so, and then goes back to the default branch. Commit finished work early: it lets the next ticket start.
 
 An unattended worker executes only a plan whose agenda you approved, at the end of `/devenv-plan` or in a later session on that plan. The approval ends when the plan's repos, its list of phases or the agenda change. Editing a task does not end it, so ask for a new approval, or withdraw the old one, if you rewrite what a phase does.
 

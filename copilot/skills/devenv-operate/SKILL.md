@@ -21,7 +21,7 @@ user-invocable: true
 >
 > **Git safety — no recovery maneuvers.** NEVER attempt a mutating git operation. If a `git reset` / `git checkout` / `git stash` (or similar) looks like the best fix for damage — including damage you accidentally caused — **STOP IMMEDIATELY**. Do not run anything, including assessment. Report the event first; the human decides. Leave the working tree exactly as it is. A stopped session with damaged files is recoverable; a bad reset on top of that damage may not be.
 >
-> To commit, invoke `/devenv-commit` — the only skill that commits (via the `repo-commit` tool).
+> To commit, invoke `/devenv-commit`; this skill never commits or pushes.
 
 Operate owns live-environment state: what is running where, why it is
 misbehaving, and what class-appropriate change fixes it. The domain is

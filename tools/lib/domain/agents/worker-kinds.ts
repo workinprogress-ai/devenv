@@ -64,6 +64,7 @@ export function parseWorkerKinds(registryText: string): WorkerKindTable {
     if (attended === undefined) errors.push(`${skill}: user is "${cells[1]}", expected attended or unattended`);
     if (changesCode === undefined) errors.push(`${skill}: changes is "${cells[2]}", expected documents or code`);
     if (bulk === undefined) errors.push(`${skill}: bulk is "${cells[3]}", expected yes or no`);
+    if (cells.slice(4).join("") === "") errors.push(`${skill}: the result and where it goes are missing`);
     if (kinds.has(skill)) errors.push(`${skill}: listed more than once`);
     if (attended === undefined || changesCode === undefined || bulk === undefined) continue;
     kinds.set(skill, { attended, changesCode, bulk, result: cells.slice(4).join(" | ") });

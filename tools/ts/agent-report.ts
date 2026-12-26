@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // agent-report.ts - A worker's report to its orchestrator
-// Version: 1.0.0
+// Version: 2.0.0
 // Description: Checks a report against the worker contract and writes it into
 //   the run folder, where agent-wait finds it.
 // Requirements: Node >= 23.6 (native type-stripping execution)
@@ -11,12 +11,12 @@ import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { requestFingerprint } from "../lib/domain/agents/approval.ts";
 import { listRecords, normalizeTicket, updateRecord, withAgentsLock } from "../lib/domain/agents/records.ts";
-import { parseNote, parseQuestion, REPORT_STATES, validateReport, writeReport, type ReportInput, type ReportNote, type ReportQuestion, type ReportState } from "../lib/domain/agents/reports.ts";
+import { parseNote, parseQuestion, REPORT_STATES, validateReport, withoutTicket, writeReport, type ReportInput, type ReportNote, type ReportQuestion, type ReportState } from "../lib/domain/agents/reports.ts";
 import { agentContext, AgentRefusal, AgentUsageError, many, need, requireRecord, parsed, runAgentTool, text } from "../lib/domain/agents/tool-support.ts";
 
 assertNodeFloor();
 
-const SCRIPT_VERSION = "1.0.0";
+const SCRIPT_VERSION = "2.0.0";
 const TOOL_NAME = "agent-report";
 
 function showUsage(): never {
@@ -33,11 +33,17 @@ States:
                   user's words let it go on
     user-present  The user is now working in this session
     done          The commission is finished (needs --result, no questions)
-    note          Something for another ticket (needs --note, and nothing else). It
-                  says nothing about this worker's own work: go on after it
+    note          Something for another ticket, or a finding that has none yet
+                  (needs --note, and nothing else). It says nothing about this
+                  worker's own work: go on after it
 
 Options:
     --state STATE               One of: ${REPORT_STATES.join(", ")}
+    --summary TEXT              For the user, who has not read this session: what
+                                happened, what you wait for and why, and what follows
+                                from the answer; with done, what the result is. Two to
+                                four plain sentences. Needed for question, handback
+                                and done
     --question TEXT             "quick: <question>" (a short answer settles it and can
                                 be passed on) or "discuss: <topic>" (the user should
                                 open this session). Repeatable. To ask for an approval:
@@ -53,7 +59,10 @@ Options:
     --note TEXT                 With --state note. "user: TICKET | THE USER'S WORDS |
                                 EFFECT" passes on what the user said about another
                                 ticket, "finding: TICKET | WHAT | EFFECT" what the
-                                worker found out. Repeatable
+                                worker found out. For separate work that has no ticket,
+                                name its repo: "finding: OWNER/REPO | WHAT WAS SEEN, AND
+                                WHERE | blocks TICKET: WHY", or "| does not block".
+                                Repeatable
     --run RUN                   The run (default: DEVENV_AGENT_RUN)
     --worker ID                 The worker (default: DEVENV_AGENT_WORKER)
     --ticket TICKET             Instead of --worker: the run's current worker for this
@@ -67,8 +76,10 @@ Exit Codes:
     3 no such worker in the run
 
 Examples:
-    ${TOOL_NAME} --state question --question "quick: keep the old endpoint name?"
-    ${TOOL_NAME} --state done --result "Plan written and published." --where .local-artifacts/Plan-issue-41-001.md
+    ${TOOL_NAME} --state question --question "quick: keep the old endpoint name?" \\
+        --summary "The new billing endpoint works. Its name is still open: two apps call the old one, so a new name means changing them as well."
+    ${TOOL_NAME} --state done --summary "The plan for the billing endpoint is approved and posted to the ticket. The code can be started." \\
+        --result "Plan written and published." --where .local-artifacts/Plan-issue-41-001.md
 `);
   process.exit(0);
 }
@@ -89,6 +100,7 @@ await runAgentTool(() => {
     noDryRun: true,
     options: {
       state: { type: "string" },
+      summary: { type: "string" },
       question: { type: "string", multiple: true },
       decision: { type: "string", multiple: true },
       result: { type: "string" },
@@ -112,6 +124,12 @@ await runAgentTool(() => {
   const notes = many(cli, "note").map((raw): ReportNote => {
     const n = parseNote(raw);
     if (typeof n === "string") throw new AgentUsageError(n);
+    // A local ticket file can look like owner/repo; one that exists is meant as the file.
+    if (/^[\w.-]+\/[\w.-]+$/.test(n.ticket) && !existsSync(n.ticket)) {
+      if (!withoutTicket(n)) throw new AgentUsageError(`the user's words need a ticket, and ${n.ticket} is a repo`);
+      if (!/^(blocks|does not block)\b/i.test(n.effect)) throw new AgentUsageError(`a finding without a ticket says at the end whether it blocks your own: "blocks TICKET: WHY" or "does not block" (got "${n.effect.slice(0, 40)}")`);
+      return { ...n, ticket: n.ticket.toLowerCase() };
+    }
     try {
       return { ...n, ticket: normalizeTicket(n.ticket) };
     } catch (e) {
@@ -120,6 +138,7 @@ await runAgentTool(() => {
   });
   const input: ReportInput = {
     state: state as ReportState,
+    summary: text(cli, "summary"),
     questions,
     decisions: many(cli, "decision"),
     result: text(cli, "result"),

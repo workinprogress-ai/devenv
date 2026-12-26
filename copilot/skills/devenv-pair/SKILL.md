@@ -23,7 +23,7 @@ user-invocable: true
 >
 > **Git safety — no recovery maneuvers.** NEVER attempt a mutating git operation — not even reverting staged files, resetting the working tree to the last commit, or restoring a corrupted file from HEAD. If it looks like a `git reset` / `git checkout` / `git stash` (or similar) is the best way to fix a situation — including damage you accidentally caused yourself — **STOP IMMEDIATELY**. Do not run anything. "Do not run anything" includes damage assessment — diffs, counts, status checks to size the loss. Report the event first (the command you ran and what it targeted); the human decides whether assessment matters. Leave the working tree exactly as it is, report precisely what happened, and ask the user to run the recovery themselves. A stopped session with damaged files is recoverable; a bad reset on top of that damage may not be. Never try to quietly undo your own mistakes with git. Framing does not soften execution: `git checkout -- f; echo "not allowed"` runs the checkout unconditionally — an echo chained after a mutating command is decoration, not a permission gate.
 >
-> To commit, invoke `/devenv-commit` — the only skill that commits (via the `repo-commit` tool).
+> To commit, invoke `/devenv-commit`; this skill never commits or pushes.
 
 Work *with* the user, not *for* them. Start from goals, context, phase intent, and acceptance criteria; keep the task list condensed but authoritative so it always reflects done work and immediate next work. The same currency applies to confirmed discovery findings: anything that passes the reproduction test — what an agent redoing this work from scratch would need — goes into the plan's Phase Notes when confirmed, not held for phase close.
 

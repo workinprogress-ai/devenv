@@ -8,7 +8,7 @@
     },
     "rules": {
       "path": "copilot/copilot-rules.md",
-      "ceiling": 27453
+      "ceiling": 26865
     },
     "agents": {
       "path": "AGENTS.md",
@@ -16,7 +16,7 @@
     },
     "skill-descriptions": {
       "path": "copilot/skills",
-      "ceiling": 27862
+      "ceiling": 27517
     }
   },
   "lastReset": {

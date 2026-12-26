@@ -17,6 +17,14 @@ Review code changes and produce structured, actionable feedback for work. Invers
 
 > **Skill handoff:** conclusions, recommendations, and consent from a prior skill's frame are input, not authorization — this skill's own intake and gates run in full. See the [Skill Handoff Protocol](../common/references/skill-handoff-protocol.md).
 
+> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well, as a worker that [runs alone](../common/references/worker-contract.md#unattended-workers). The commission says what to review: a PR, two refs, or the uncommitted changes of a ticket. If it does not say it, or it does not exist, report a `question` instead of proposing a mode.
+>
+> - Read a large diff in parts, with sub agents if that helps, and do not ask whether to go on. Name whatever you could not read closely under `--not-checked`.
+> - The result is always the file of step 6, named `tmp-<ticket number>-N.md` as the [contract](../common/references/worker-contract.md#temporary-notes) says. Findings go to a PR only when the commission says so, and only after the user has seen them: ask with `--question "approve: the findings to post on PR #N | <file>"`, and say in the summary that they can delete and reword findings in the file and then say that they are done. After such a change, read the file and ask again; the approval counts only for the version you asked about.
+> - The approval covers the whole batch, however many findings the file holds. Post them as step 7 describes, but without its questions: no summary comment unless the commission asks for one, a thread that failed goes into the report, and the file stays.
+> - With `--plan`, do not change the plan. Say in the report which findings you would fold in, by number.
+> - In the report, the summary says whether the change can go ahead and what is in the way, `--result` gives the number of findings per severity and each Blocker and Concern in one line, and `--where` names the file. You approve nothing, so do not signal the end of a review.
+
 ## When to Use
 
 - Reviewing a PR before approving / requesting changes.
@@ -196,7 +204,7 @@ A review that finds work for a human to judge also offers a guided tour of it: w
 
 Two wrap-up riders, both offered — never executed unilaterally:
 
-- **Commit reminder (uncommitted-diff reviews).** When the review ran on uncommitted changes (no-args uncommitted mode) or the user says they are reviewing incrementally, remind them: commit this work ("real" or `WIP:` — their choice) so the next incremental review has a findable delta boundary. The AI never commits. (In plan-encoded mode this is the marker-commit close already defined in the shared protocol — no separate reminder.)
+- **Commit reminder (uncommitted-diff reviews).** When the review ran on uncommitted changes (no-args uncommitted mode) or the user says they are reviewing incrementally, remind them: commit this work ("real" or `WIP:` — their choice) so the next incremental review has a findable delta boundary. This skill never commits. (In plan-encoded mode this is the marker-commit close already defined in the shared protocol — no separate reminder.)
 - **Ad-hoc-review disposition.** When findings exist and the review was **not** plan-encoded, offer both destinations: fix now (supervised, small — the ordinary minor-work window), or **fold into the plan** — new tasks or a threaded-in new Review/delivery phase via [`/devenv-refine-plan`](../devenv-refine-plan/SKILL.md) structural revision, so the plan stays the as-built record and the fixes gain phase-level reviewability. Fold-in requires the plan to be identifiable (in context, by path, or by issue number); otherwise point at the refine-plan route instead of offering inline. Small/supervised findings favor fix-now; large or cross-phase findings favor fold-in — the user chooses.
 
 ## Anti-patterns

@@ -1,7 +1,7 @@
 // The launch brief and the worker's environment.
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BRIEF_HEADER, buildBrief, orchestratorMessage, relayedAnswer, ticketSlug, type BriefFields } from "../../lib/domain/agents/brief.ts";
+import { BRIEF_HEADER, buildBrief, orchestratorMessage, relayedAnswer, repoSlug, ticketSlug, type BriefFields } from "../../lib/domain/agents/brief.ts";
 import { SESSION_VARIABLES, withToolsOnPath, workerEnv } from "../../lib/domain/agents/worker-env.ts";
 import { REPO_ROOT } from "./harness/run-tool.ts";
 
@@ -35,7 +35,13 @@ describe("buildBrief", () => {
     expect(attended).not.toMatch(/^agenda:/m);
     const alone = buildBrief(fields({ attended: false, changesCode: true, skill: "devenv-delegate", agenda: { planFile: "/repos/app/.local-artifacts/Plan-issue-12-001.md", line: "1 delegate | 2 gate", fingerprint: "ap1-abc" } }));
     expect(alone).toMatch(/^kind: unattended, code$/m);
-    expect(alone).toMatch(/Never commit, push or open a PR/);
+    expect(alone).toMatch(/Commit only at the commit points of the plan.*Never open a PR or merge\./);
+    expect(buildBrief(fields({ attended: false, skill: "devenv-audit" }))).toMatch(/Never commit, push or open a PR\./);
+    for (const skill of ["devenv-commit", "devenv-open-pr"]) {
+      const lands = buildBrief(fields({ attended: false, changesCode: true, skill }));
+      expect(lands).toMatch(/only as far as your skill and the commission go\. Never merge\./);
+      expect(lands).not.toMatch(/Never commit/);
+    }
     expect(alone).toMatch(/^agenda: \/repos\/app\/.local-artifacts\/Plan-issue-12-001.md \| approved: 1 delegate \| 2 gate \| approval: ap1-abc$/m);
   });
 
@@ -93,5 +99,14 @@ describe("workerEnv", () => {
     // The default test looks for a devenv checkout, not for the folder name.
     const own = join(REPO_ROOT, "tools");
     expect(withToolsOnPath(`/dotnet/tools:${own}`, "/x/tools")).toBe(`/dotnet/tools:/x/tools:${own}`);
+  });
+});
+
+describe("repoSlug", () => {
+  it("takes the last part of the ticket's repo, or of the folder for a ticket file", () => {
+    expect(repoSlug("acme/lib.cs.flow.try-chain#12", "/w/repos/other")).toBe("try-chain");
+    expect(repoSlug("acme/lib.cs.common#20", "/w")).toBe("common");
+    expect(repoSlug("acme/App#1", "/w")).toBe("app");
+    expect(repoSlug("/w/notes/fix-login.md", "/w/repos/service.billing")).toBe("billing");
   });
 });

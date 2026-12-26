@@ -15,6 +15,8 @@ user-invocable: true
 
 > **Skill handoff:** conclusions, recommendations, and consent from a prior skill's frame are input, not authorization — this skill's own intake and gates run in full. See the [Skill Handoff Protocol](../common/references/skill-handoff-protocol.md).
 
+> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well. The preparation is Phase 0 and the list of Phase 1, as text in your report. Until the user is in the session and has said go ahead, change no file, and reply to or resolve no thread. If the PR has no unresolved threads, report `done` and say so. When the user is finished, report which threads are fixed, answered and still open. The changes stay uncommitted.
+
 Load PR review threads, auto-fix what's clear, surface everything else for direction.
 
 ## The mental model
@@ -219,7 +221,7 @@ Done — 11 threads
 Then:
 
 - If a tour ledger was used → list the finding IDs addressed, qualified by the ledger name (`tour-ledger-<topic> F3`), so a later session can tell which ledger findings are used. Never write to the ledger.
-- If any code was changed → "Run `/devenv-commit` before pushing."
+- If any code was changed → "Say `commit and push`, and `/devenv-commit` does both."
 - **PR mode:** if threads are left open → list each with a one-line reminder of what's pending. **Document mode:** list findings not addressed with what remains instead (there is no open/closed state).
 - If a plan was offered → remind the user to follow up with `/devenv-plan`.
 - Offer a **commit suggestion** (see below).

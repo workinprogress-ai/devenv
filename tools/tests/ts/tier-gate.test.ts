@@ -70,7 +70,7 @@ describe("classifyActions — disposition across the vocabulary", () => {
   it("carries the full oracle resolution — license and route stay visible", () => {
     const [restricted] = classifyActions([a("repo-commit")]);
     expect(restricted?.resolution?.tier).toBe("restricted");
-    expect(restricted?.resolution?.license).toEqual(["devenv-commit"]);
+    expect(restricted?.resolution?.license).toEqual(["devenv-commit", "devenv-open-pr", "devenv-delegate"]);
 
     const [prohibited] = classifyActions([a("git-wip")]);
     expect(prohibited?.resolution?.tier).toBe("prohibited");

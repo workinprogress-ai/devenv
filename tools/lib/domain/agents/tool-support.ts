@@ -1,6 +1,5 @@
 // tool-support.ts — what the agent-* tools share: where the run folder is, how
 // a worker is looked up, and one look at the workers of a run.
-import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import type { ToolCliResult } from "../../core/cli.ts";
 import { EXIT_GENERAL_ERROR, EXIT_MISUSE } from "../../core/exit-codes.ts";
@@ -9,9 +8,10 @@ import { readLineStdin } from "../../core/stdin-line.ts";
 import { bashQuote } from "../../core/shell-quote.ts";
 import { selfRoot } from "../../core/self-root.ts";
 import { adapterFor, AgentCliError, type AgentAdapter, type LiveWorker } from "./adapter.ts";
-import { claimedBy, releaseClaim, takeClaim } from "./claims.ts";
+import { claimedBy, releaseClaim, takeClaim, userTool } from "./claims.ts";
 import { AgentRecordError, agentsDir, listAllRecords, listRecords, withAgentsLock, readRecord, updateRecord, type WorkerRecord } from "./records.ts";
 import { lastTurnReport, readReport, readReportsAfter, reportNumbers, type Report, type ReportNote } from "./reports.ts";
+import { readAnswersAfter } from "./answers.ts";
 import type { WorkerView } from "./wait.ts";
 import { workerEnv } from "./worker-env.ts";
 
@@ -83,7 +83,10 @@ export function liveStates(records: WorkerRecord[]): Map<string, ResolvedWorker>
     const holder = claimedBy(r);
     const sessionId = r.sessionId || (s.adapter.findByName(s.snapshot, r) ?? "");
     // While another tool has the worker, what the CLI lists is only an intermediate state.
-    if (holder === "agent-next") out.set(key, { state: "with-user", detail: "the user has it open with agent-next", hasProcess: true, sessionId });
+    if (holder !== null && userTool(holder) !== null) {
+      const { state, inTurn } = s.adapter.liveState(s.snapshot, sessionId);
+      out.set(key, { state: "with-user", detail: `the user has it open with ${userTool(holder)}`, hasProcess: true, inTerminal: true, ...(inTurn || state === "working" ? { inTurn: true as const } : {}), sessionId });
+    }
     else if (holder !== null) out.set(key, { state: "working", detail: `${holder} is changing it right now`, hasProcess: true, claimed: true, sessionId });
     else if (sessionId !== "") out.set(key, { ...settled(s.adapter, r, sessionId, s.adapter.liveState(s.snapshot, sessionId)), sessionId });
     else if (Date.now() - Date.parse(r.startedAt) < START_MS) out.set(key, { state: "working", detail: "starting", hasProcess: false, sessionId });
@@ -96,9 +99,9 @@ export function liveStates(records: WorkerRecord[]): Map<string, ResolvedWorker>
 const TURN_END_MS = 60_000;
 
 /** Like liveStateOf, but give a worker that has already reported in this turn time to end the turn. */
-export function liveStateAfterReport(agents: string, record: WorkerRecord): ResolvedWorker {
+export function liveStateAfterReport(agents: string, record: WorkerRecord, waitMs = TURN_END_MS): ResolvedWorker {
   const reported = lastTurnReport(agents, record.run, record.worker) > record.reportsAtSend;
-  const deadline = Date.now() + TURN_END_MS;
+  const deadline = Date.now() + waitMs;
   for (;;) {
     const live = liveStateOf(record);
     if (live.state !== "working" || !reported || Date.now() >= deadline) return live;
@@ -124,12 +127,23 @@ export function stopIfEnded(agents: string, record: WorkerRecord, sessionId: str
   throw new AgentRefusal(`worker ${record.worker} was ended with agent-stop in the meantime; its session was stopped`);
 }
 
+/** Where the user has a worker open and how they leave it there, for a refusal. */
+export function openAt(record: WorkerRecord, live: LiveWorker): string {
+  const { leaveHint } = adapterFor(record.cli);
+  if (live.inTerminal) return `in a terminal. ${leaveHint}`;
+  return record.openedIn === "vscode" ? "in VS Code; they leave it by closing its tab" : `somewhere; they leave it by closing its tab in VS Code. In a terminal: ${leaveHint}`;
+}
+
+/** Take the claim, or refuse. The caller releases it. */
+export function claim(agents: string, record: WorkerRecord, tool: string): WorkerRecord {
+  const claimed = takeClaim(agents, record, tool);
+  if (typeof claimed !== "string") return claimed;
+  throw new AgentRefusal(userTool(claimed) !== null ? `the user has worker ${record.worker} open with ${userTool(claimed)}` : `${claimed} is changing worker ${record.worker} right now; try again in a moment`);
+}
+
 /** Run a change of the worker while no other tool can start one. */
 export function withClaim<T>(agents: string, record: WorkerRecord, tool: string, change: (record: WorkerRecord) => T): T {
-  const claimed = takeClaim(agents, record, tool);
-  if (typeof claimed === "string") {
-    throw new AgentRefusal(claimed === "agent-next" ? `the user has worker ${record.worker} open with agent-next` : `${claimed} is changing worker ${record.worker} right now; try again in a moment`);
-  }
+  const claimed = claim(agents, record, tool);
   try {
     return change(claimed);
   } finally {
@@ -152,7 +166,7 @@ export function changeModel(ctx: AgentContext, record: WorkerRecord, sessionId: 
   try {
     now = withAgentsLock(ctx.agents, () =>
       updateRecord(ctx.agents, record.run, record.worker, (r) => {
-        Object.assign(r, { sessionId: changed.sessionId, model, effort, modelSince, nextModel: "", nextEffort: "" });
+        Object.assign(r, { sessionId: changed.sessionId, model, effort, level: "", modelSince, nextModel: "", nextEffort: "" });
       }),
     );
   } catch (e) {
@@ -196,11 +210,12 @@ export function askUser(question: string): string {
 /**
  * Stop a worker and give it to the user; it stays theirs until it reports or is
  * taken back. Call it under a claim. Returns the state the worker was in.
+ * @param cutOff also stop a worker in the middle of a turn, because the user said so.
  */
-export function handOver(agents: string, record: WorkerRecord, dryRun = false): ResolvedWorker {
+export function handOver(agents: string, record: WorkerRecord, { dryRun = false, openIn = "", cutOff = false }: { dryRun?: boolean; openIn?: "vscode" | ""; cutOff?: boolean } = {}): ResolvedWorker {
   const { worker } = record;
-  const live = liveStateAfterReport(agents, record);
-  if (live.state === "working") throw new AgentRefusal(`worker ${worker} is working (${live.detail}); wait for its report before handing it over`);
+  const live = cutOff ? liveStateOf(record) : liveStateAfterReport(agents, record);
+  if (live.state === "working" && (!cutOff || live.sessionId === "")) throw new AgentRefusal(`worker ${worker} is working (${live.detail}); wait for its report before handing it over`);
   if (live.state === "asking" || live.state === "permission") {
     throw new AgentRefusal(
       `worker ${worker} has a ${live.state === "asking" ? "question dialog" : "permission prompt"} open, and stopping it would lose the question. Either ask it with agent-send to write the question as text, or let the user answer in a terminal: ${openCommand(record)}`,
@@ -213,20 +228,20 @@ export function handOver(agents: string, record: WorkerRecord, dryRun = false): 
   withAgentsLock(agents, () =>
     markHandled(agents, record, (r) => {
       // A new hold, also when there was one: what happened before it says nothing about this visit.
-      if (r.heldSince === "" || live.state !== "with-user") Object.assign(r, { heldSince: new Date().toISOString(), heldBy: "" });
+      if (r.heldSince === "" || live.state !== "with-user") Object.assign(r, { heldSince: new Date().toISOString(), heldBy: "", userProcess: "", userSince: "" });
+      r.openedIn = openIn;
     }),
   );
   return live;
 }
 
-/** Open a VS Code window on a folder, or bring the one that is open on it to the front; false when there is no working `code` command. */
-export const openVscodeWindow = (folder: string): boolean => spawnSync("code", [folder], { stdio: "ignore", timeout: 20_000 }).status === 0;
-
-/** What the user does in VS Code after handOver, one step per line. */
-export function vscodeSteps(record: WorkerRecord, sessionId: string, opened: boolean): string[] {
+/** What the user does in VS Code after handOver to open the session by hand, one step per line. */
+export function vscodeSteps(record: WorkerRecord, sessionId: string, windowFound: boolean): string[] {
+  const adapter = adapterFor(record.cli);
   return [
-    opened ? `VS Code opens a window on ${record.repo}.` : `Open a VS Code window on the repo, in a terminal of VS Code: code ${bashQuote(record.repo)}`,
-    ...adapterFor(record.cli).vscodeHint({ sessionId, name: record.name }),
+    windowFound ? `VS Code has a window on ${record.repo}.` : `Open a VS Code window on the repo, in a terminal of VS Code: code ${bashQuote(record.repo)}`,
+    ...adapter.vscodeHint({ sessionId, name: record.name }),
+    adapter.vscodeLeaveHint,
   ];
 }
 
@@ -234,12 +249,11 @@ export function vscodeSteps(record: WorkerRecord, sessionId: string, opened: boo
 export function openCommand(record: WorkerRecord): string {
   // A run folder of its own is known to this session only, not to the user's terminal.
   const dir = process.env["DEVENV_AGENTS_DIR"] ?? "";
-  return `${dir === "" ? "" : `DEVENV_AGENTS_DIR=${bashQuote(dir)} `}agent-next --run ${record.run} --worker ${record.worker}`;
+  return `${dir === "" ? "" : `DEVENV_AGENTS_DIR=${bashQuote(dir)} `}agent-open --run ${record.run} --worker ${record.worker} --terminal`;
 }
 
 /** @param read replaces the reader of reports, for a caller that goes on when one cannot be read. */
-export function workerViews(agents: string, records: WorkerRecord[], read = readReportsAfter): (WorkerView & { live: ResolvedWorker })[] {
-  const live = liveStates(records.filter((r) => !r.ended));
+export function workerViews(agents: string, records: WorkerRecord[], read = readReportsAfter, live = liveStates(records.filter((r) => !r.ended))): (WorkerView & { live: ResolvedWorker })[] {
   return records.map((record) => {
     const state = live.get(`${record.run}/${record.worker}`) ?? { state: "stopped" as const, detail: "ended", hasProcess: false, sessionId: record.sessionId };
     let lastActivity: number | null = null;
@@ -254,13 +268,18 @@ export function workerViews(agents: string, records: WorkerRecord[], read = read
       }
     }
     const lastReport = lastTurnReport(agents, record.run, record.worker);
+    const said = lastReport === 0 ? undefined : read(agents, record.run, record.worker, lastReport - 1)[0];
+    const lastReportAt = Date.parse(said?.at ?? "") || null;
     return {
       record,
       live: state,
       unhandled: read(agents, record.run, record.worker, record.handledReports),
+      answers: readAnswersAfter(agents, record.run, record.worker, Number(record.handledAnswers)),
       lastReport,
+      lastReportAt,
+      asked: said?.state === "question" || said?.state === "handback",
       lastActivity,
-      userSpokeLast: userMessage !== null && lastReport > 0 && userMessage > (Date.parse(read(agents, record.run, record.worker, lastReport - 1)[0]?.at ?? "") || Infinity),
+      userSpokeLast: userMessage !== null && lastReportAt !== null && userMessage > lastReportAt,
       userMessage,
       open,
     };

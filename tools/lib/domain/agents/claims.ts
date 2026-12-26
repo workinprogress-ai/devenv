@@ -3,24 +3,19 @@
 // start a copy of the session or send a message to one that is being replaced.
 // The claim is in the worker's record and names the process that holds it. A
 // claim whose process is gone does not count, so a killed tool blocks nothing.
-import { existsSync, readFileSync } from "node:fs";
 import { signalProbe } from "../../core/instance-lock.ts";
+import { processStart } from "../../core/process-start.ts";
 import { readRecord, updateRecord, withAgentsLock, type WorkerRecord } from "./records.ts";
 
-/** Start time of a process, so that a reused process ID is not taken for the holder; empty where it is not known. */
-function processStart(pid: number): string {
-  const path = `/proc/${pid}/stat`;
-  if (!existsSync(path)) return "";
-  try {
-    // The command name, in parentheses, can contain spaces; the start time is the 20th field after it.
-    const stat = readFileSync(path, "utf8");
-    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? "";
-  } catch {
-    return "";
-  }
-}
-
 const mine = (tool: string): string => [process.pid, processStart(process.pid) || "-", tool].join(" ");
+
+const OPEN = "open:";
+
+/** The name under which a tool holds a worker while the user has it open in that tool's terminal. */
+export const openedBy = (tool: string): string => `${OPEN}${tool}`;
+
+/** The tool in whose terminal the user has the worker open; null when the holder only changes the worker. */
+export const userTool = (holder: string): string | null => (holder.startsWith(OPEN) ? holder.slice(OPEN.length) : null);
 
 /** The tool of another process that holds the worker now; null when none does. */
 export function claimedBy(record: WorkerRecord): string | null {

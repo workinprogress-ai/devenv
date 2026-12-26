@@ -3,10 +3,12 @@
 // characterization pins. The tool spawns per test against fixture plan files.
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync, appendFileSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, appendFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { countTasks, findTaskLine } from "../../lib/domain/markdown.ts";
+import { withCommitSection } from "../../lib/domain/plan.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -227,6 +229,125 @@ describe("plan-parse", () => {
     expect(jq(r.out, "[.phases[].tasks | length] | add")).toBe("6");
   });
 
+  describe("prerequisites", () => {
+    const PLAN = [
+      "# Plan", "", "## Prerequisites", "",
+      "- [ ] acme/lib#12 is released — check: `release-list acme/lib` — for: phase 2",
+      "- [x] The test cluster runs — check: `kube-status` — for: phase 1 — met: it answered on 2026-01-02",
+      "- [x] The secret STRIPE_KEY exists — check: ask the user — for: phase 3",
+      "- [ ] 2.4.0 of the client,",
+      "  which another team builds",
+      "- [x] **1.1 [S] looks like a task** — check: x — for: phase 1 — met: y",
+      "", "```markdown", "- [ ] an example — check: a — for: b", "# no heading", "```", "",
+      "- [ ] AC-1 of the other plan holds — check: read it — for: phase 1",
+      "", "## Phases", "", "### Phase 1 — Build", "", "- [ ] **1.1 [S] do it**", "",
+    ].join("\n");
+    interface Entry { text: string; check: string; for: string; met: string; ticked: boolean; open: boolean }
+    const entries = (plan: string): Entry[] => {
+      write(PLAN_FILE, plan);
+      return (JSON.parse(parse([PLAN_FILE, "--structure"]).out) as { prerequisites: Entry[] }).prerequisites;
+    };
+
+    it("lists what is needed, how to check it, what needs it and how it was met", () => {
+      const got = entries(PLAN);
+      expect(got[0]).toEqual({ text: "acme/lib#12 is released", check: "`release-list acme/lib`", for: "phase 2", met: "", ticked: false, open: true });
+      expect(got[1]).toMatchObject({ text: "The test cluster runs", met: "it answered on 2026-01-02", open: false });
+      expect(got[3]).toMatchObject({ text: "2.4.0 of the client, which another team builds", check: "", for: "" });
+      expect(got).toHaveLength(6);
+      expect(entries("# Plan\n\n### Phase 1 — Build\n\n- [ ] **1.1 do it**\n")).toEqual([]);
+    });
+
+    it("counts one that is ticked without a word on how it was checked as open", () => {
+      expect(entries(PLAN)[2]).toMatchObject({ ticked: true, met: "", open: true });
+    });
+
+    it("never loses an entry to a slip in its form or in the heading", () => {
+      const open = (section: string): string[] => entries(`# Plan\n\n${section}\n\n## Phases\n\n### Phase 1 — Build\n\n- [ ] **1.1 do it**\n`).filter((e) => e.open).map((e) => e.text);
+      for (const heading of ["## Prerequisites (external)", "## prerequisites", "### Prerequisites", "## Prerequisites:", "## 3. Prerequisites", "## **Prerequisites**"]) expect(open(`${heading}\n\n- [ ] access`), heading).toEqual(["access"]);
+      for (const item of ["* [ ] access", "- [] access", "- access", "  - [ ] access", "1. access"]) expect(open(`## Prerequisites\n\n${item}`), item).toEqual(["access"]);
+      expect(open("```bash\nnever closed\n\n## Prerequisites\n\n- [ ] access")).toEqual(["access"]);
+      expect(open("## Prerequisites\n\n- [x] a — check: x — for: phase 1 — met: seen\n  - [ ] needs b as well")).toEqual(["needs b as well"]);
+      expect(open("## Prerequisites\n\n- [x] a — check: x — for: phase 1 — met: <how>")).toEqual(["a"]);
+      expect(open("## Prerequisites\n\n- [x] a\n  - check: x\n  - for: phase 1\n  - met: seen")).toEqual([]);
+      expect(open("## Prerequisites\n\n- None.")).toEqual([]);
+      expect(open("## Prerequisites\n\nNone.")).toEqual([]);
+      expect(open("## Prerequisites\n\nacme/lib#12 must be released.")).toEqual(["acme/lib#12 must be released."]);
+      expect(open("## Prerequisites\n\n> - [ ] access")).toHaveLength(1);
+      expect(open("## Prerequisites\n\n| Needed |\n| --- |\n| access |")).toHaveLength(1);
+      expect(open("## Prerequisites\n\n- [x] a — check: x — for: phase 1 — met:\n  - still waiting for b")).toEqual(["a still waiting for b"]);
+      expect(open("## Prerequisites\n\n- [x] a — check: x — for: phase 1 — met: <https://ci.example/run/1>")).toEqual([]);
+    });
+
+    it("takes only the bare word as none", () => {
+      const read = (section: string): string[] => entries(`# Plan\n\n## Prerequisites\n\n${section}\n\n## Phases\n`).map((e) => e.text);
+      for (const nothing of ["None.", "- None.", "**None.**", "_None._", "N/A", "No external prerequisites.", "None.\n\n---", "- None.\n\n---", "---", "What the plan needs from outside:\n\n- None."]) expect(read(nothing), nothing).toEqual([]);
+      for (const need of ["None of the old clients may still call v1", "Nothing else may write to the queue"]) {
+        expect(read(`- [ ] ${need} — check: access log — for: phase 2`)).toEqual([need]);
+        expect(read(`${need}.`)).toEqual([`${need}.`]);
+      }
+    });
+
+    it("warns about text that belongs to no entry", () => {
+      const stray = (section: string): number => {
+        write(PLAN_FILE, `# Plan\n\n## Prerequisites\n\n${section}\n`);
+        return (JSON.parse(parse([PLAN_FILE, "--lint"]).out) as { warnings: string[] }).warnings.filter((w) => w.includes("belongs to no entry")).length;
+      };
+      const entry = "- [x] a — check: x — for: phase 1 — met: seen";
+      expect(stray(`${entry}\n\nacme/lib#12 must be released as well.`)).toBe(1);
+      expect(stray(`${entry}\n\n| Needed |\n| --- |\n| access |`)).toBe(1);
+      expect(stray("None.\n\nOnly acme/lib#12.")).toBe(1);
+      expect(stray(`The plan needs:\n\n${entry}\n  seen twice\n\n---`)).toBe(0);
+    });
+
+    it("keeps the criteria of a plan whose title or another heading only mentions the word", () => {
+      const plan = "# Prerequisite refactor for billing\n\n## Goals and Acceptance Criteria\n\n- [ ] **AC-1** it works\n\n### Prerequisites and background\n\n- some context\n\n## External prerequisites\n\n- [ ] access\n\n### Phase 1 — Prerequisites\n\n- [ ] **1.1 do it**\n";
+      expect(entries(plan)).toEqual([]);
+      expect(jq(parse([PLAN_FILE, "--structure"]).out, ".acs[0].id")).toBe("AC-1");
+      const { warnings } = JSON.parse(parse([PLAN_FILE, "--lint"]).out) as { warnings: string[] };
+      expect(warnings.filter((w) => w.includes("is not read as"))).toHaveLength(2);
+    });
+
+    it("leaves the tasks of a phase alone that has a heading of the same name", () => {
+      write(PLAN_FILE, "# Plan\n\n### Phase 1 — Build\n\n#### Prerequisites\n\n**Tasks:**\n\n- [ ] **1.1 do it**\n");
+      expect(jq(parse([PLAN_FILE, "--census"]).out, ".totals.tasks")).toBe("1");
+    });
+
+    it("does not count them as tasks or criteria, with either line ending", () => {
+      for (const plan of [PLAN, PLAN.replaceAll("\n", "\r\n")]) {
+        write(PLAN_FILE, plan);
+        expect(jq(parse([PLAN_FILE, "--census"]).out, ".totals.tasks")).toBe("1");
+        expect(jq(parse([PLAN_FILE, "--structure"]).out, ".acs | length")).toBe("0");
+        expect(jq(parse([PLAN_FILE, "--structure"]).out, ".prerequisites | length")).toBe("6");
+        expect(jq(parse([PLAN_FILE, "--lint"]).out, ".errors | length")).toBe("0");
+        expect(countTasks(plan)).toEqual({ completed: 0, total: 1 });
+        expect(findTaskLine(plan, "1.1")).toBe(plan.split("\n").findIndex((l) => l.startsWith("- [ ] **1.1")) + 1);
+      }
+    });
+
+    it("does not change the approval when one is ticked, added or removed", () => {
+      const print = (plan: string): string => {
+        write(PLAN_FILE, plan.replace("# Plan", "<!-- DEVENV_ARTIFACT_V1\ntarget_repos: acme/app\n-->\n# Plan"));
+        const r = parse([PLAN_FILE, "--approval", "--agenda", "1 delegate"]);
+        expect(r.status).toBe(0);
+        return jq(r.out, ".fingerprint");
+      };
+      const before = print(PLAN);
+      expect(print(PLAN.replace("- [ ] acme/lib#12", "- [x] acme/lib#12"))).toBe(before);
+      expect(print(PLAN.replace("- [ ] acme/lib#12 is released", "- [ ] something else"))).toBe(before);
+      expect(print(PLAN.replace(/## Prerequisites[\s\S]*?(?=## Phases)/, ""))).toBe(before);
+    });
+
+    it("lint warns about an entry that nobody can check, or that was ticked without a check", () => {
+      write(PLAN_FILE, PLAN);
+      const { warnings, ok } = JSON.parse(parse([PLAN_FILE, "--lint"]).out) as { warnings: string[]; ok: boolean };
+      expect(ok).toBe(true);
+      const about = warnings.filter((w) => w.startsWith("prerequisite"));
+      expect(about).toHaveLength(2);
+      expect(about[0]).toMatch(/STRIPE_KEY exists' does not say how it was checked, so it still counts as open/);
+      expect(about[1]).toMatch(/2\.4\.0 of the client.* does not say how to check it \(check:\), nor what needs it/);
+    });
+  });
+
   it("plan-parse --structure task text preserved", () => {
     const r = parse([PLAN_FILE, "--structure"]);
     expect(r.status).toBe(0);
@@ -362,6 +483,24 @@ describe("plan-parse", () => {
   });
 
   // ── --require-header (upsert gate) ──────────────────────────────────────
+
+  it("plan-parse --lint warns when the table of commits is missing or differs from the bullets", () => {
+    const warning = (): string => {
+      const r = parse([PLAN_FILE, "--lint"]);
+      expect(r.status).toBe(0);
+      return (JSON.parse(r.out) as { warnings: string[] }).warnings.filter((w) => w.includes("## Commits")).join();
+    };
+    const header = "<!-- DEVENV_ARTIFACT_V1\ncommit_alignment: commit-aligned\n-->\n\n";
+    expect(warning()).toBe("");
+    writeFileSync(PLAN_FILE, `${header}${PLAN_BODY}`);
+    expect(warning()).toBe("");
+    writeFileSync(PLAN_FILE, `${header}${PLAN_BODY}  - commit: \`feat: large\`\n`);
+    expect(warning()).toContain("but no section");
+    writeFileSync(PLAN_FILE, withCommitSection(readFileSync(PLAN_FILE, "utf8")));
+    expect(warning()).toBe("");
+    sedInPlace(PLAN_FILE, "commit: `feat: large`", "commit: `fix: large`");
+    expect(warning()).toContain("does not match");
+  });
 
   it("plan-parse --lint --require-header flags missing header", () => {
     const r = parse([PLAN_FILE, "--lint", "--require-header"]);

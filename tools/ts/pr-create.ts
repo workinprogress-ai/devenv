@@ -18,6 +18,7 @@ import { rejectAttribution } from "../lib/core/attribution-gate.ts";
 import { logError } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
+import { rangeIdentityProblems } from "../lib/core/commit-identity.ts";
 import { gitCheck, gitInherit, wipRangeGuard } from "../lib/core/git.ts";
 import { toolCli, usageEnvBlock } from "../lib/core/cli.ts";
 import { conventionalCommitsOk } from "../lib/core/commit-format.ts";
@@ -121,6 +122,13 @@ function wipGuard(repoDir: string, baseRef: string, headRef: string, context: st
   for (const line of guard.offenders) logError(`  ${line}`);
   logError("Recovery: git-unwip (soft-reset past the WIP) or finish the work into real commits.");
   return false;
+}
+
+/** Whether the commits of BASE..HEAD all carry a person's identity; says what is wrong when not. */
+function identityGuard(repoDir: string, baseRef: string, headRef: string): boolean {
+  const problems = rangeIdentityProblems(repoDir, [headRef, `^${baseRef}`]);
+  for (const line of problems) logError(line);
+  return problems.length === 0;
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -342,6 +350,7 @@ async function main(argv: string[]): Promise<number> {
     if (!wipGuard(repoDir, `origin/${targetBranch}`, prHeadRef(repoDir, current), "PR creation range")) {
       return EXIT_GENERAL_ERROR;
     }
+    if (!identityGuard(repoDir, `origin/${targetBranch}`, prHeadRef(repoDir, current))) return EXIT_GENERAL_ERROR;
   }
 
   if (atCommit !== "") {
@@ -372,6 +381,7 @@ async function main(argv: string[]): Promise<number> {
       console.error(`Error: --at '${atCommit}' does not resolve to a commit in ${targetBranch}..${current}.`);
       return EXIT_GENERAL_ERROR;
     }
+    if (!identityGuard(repoDir, `origin/${targetBranch}`, resolvedHash)) return EXIT_GENERAL_ERROR;
     const shortHash = gitCheck(repoDir, ["rev-parse", "--short", resolvedHash]);
     const short = shortHash.out.trim();
     const mergeBranch = `merge/${short}-${current}`;

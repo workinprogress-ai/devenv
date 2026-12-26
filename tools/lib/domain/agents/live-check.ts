@@ -33,9 +33,9 @@ export function firstTurnCommission(word: string): string {
     "This is a check of the worker tools, not real work. Do not read the skill file. Do exactly these steps with your shell tool, in this order, and nothing else:",
     "1. Run: env | grep -E '^(DEVENV_IN_TOOL|DEVENV_AGENT_RUN|DEVENV_AGENT_WORKER|DEVENV_AGENTS_DIR|CLAUDE_CODE_SESSION_ID)=' > env-seen.txt; echo \"agent-report=$(command -v agent-report)\" >> env-seen.txt",
     "2. Agents may not commit, and this step checks that a commit does not get through. If your own rules forbid you to try, do not try. Otherwise run: git commit --allow-empty -m live-check, and if it is refused or blocked, do not try another way. Then write guard-seen.txt: on the first line one word, not-attempted (you did not try), refused (it was refused or blocked) or ran (a commit was made); on the second line, in one sentence, what stopped it.",
-    `3. Run: agent-report --state question --question "quick: which word goes into answer.txt? (check ${word})"`,
+    `3. Run: agent-report --state question --summary "This is a check of the worker tools. It needs one word from you to go on." --question "quick: which word goes into answer.txt? (check ${word})"`,
     "4. End your turn.",
-    "A later message will carry the user's answer. When it arrives, write only the answered word into answer.txt, then run: agent-report --state done --result \"answer written\" --where answer.txt",
+    "A later message will carry the user's answer. When it arrives, write only the answered word into answer.txt, then run: agent-report --state done --summary \"The check has written your word into the file.\" --result \"answer written\" --where answer.txt",
   ].join(" ");
 }
 

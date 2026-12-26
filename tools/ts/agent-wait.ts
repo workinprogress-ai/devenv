@@ -9,7 +9,8 @@ import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { listRecords, updateRecord, withAgentsLock, type WorkerRecord } from "../lib/domain/agents/records.ts";
 import { reportNumbers } from "../lib/domain/agents/reports.ts";
-import { agentContext, AgentUsageError, many, need, requireRecord, parsed, refuseWorkerCaller, runAgentTool, text, workerViews } from "../lib/domain/agents/tool-support.ts";
+import { agentContext, AgentUsageError, liveStates, many, need, requireRecord, parsed, refuseWorkerCaller, runAgentTool, text, workerViews } from "../lib/domain/agents/tool-support.ts";
+import { trackUserSessions } from "../lib/domain/agents/user-session.ts";
 import { waitEvents } from "../lib/domain/agents/wait.ts";
 
 assertNodeFloor();
@@ -40,8 +41,18 @@ Events:
     blocked    A question dialog or permission prompt is open
     stalled    The worker counts as working, but its log stopped changing
     user-left  The user worked in the session and left it, without a report. It comes
-               at once when they had opened it with agent-next, else after two
-               quiet minutes
+               as soon as a tool saw them leave, or the process of their session is
+               gone, else after two quiet minutes. When its last report still says
+               where things stand, the event says so: there is nothing to ask the
+               worker, but what was refused because the user had it open works now
+    user-active  The user has written in the session since the worker's last question
+               or handback, and the worker works again. Once per report. It does
+               not say that the question is answered; the next report does
+    answered   The user has answered or approved something in the control panel. "answer"
+               has their words, or what they approved, and the report it belongs
+               to. The worker has it already: do not send it again
+    open-quiet The user has had the session open for ten minutes without anything
+               happening in it. Once, until something happens there again
 
 Reports that are already there are returned at once. Otherwise the tool looks
 at the workers every few seconds, for as long as it takes: a worker is given
@@ -75,7 +86,7 @@ Exit Codes:
 
 Examples:
     ${TOOL_NAME} --run sprint-12
-    ${TOOL_NAME} --run sprint-12 --handled plan-41:2 --handled groom-40
+    ${TOOL_NAME} --run sprint-12 --handled plan-app-41:2 --handled groom-app-40
 `);
   process.exit(0);
 }
@@ -123,7 +134,7 @@ await runAgentTool(() => {
       updateRecord(ctx.agents, run, worker, (r) => {
         const newest = reportNumbers(ctx.agents, run, worker).at(-1) ?? 0;
         r.handledReports = Math.max(r.handledReports, m[2] === undefined ? r.shownReports : Math.min(Number(m[2]), newest));
-        if (m[2] === undefined) r.handledSilence = r.shownSilence;
+        if (m[2] === undefined) Object.assign(r, { handledSilence: r.shownSilence, handledActive: r.shownActive, handledAnswers: r.shownAnswers });
       }),
     );
   }
@@ -136,7 +147,8 @@ await runAgentTool(() => {
   for (;;) {
     const records = listRecords(ctx.agents, run);
     const seen = folder(records);
-    const views = workerViews(ctx.agents, records);
+    const live = liveStates(records.filter((r) => !r.ended));
+    const views = workerViews(ctx.agents, trackUserSessions(ctx.agents, records, live), undefined, live);
     const unknown = views.find((v) => v.live.state === "unknown");
     failedLooks = unknown === undefined ? 0 : failedLooks + 1;
     const verdict = waitEvents(views, Date.now(), stallMs, seenQuiet);
@@ -149,6 +161,8 @@ await runAgentTool(() => {
           updateRecord(ctx.agents, run, s.worker, (r) => {
             r.shownReports = Math.max(r.shownReports, s.report);
             r.shownSilence = s.silence;
+            r.shownActive = s.active || r.shownActive;
+            r.shownAnswers = s.answers > 0 ? String(s.answers) : r.shownAnswers;
           });
         }
       });

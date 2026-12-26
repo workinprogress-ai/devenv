@@ -12,6 +12,8 @@ export interface AgentFixture {
   dir: string;
   repo: string;
   agents: string;
+  /** The personal settings file of this fixture; it does not exist at first. */
+  config: string;
   stub: ClaudeStub;
   /** Run an agent-* tool with the stand-in CLI and this fixture's run folder. */
   tool(name: string, args: string[], env?: Record<string, string | undefined>): RunToolResult;
@@ -28,6 +30,8 @@ export interface AgentFixture {
 export interface Terminal {
   /** Wait until the output since the last match shows this. */
   until(text: RegExp): Promise<void>;
+  /** Wait until the screen, as the user sees it now, fits. For tools that draw a full screen. */
+  shows(what: RegExp): Promise<void>;
   type(keys: string): void;
   kill(signal: NodeJS.Signals): void;
   /** Exit code and everything that was printed, once the tool has ended. */
@@ -36,15 +40,33 @@ export interface Terminal {
 
 export const RUN = "run-a";
 
+/** What stands on the screen after everything that was written: enough of a terminal for a tool that writes every line whole. */
+export function screenOf(raw: string): string {
+  let lines: string[] = [];
+  let row = 0;
+  for (const [, params, command, newline, text] of raw.matchAll(/\x1b\[([?0-9;]*)([A-Za-z])|(\n)|([^\x1b\r\n]+)/g)) {
+    if (command === "H" && params !== "") {
+      const [line, column] = params!.split(";").map(Number);
+      row = line! - 1;
+      if (column === 1) lines[row] = "";
+    } else if (command === "J") lines = lines.slice(0, row + 1);
+    else if (params === "?1049") lines = [];
+    else if (newline !== undefined) row += 1;
+    else if (text !== undefined) lines[row] = (lines[row] ?? "") + text;
+  }
+  return Array.from(lines, (l) => l ?? "").join("\n");
+}
+
 export function agentFixture(): AgentFixture {
   const dir = mkdtempSync(join(tmpdir(), "agent-tools-"));
   const repo = join(dir, "repo");
   const agents = join(dir, "agents");
+  const config = join(dir, "config", "agents.json");
   mkdirSync(repo);
   spawnSync("git", ["init", "-q", repo]);
   const stub = installClaudeStub(dir);
   // The variables a tool launcher and an orchestrating session would carry; a worker must see none of them.
-  const base = stub.env({ DEVENV_AGENTS_DIR: agents, DEVENV_IN_TOOL: "1", CLAUDE_CODE_SESSION_ID: "orchestrator-session", CLAUDE_CODE_MESSAGING_TOKEN: "orchestrator-token" });
+  const base = stub.env({ DEVENV_AGENTS_DIR: agents, DEVENV_AGENTS_CONFIG: config, DEVENV_IN_TOOL: "1", CLAUDE_CODE_SESSION_ID: "orchestrator-session", CLAUDE_CODE_MESSAGING_TOKEN: "orchestrator-token" });
   const tool = (name: string, args: string[], env: Record<string, string | undefined> = {}): RunToolResult => {
     const merged: Record<string, string | undefined> = { DEVENV_AGENT_RUN: undefined, DEVENV_AGENT_WORKER: undefined, ...base, ...env };
     return runTool(name, args, { env: merged, cwd: repo });
@@ -53,6 +75,7 @@ export function agentFixture(): AgentFixture {
     dir,
     repo,
     agents,
+    config,
     stub,
     tool,
     start: (ticket, extra = [], env = {}) => tool("agent-start", ["--run", RUN, "--ticket", ticket, "--skill", "devenv-plan", "--repo", repo, "--commission", "Write the plan.", ...extra], env),
@@ -98,6 +121,17 @@ export function agentFixture(): AgentFixture {
             clearTimeout(timer);
             if (over && !text.test(raw.slice(from))) throw new Error(`the tool ended without ${text}: ${raw}`);
           }
+        },
+        async shows(what) {
+          const deadline = Date.now() + 15_000;
+          while (!what.test(screenOf(raw))) {
+            if (Date.now() >= deadline || p.exitCode !== null) {
+              p.kill("SIGKILL");
+              throw new Error(`the screen does not show ${what}:\n${screenOf(raw)}`);
+            }
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+          from = raw.length;
         },
         type: (keys) => void p.stdin.write(keys),
         kill: (signal) => void p.kill(signal),

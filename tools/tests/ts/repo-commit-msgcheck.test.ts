@@ -53,7 +53,7 @@ function setCommitlintMode(mode: "pass" | "reject" | "absent"): void {
 }
 
 function runTool(args: string[]): { status: number; out: string } {
-  return runRepoCommitTty(args, { cwd: h.repo, env: { GIT_EDITOR: h.editorScript } });
+  return runRepoCommitTty([...args, ...(args[0] === "--fix" ? [] : ["--edit"])], { cwd: h.repo, env: { GIT_EDITOR: h.editorScript } });
 }
 
 const LONG_HEADER = "patch: this subject line is deliberately made far too long so it exceeds the one hundred character ceiling and must be rejected by commitlint";
@@ -110,7 +110,7 @@ describe("repo-commit 72-column body wrap", () => {
   it("wraps the over-long suggested body at 72 with a hanging indent (argv message)", () => {
     stageFile("d.txt", "four\n");
     setEditorMode("capture");
-    const longBullet = "- " + "word ".repeat(24);
+    const longBullet = "- " + "word ".repeat(19);
     runTool([`patch: short subject\n\n${longBullet}`]);
     const captured = readFileSync(join(h.root, "captured-message"), "utf8");
     const wrapped = captured.split("\n").filter((l) => l !== "" && !l.startsWith("#"));
@@ -136,7 +136,7 @@ describe("repo-commit 72-column body wrap", () => {
   it("does NOT rewrite --file content (validated only), still commits it", () => {
     stageFile("f.txt", "six\n");
     const fileMsg = join(h.root, "user-message.txt");
-    const longBullet = "- " + "word ".repeat(24);
+    const longBullet = "- " + "word ".repeat(19);
     writeFileSync(fileMsg, `patch: user authored\n\n${longBullet}\n`);
     setEditorMode("capture");
     const r = runTool(["--file", fileMsg]);

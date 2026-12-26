@@ -138,7 +138,7 @@ describe("repo-commit keeps a typed message when a commit-msg hook rejects it", 
     stageFile("g.txt", "seven\n");
     const before = head();
 
-    const r = runTool(["patch: ordinary message"]);
+    const r = runTool(["patch: ordinary message", "--edit"]);
 
     expect(r.status).not.toBe(0);
     expect(r.out).toContain("after the editor closed");
@@ -158,7 +158,7 @@ describe("repo-commit keeps a typed message when a commit-msg hook rejects it", 
     writeFileSync(hook, "#!/bin/sh\nexit 1\n");
     chmodSync(hook, 0o755);
     try {
-      const r = runTool(["patch: ordinary message"]);
+      const r = runTool(["patch: ordinary message", "--edit"]);
       expect(r.status).not.toBe(0);
       expect(r.out).not.toContain("git kept the text you saved");
     } finally {

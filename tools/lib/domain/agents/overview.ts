@@ -5,9 +5,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { errorMessage } from "../../core/logging.ts";
 import { parsePlan } from "../plan.ts";
 import { adapterFor, type LiveState, type ModelInUse } from "./adapter.ts";
-import type { WorkerRecord } from "./records.ts";
-import { readReport, reportNumbers, type Report } from "./reports.ts";
-import { duration, openReports, workerViews } from "./tool-support.ts";
+import { listAllRecords, type WorkerRecord } from "./records.ts";
+import { readReport, reportNumbers, type Report, type ReportQuestion } from "./reports.ts";
+import { duration, openReports, workerViews, type ResolvedWorker } from "./tool-support.ts";
 import type { WorkerView } from "./wait.ts";
 
 export interface PlanProgress {
@@ -29,7 +29,11 @@ export interface WorkerRow {
   reports_total: number;
   reports_open: number[];
   last_report_state: string;
+  /** The number of that report; 0 when there is none. */
+  last_report: number;
   held_since: string;
+  /** "vscode" when the worker was handed over for VS Code and has not come back. */
+  opened_in: string;
   released: boolean;
   session_id: string;
   name: string;
@@ -38,6 +42,8 @@ export interface WorkerRow {
   /** Model and effort in use; empty when the worker is on the CLI's default and has not answered yet. */
   model: string;
   effort: string;
+  /** The level of work the model was chosen for; empty for none. */
+  level: string;
   /** A model and effort that take effect with the worker's next message; empty for none. */
   next_model: string;
   next_effort: string;
@@ -53,19 +59,18 @@ export interface WorkerRow {
 
 /**
  * The workers that wait for the user, the longest waiting first. One that the user
- * has left or skipped since it began to wait stands behind those that came before
+ * has left since it began to wait stands behind those that came before
  * that moment.
  */
-export function waitingQueue(rows: WorkerRow[], leftAt: (row: WorkerRow) => number): { row: WorkerRow; seen: boolean }[] {
+export function waitingQueue(rows: WorkerRow[], leftAt: (row: WorkerRow) => number): WorkerRow[] {
   return rows
     .filter((r) => r.waiting !== null)
     .map((row) => {
       const since = Date.parse(row.waiting!.since);
-      const left = leftAt(row);
-      return { row, seen: left >= since, at: Math.max(since, left) };
+      return { row, at: Math.max(since, leftAt(row)) };
     })
     .sort((a, b) => a.at - b.at)
-    .map(({ row, seen }) => ({ row, seen }));
+    .map(({ row }) => row);
 }
 
 export function planProgress(content: string): PlanProgress {
@@ -87,12 +92,22 @@ function unanswered(v: WorkerView, open: Report[]): WorkerRow["waiting"] {
   const spoke = v.userMessage ?? 0;
   const asked = open.filter((r) => Date.parse(r.at) >= spoke);
   if (asked.length === 0) return null;
-  const questions = asked.reduce((n, r) => n + r.questions.length, 0);
-  return { since: asked[0]!.at, why: `${asked.at(-1)!.state}${questions === 0 ? "" : `, ${questions} question${questions === 1 ? "" : "s"}`}` };
+  return { since: asked[0]!.at, why: waitsFor(asked.flatMap((r) => r.questions)) };
+}
+
+const WHY_LENGTH = 60;
+
+/** What the user is asked for, in a few words. */
+export function waitsFor(questions: ReportQuestion[]): string {
+  const first = questions[0];
+  if (first === undefined) return "ready for you";
+  const words = { quick: first.text, discuss: `discuss ${first.text}`, approve: `approve ${first.text}`, "approve-agenda": "approve the agenda" }[first.kind];
+  const short = words.length <= WHY_LENGTH ? words : `${words.slice(0, WHY_LENGTH - 1).trimEnd()}…`;
+  return questions.length === 1 ? short : `${short} (+${questions.length - 1} more)`;
 }
 
 /** Everything about the given workers, with one listing per CLI. A damaged report is noted and left out. */
-export function workerRows(agents: string, records: WorkerRecord[], now: number): WorkerRow[] {
+export function workerRows(agents: string, records: WorkerRecord[], now: number, live?: Map<string, ResolvedWorker>): WorkerRow[] {
   const damaged = new Map<string, Map<number, string>>();
   const read = (dir: string, run: string, worker: string, after: number): Report[] =>
     reportNumbers(dir, run, worker)
@@ -106,7 +121,9 @@ export function workerRows(agents: string, records: WorkerRecord[], now: number)
           return [];
         }
       });
-  return workerViews(agents, records, read).map((v) => {
+  // The next worker of a ticket can belong to another run.
+  const others = records.some((r) => r.ended && !r.released) ? listAllRecords(agents).filter((r) => !r.ended) : [];
+  return workerViews(agents, records, read, live).map((v) => {
     const r = v.record;
     const open = openReports(agents, r, read);
     const last = read(agents, r.run, r.worker, v.lastReport - 1)[0]?.state ?? "";
@@ -129,25 +146,28 @@ export function workerRows(agents: string, records: WorkerRecord[], now: number)
       reports_total: reportNumbers(agents, r.run, r.worker).at(-1) ?? 0,
       reports_open: open.map((o) => o.number),
       last_report_state: last,
+      last_report: v.lastReport,
       held_since: r.heldSince,
+      opened_in: r.openedIn,
       released: r.released,
       session_id: r.sessionId,
       name: r.name,
       open: v.open,
       model: used?.model ?? r.model,
       effort: used?.effort || r.effort,
+      level: r.level,
       next_model: r.ended ? "" : r.nextModel,
       next_effort: r.ended ? "" : r.nextEffort,
       last_active: v.lastActivity === null ? "" : new Date(v.lastActivity).toISOString(),
       plan_progress: r.plan !== "" && existsSync(r.plan) ? planProgress(readFileSync(r.plan, "utf8")) : null,
       waiting: waitingForUser(v, open),
       asks_again: v.live.state === "with-user" && r.heldSince === "" && unanswered(v, open) !== null,
-      notes: [...notes(v, open, last, now), ...(damaged.get(`${r.run}/${r.worker}`)?.values() ?? [])],
+      notes: [...notes(v, open, last, now, others), ...(damaged.get(`${r.run}/${r.worker}`)?.values() ?? [])],
     };
   });
 }
 
-function notes(v: WorkerView, open: Report[], last: string, now: number): string[] {
+function notes(v: WorkerView, open: Report[], last: string, now: number, others: WorkerRecord[]): string[] {
   const out: string[] = [];
   const r = v.record;
   if (open.length > 0) out.push(`open report ${open.map((o) => o.number).join(", ")}`);
@@ -155,8 +175,11 @@ function notes(v: WorkerView, open: Report[], last: string, now: number): string
   if (r.heldSince !== "") out.push(`held by the user for ${duration(now - Date.parse(r.heldSince))}`);
   else if (!r.ended && v.live.state === "with-user") out.push("open in a session of the user");
   if (!r.ended && r.nextModel !== "") out.push(`changes to ${r.nextModel}${r.nextEffort === "" ? "" : `, effort ${r.nextEffort}`} with its next message`);
-  if (r.ended) out.push(r.released ? "ticket released" : "ticket still holds its place");
-  else {
+  if (r.ended && !r.released) {
+    const next = others.find((o) => o.ticket === r.ticket);
+    out.push(next === undefined ? "repo kept for this ticket until its PR is open" : `continued by ${next.worker}`);
+  }
+  if (!r.ended) {
     const version = currentVersion(r.cli);
     if (version !== "" && version !== r.cliVersion) out.push(`${r.cli} is now ${version}, started with ${r.cliVersion}`);
   }
@@ -176,50 +199,14 @@ function currentVersion(cli: string): string {
   return versions.get(cli)!;
 }
 
-/** One line per model in use, with the workers on it. Workers that have ended use none. */
+/** One line per model in use and level of work, with the workers on it. Workers that have ended use none. */
 export function modelLines(rows: WorkerRow[]): string[] {
   const users = new Map<string, string[]>();
   const runs = new Set(rows.map((r) => r.run));
   for (const r of rows) {
     if (r.state === "ended") continue;
-    const key = `${r.model === "" ? "(CLI default)" : r.model}${r.effort === "" ? "" : `, effort ${r.effort}`}`;
+    const key = `${r.model === "" ? "(CLI default)" : r.model}${r.effort === "" ? "" : `, effort ${r.effort}`}${r.level === "" ? "" : ` (${r.level})`}`;
     users.set(key, [...(users.get(key) ?? []), runs.size > 1 ? `${r.run}/${r.worker}` : r.worker]);
   }
   return [...users].sort(([a], [b]) => a.localeCompare(b)).map(([model, workers]) => `${model}: ${workers.join(", ")}`);
-}
-
-const pendingModel = (r: WorkerRow): string => (r.next_model === "" ? "" : `next: ${r.next_model}`);
-const cut = (line: string, width: number): string => (line.length <= width ? line : `${line.slice(0, Math.max(0, width - 1))}…`);
-
-/** The screen of `agent-list --follow`: who needs the user, who runs, the rest, and the models. */
-export function followScreen(rows: WorkerRow[], size: { columns: number; rows: number }, now: number, footer: string): string {
-  const running = (r: WorkerRow): boolean => r.state === "working" || r.state === "with-user" || r.held_since !== "";
-  const waiting = rows.filter((r) => r.waiting !== null).sort((a, b) => a.waiting!.since.localeCompare(b.waiting!.since));
-  const groups: [string, WorkerRow[]][] = [
-    ["NEEDS YOU", waiting],
-    ["RUNNING", rows.filter((r) => r.waiting === null && running(r))],
-    ["OTHER", rows.filter((r) => r.waiting === null && !running(r))],
-  ];
-  const ago = (iso: string): string => (iso === "" ? "" : `active ${duration(now - Date.parse(iso))} ago`);
-  const id = (r: WorkerRow): string => (new Set(rows.map((x) => x.run)).size > 1 ? `${r.run}/${r.worker}` : r.worker);
-  const width = Math.max(0, ...rows.map((r) => id(r).length));
-  const body: string[] = [];
-  for (const [title, members] of groups) {
-    if (members.length === 0) continue;
-    body.push("", cut(`${title} (${members.length})`, size.columns));
-    for (const r of members) {
-      const p = r.plan_progress;
-      const what = r.waiting === null ? r.state : `${r.waiting.why}, waiting ${duration(now - Date.parse(r.waiting.since))}`;
-      const plan = p === null ? "" : `${p.phase === "" ? "all phases done" : `phase ${p.phase}`}, ${p.done}/${p.total} tasks`;
-      body.push(cut(`  ${[id(r).padEnd(width), r.ticket, what, plan, pendingModel(r), r.state === "ended" ? "" : ago(r.last_active)].filter((x) => x !== "").join("  ")}`, size.columns));
-      // A command that is cut off is useless, so it may take more than one line.
-      if (r.waiting !== null && r.open !== "") for (let i = 0; i < r.open.length; i += Math.max(1, size.columns - 4)) body.push(`    ${r.open.slice(i, i + Math.max(1, size.columns - 4))}`);
-    }
-  }
-  if (rows.length === 0) body.push("", "no workers");
-  const models = modelLines(rows);
-  const end = [...(models.length === 0 ? [] : ["", "MODELS", ...models.map((m) => cut(`  ${m}`, size.columns))]), "", cut(footer, size.columns)];
-  const room = Math.max(1, size.rows - end.length);
-  const shown = body.length <= room ? body : [...body.slice(0, room - 1), cut(`  … ${body.length - room + 1} more lines; make the window taller to see them`, size.columns)];
-  return [...shown, ...end].slice(-size.rows).join("\n");
 }

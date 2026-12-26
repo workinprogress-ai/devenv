@@ -54,7 +54,7 @@ describe("repo-commit --reword", () => {
     seedCommit("feat: second work", "b.txt");
     setMessageEditorMode("save");
     const treeBefore = git("rev-parse", "HEAD^{tree}");
-    const r = runTool(["--reword", "HEAD~1"]);
+    const r = runTool(["--reword", "HEAD~1", "--edit"]);
     expect(r.status).toBe(0);
     expect(r.out).toContain("reworded.");
     expect(r.out).toContain("feat: first work REWORDED");
@@ -75,7 +75,7 @@ describe("repo-commit --reword", () => {
     seedCommit("feat: first work", "a.txt");
     seedCommit("feat: second work", "b.txt");
     setMessageEditorMode("empty");
-    const r = runTool(["--reword", "HEAD~1"]);
+    const r = runTool(["--reword", "HEAD~1", "--edit"]);
     expect(r.status).not.toBe(0);
     expect(r.out).toContain("git reset --keep backup/pre-reword-");
     expect(r.out).not.toContain("reset --hard");
@@ -85,7 +85,7 @@ describe("repo-commit --reword", () => {
     seedCommit("feat: first work", "a.txt");
     seedCommit("feat: second work", "b.txt");
     setMessageEditorMode("save");
-    const r = runTool(["--reword", "HEAD~1"]);
+    const r = runTool(["--reword", "HEAD~1", "--edit"]);
     expect(r.status).toBe(0);
     expect(r.out).toContain("reworded.");
   });
@@ -110,18 +110,18 @@ describe("repo-commit --reword", () => {
     // HEAD on a CLEAN index is a valid reword target (message-only); HEAD
     // with STAGED content refuses — folding it needs --amend.
     setMessageEditorMode("save", "feat: first work HEAD-REWORDED");
-    const rHead = runTool(["--reword", "HEAD"]);
+    const rHead = runTool(["--reword", "HEAD", "--edit"]);
     expect(rHead.status).toBe(0);
     expect(rHead.out).toContain("feat: first work HEAD-REWORDED");
     // HEAD with staged content
     stageFile("staged.txt", "s\n");
-    const rHeadStaged = runTool(["--reword", "HEAD"]);
+    const rHeadStaged = runTool(["--reword", "HEAD", "--edit"]);
     expect(rHeadStaged.status).not.toBe(0);
     expect(rHeadStaged.out).toContain("folding staged content needs --amend");
     git("restore", "--staged", "staged.txt");
     // Root commit (the fixture's very first commit)
     const rootSha = git("rev-list", "--max-parents=0", "HEAD").trim();
-    const rRoot = runTool(["--reword", rootSha]);
+    const rRoot = runTool(["--reword", rootSha, "--edit"]);
     expect(rRoot.status).not.toBe(0);
     expect(rRoot.out).toContain("root commit");
     // Landed: push a mid-stack commit to master, then try to reword it.
@@ -129,7 +129,7 @@ describe("repo-commit --reword", () => {
     git("push", "-q", "origin", "master");
     seedCommit("feat: tip work", "t.txt");
     const backupsBefore = git("branch", "--format=%(refname:short)", "--list", "backup/*");
-    const rLanded = runTool(["--reword", mid]);
+    const rLanded = runTool(["--reword", mid, "--edit"]);
     expect(rLanded.status).not.toBe(0);
     expect(rLanded.out).toContain("fold window is closed");
     // No NEW backup: the refusals above must not mutate anything.

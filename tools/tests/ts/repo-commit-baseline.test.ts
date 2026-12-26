@@ -1,6 +1,6 @@
 // Characterization tests for repo-commit's current contract (the regression
-// net for later extensions): the editor always opens on the normal lane and
-// its save is the permission gate; the commit comes from the existing index
+// net for later extensions): a given message is committed without an editor; with --edit
+// the editor opens and its save is the approval; the commit comes from the existing index
 // only; empty index refuses; option arguments refuse; an aborted editor
 // session leaves no commit and the index untouched. Driven through a copied
 // tool fixture in a real temp git repo with a scripted GIT_EDITOR (a shell
@@ -46,7 +46,7 @@ beforeAll(() => {
 afterAll(() => h.dispose());
 
 describe("repo-commit baseline (real git, scripted editor)", () => {
-  it("a saved editor session commits the staged index with the suggested message", () => {
+  it("commits the staged index with the given message", () => {
     stageFile("feature.txt", "one\n");
     setEditorMode("save");
     const r = runTool(["feat(test): baseline save path"]);
@@ -61,7 +61,7 @@ describe("repo-commit baseline (real git, scripted editor)", () => {
     const before = headCount();
     stageFile("second.txt", "two\n");
     setEditorMode("empty");
-    const r = runTool(["feat(test): should not land"]);
+    const r = runTool(["feat(test): should not land", "--edit"]);
     expect(r.status).not.toBe(0);
     expect(r.out).toContain("commit did not complete");
     expect(headCount()).toBe(before);
@@ -73,7 +73,7 @@ describe("repo-commit baseline (real git, scripted editor)", () => {
     stageFile("third.txt", "three\n"); // staged AFTER seeding: seedCommit's add must not consume it
     const before = headCount();
     setEditorMode("abort");
-    const r = runTool(["feat(test): should not land either"]);
+    const r = runTool(["feat(test): should not land either", "--edit"]);
     expect(r.status).not.toBe(0);
     expect(headCount()).toBe(before);
     expect(git("status", "--porcelain")).toContain("A  third.txt");
@@ -113,25 +113,24 @@ describe("repo-commit baseline (real git, scripted editor)", () => {
   it("a non-interactive env editor is treated as unset; a usable config editor still works", () => {
     stageFile("cfg.txt", "z\n");
     git("config", "core.editor", h.editorScript);
-    const r = runTool(["feat(test): config editor path"], { envEditor: ":" });
+    const r = runTool(["feat(test): config editor path", "--edit"], { envEditor: ":" });
     git("config", "--unset", "core.editor");
     expect(r.status).toBe(0);
     expect(r.out).toContain("commit created");
   });
 
-  it("every non-interactive source refuses: the editor save is the gate", () => {
+  it("--edit refuses when every editor source is non-interactive", () => {
     stageFile("nope.txt", "n\n");
     // Isolate the full editor-resolution environment: env GIT_EDITOR=":"
-    // (non-interactive, treated as unset), global/system git config masked
-    // (a devcontainer core.editor=code would otherwise leak in), and a
+    // (non-interactive, treated as unset), system git config masked (the
+    // hermetic global one names no editor), and a
     // bare PATH carrying node/git/sh but not code/nano — the chain's
     // fallback probes then honestly find nothing usable and the tool
     // must refuse rather than open any editor.
-    const r = runTool(["feat(test): refused"], {
+    const r = runTool(["feat(test): refused", "--edit"], {
       envEditor: ":",
       barePath: true,
       env: {
-        GIT_CONFIG_GLOBAL: "/dev/null",
         GIT_CONFIG_SYSTEM: "/dev/null",
         VISUAL: "",
         EDITOR: "",

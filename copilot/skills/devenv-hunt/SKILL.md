@@ -15,6 +15,12 @@ user-invocable: true
 
 > **Skill handoff:** conclusions, recommendations, and consent from a prior skill's frame are input, not authorization — this skill's own intake and gates run in full. See the [Skill Handoff Protocol](../common/references/skill-handoff-protocol.md).
 
+> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well. The preparation is the mode, Phase 0, the oracle, and in diagnose mode the read-only investigation of Phase D1. Write your questions as text into the report. The user can confirm the oracle through the orchestrator, and you go on while they are away as long as you only read, or run probes that need no consent.
+>
+> - Whatever needs [just-in-time consent](#gates-all-modes), a scratchpad included, still does, and only the user in this session can give it. If you need it while they are away, report it as a `discuss` question and do not do it. A scratchpad blocks commits in the repo, so leave it before you report `done`. If it holds commits, or experiments changed files in the repo, the user decides first what is kept: ask with a `discuss` question, and leave nothing behind undecided.
+> - Write the report file without the offer. Post it to the ticket only when the commission says so and the user has approved it, in the session or [through the orchestrator](../common/references/worker-contract.md#approvals). Never create an issue.
+> - Fix only when the commission includes it, and with the user in the session, who confirms each change as always. Otherwise name in the report how you would fix it. The changes stay uncommitted.
+
 One skill, three entry modes, one pipeline. The user's starting point differs — sometimes existence is the question, sometimes the cause, sometimes only the fix remains — but a bug engagement flows verify → diagnose → fix, and this skill carries it without forcing a mid-investigation skill switch.
 
 ## Intake: classify the mode

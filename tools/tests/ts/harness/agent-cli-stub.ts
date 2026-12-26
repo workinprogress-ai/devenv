@@ -36,6 +36,8 @@ export interface ClaudeStub {
   patch(sessionId: string, change: (s: StubSession) => void): void;
   /** Add a session the stub did not start itself, such as the user's own open window. */
   add(session: StubSession): void;
+  /** Take the sessions of a kind off the list, such as the window that the user has closed. */
+  remove(kind: StubSession["kind"]): void;
   calls(): StubCall[];
   /** Make the next start fail the way an untrusted folder does. */
   setUntrusted(on: boolean): void;
@@ -175,7 +177,7 @@ export function installClaudeStub(dir: string): ClaudeStub {
   write({ counter: 0, untrusted: false, sessions: [] });
   writeFileSync(join(binDir, "claude"), SCRIPT, { mode: 0o755 });
   // Never the real command: it would open windows on the developer's screen.
-  writeFileSync(join(binDir, "code"), '#!/bin/sh\n[ -e "$0.missing" ] && exit 127\necho "$@" >> "$0.calls"\n', { mode: 0o755 });
+  writeFileSync(join(binDir, "code"), '#!/bin/sh\necho "$@" >> "$0.calls"\n', { mode: 0o755 });
   return {
     binDir,
     sessions: () => read().sessions,
@@ -190,6 +192,10 @@ export function installClaudeStub(dir: string): ClaudeStub {
       const s = read();
       s.sessions.push(session);
       write(s);
+    },
+    remove(kind) {
+      const s = read();
+      write({ ...s, sessions: s.sessions.filter((x) => x.kind !== kind) });
     },
     calls: () => (existsSync(callsFile) ? readFileSync(callsFile, "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as StubCall) : []),
     setUntrusted(on) {

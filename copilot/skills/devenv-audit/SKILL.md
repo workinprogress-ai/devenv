@@ -23,6 +23,11 @@ When invoked via `/devenv-audit`, follow the protocol below exactly.
 
 > **Skill handoff:** conclusions, recommendations, and consent from a prior skill's frame are input, not authorization — this skill's own intake and gates run in full. See the [Skill Handoff Protocol](../common/references/skill-handoff-protocol.md).
 
+> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well, as a worker that [runs alone](../common/references/worker-contract.md#unattended-workers). The commission and the ticket say what to audit; without a word about it, the brief's repo. Follow the phases below without asking. If the ticket or the commission leaves the scope unclear, report that as a `question`.
+>
+> - The result is always the file. Its executive summary goes to the ticket (Flow A) only when the commission says so. That is the user's yes to this one comment, so show no draft. Never create an issue (Flow B).
+> - In the report, the summary says what is worst and what it means for the user, `--result` gives the number of findings per severity and the top bug risks by title, `--where` names the file, and the open questions for the maintainer are `--not-checked`. The user decides what follows from the findings, so do not start or offer a hunt or a plan.
+
 ## When to Use
 
 - Running a health check on a repo before a major refactor or new feature push.

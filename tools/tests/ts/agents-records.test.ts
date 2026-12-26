@@ -182,7 +182,7 @@ describe("worker records", () => {
   });
 });
 
-const input = (over: Partial<ReportInput> = {}): ReportInput => ({ state: "handback", questions: [], decisions: [], result: "", where: [], notChecked: [], notes: [], ...over });
+const input = (over: Partial<ReportInput> = {}): ReportInput => ({ state: "handback", summary: "It went well.", questions: [], decisions: [], result: "", where: [], notChecked: [], notes: [], ...over });
 
 describe("worker reports", () => {
   it("reads question kinds and rejects anything else", () => {
@@ -208,13 +208,15 @@ describe("worker reports", () => {
     expect(validateReport(input({ state: "done" }))).toHaveLength(1);
     expect(validateReport(input({ state: "done", result: "x", questions: [{ kind: "quick", text: "q" }] }))).toHaveLength(1);
     expect(validateReport(input({ state: "done", result: "x" }))).toEqual([]);
-    expect(validateReport(input({ state: "user-present" }))).toEqual([]);
+    expect(validateReport(input({ state: "user-present", summary: "" }))).toEqual([]);
+    for (const state of ["question", "handback", "done"] as const) expect(validateReport(input({ state, summary: " ", result: "x" })).join()).toMatch(new RegExp(`"${state}" report needs --summary`));
   });
 
   it("round-trips a full report through its file format", () => {
     const full = {
       ...input({
         state: "question",
+        summary: "The draft stands.\n\n## One choice is open",
         questions: [{ kind: "quick", text: "A or B?" }, { kind: "discuss", text: "the schema" }],
         decisions: ["kept the old name"],
         result: "Draft written.\n\nSecond paragraph.",
@@ -226,8 +228,10 @@ describe("worker reports", () => {
       at: "2026-01-01T00:00:00.000Z",
     };
     expect(parseReport(formatReport(full), 3, "x")).toEqual(full);
-    const bare = { ...input({ state: "user-present" }), worker: "w1", number: 1, at: "2026-01-01T00:00:00.000Z" };
+    const bare = { ...input({ state: "user-present", summary: "" }), worker: "w1", number: 1, at: "2026-01-01T00:00:00.000Z" };
     expect(parseReport(formatReport(bare), 1, "x")).toEqual(bare);
+    // A report from before there were summaries.
+    expect(parseReport(formatReport({ ...full, summary: "" }), 3, "x").summary).toBe("");
   });
 
   it("keeps a result that looks like the format itself", () => {
@@ -263,8 +267,8 @@ describe("personal settings", () => {
 
   it("reads a partial file over the defaults", () => {
     mkdirSync(join(dir, ".runtime", "config"), { recursive: true });
-    writeFileSync(settingsPath(dir), JSON.stringify({ limit: 2, model: "small" }));
-    expect(readAgentSettings(dir)).toEqual({ ...DEFAULT_AGENT_SETTINGS, limit: 2, model: "small" });
+    writeFileSync(settingsPath(dir), JSON.stringify({ limit: 2, levels: { claude: { standard: { model: "small" } } } }));
+    expect(readAgentSettings(dir)).toEqual({ ...DEFAULT_AGENT_SETTINGS, limit: 2, levels: { claude: { standard: { model: "small", effort: "" } } } });
   });
 
   it("names the field in every refusal", () => {
@@ -273,5 +277,9 @@ describe("personal settings", () => {
     for (const cli of ["vim", "copilot"]) expect(() => parseAgentSettings(JSON.stringify({ cli }), "f")).toThrow(/cli/);
     expect(() => parseAgentSettings('{"speed":1}', "f")).toThrow(/speed/);
     expect(() => parseAgentSettings("{", "f")).toThrow(/not valid JSON/);
+    expect(() => parseAgentSettings('{"model":"small"}', "f")).toThrow(/agent-config set claude\.standard\.model=small$/);
+    for (const levels of [[], { vim: {} }, { claude: { huge: {} } }, { claude: { standard: { effort: "low" } } }, { claude: { standard: { model: "" } } }, { claude: { standard: { model: "a", speed: 1 } } }]) {
+      expect(() => parseAgentSettings(JSON.stringify({ levels }), "f"), JSON.stringify(levels)).toThrow(AgentSettingsError);
+    }
   });
 });

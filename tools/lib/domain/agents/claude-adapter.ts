@@ -60,6 +60,8 @@ function run(args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {
   return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
+const vscodeLink = (sessionId: string): string => `vscode://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}`;
+
 const sleep = (ms: number): void => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 };
@@ -81,7 +83,11 @@ export function claudeLiveState(sessions: ClaudeSession[], sessionId: string): L
   if (mine.length === 0) return { state: "missing", detail: "not listed by claude agents", hasProcess: false };
   const background = mine.find((s) => s.kind !== "interactive");
   const hasProcess = typeof background?.pid === "number";
-  if (mine.some((s) => s.kind === "interactive")) return { state: "with-user", detail: "open in an interactive session", hasProcess };
+  const interactive = mine.filter((s) => s.kind === "interactive");
+  if (interactive.length > 0) {
+    const pid = interactive.find((s) => typeof s.pid === "number")?.pid;
+    return { state: "with-user", detail: "open in an interactive session", hasProcess, ...(typeof pid === "number" ? { userPid: pid } : {}), ...(mine.some((s) => s.status === "busy") ? { inTurn: true as const } : {}) };
+  }
   const s = background!;
   const words = [s.status, s.state, s.waitingFor].filter((w) => w !== undefined && w !== "").join(", ");
   if (s.status === "busy") return { state: "working", detail: words, hasProcess };
@@ -103,8 +109,13 @@ export function attachReference(cmdline: string[]): string | null {
   return at !== -1 && cmdline[at + 1] === "attach" ? (cmdline[at + 2] ?? null) : null;
 }
 
-/** The references of all running `claude attach` calls that use this configuration folder. */
-function attachReferences(): string[] {
+export interface Attached {
+  reference: string;
+  pid: number;
+}
+
+/** All running `claude attach` calls that use this configuration folder. */
+function attachedNow(): Attached[] {
   if (!existsSync("/proc")) return [];
   const read = (pid: string, file: string): string[] | null => {
     try {
@@ -121,17 +132,17 @@ function attachReferences(): string[] {
     const env = read(pid, "environ");
     // An environment that cannot be read counts as this one: better to hold a message back than to disturb the user.
     if (env !== null && (env.find((e) => e.startsWith("CLAUDE_CONFIG_DIR=")) ?? "CLAUDE_CONFIG_DIR=") !== config) return [];
-    return [reference];
+    return [{ reference, pid: Number(pid) }];
   });
 }
 
 /** Like claudeLiveState, with the sessions that the user has attached to. A reference is an ID, the start of one, or a part of the name. */
-export function withAttached(sessions: ClaudeSession[], references: string[], sessionId: string): LiveWorker {
+export function withAttached(sessions: ClaudeSession[], attached: Attached[], sessionId: string): LiveWorker {
   const live = claudeLiveState(sessions, sessionId);
   if (live.state === "missing" || live.state === "with-user") return live;
   const mine = sessions.filter((s) => s.sessionId === sessionId);
-  const attached = references.some((ref) => sessionId.startsWith(ref) || mine.some((s) => s.id === ref || (s.name ?? "").includes(ref)));
-  return attached ? { ...live, state: "with-user", detail: `open in a terminal of the user (${live.detail})` } : live;
+  const own = attached.find(({ reference: ref }) => sessionId.startsWith(ref) || mine.some((s) => s.id === ref || (s.name ?? "").includes(ref)));
+  return own === undefined ? live : { ...live, state: "with-user", detail: `open in a terminal of the user (${live.detail})`, userPid: own.pid, inTerminal: true, ...(live.state === "working" ? { inTurn: true as const } : {}) };
 }
 
 /** "backgrounded · <id> · <name>" and, when the CLI started a copy, the note that says so. */
@@ -282,7 +293,7 @@ function trustFolders(folders: string[]): void {
 
 interface ClaudeSnapshot {
   sessions: ClaudeSession[];
-  attached: string[];
+  attached: Attached[];
 }
 
 export function claudeAdapter(): AgentAdapter {
@@ -393,7 +404,7 @@ export function claudeAdapter(): AgentAdapter {
     forget: (sessionId: string): void => void run(["rm", sessionId]),
 
     snapshot(): ClaudeSnapshot {
-      return { sessions: list(), attached: attachReferences() };
+      return { sessions: list(), attached: attachedNow() };
     },
 
     liveState(snapshot: unknown, sessionId: string): LiveWorker {
@@ -441,9 +452,12 @@ export function claudeAdapter(): AgentAdapter {
     vscodeHint: (worker): string[] => [
       `In that window, open the Claude Code session list and choose "${worker.name}".`,
       // In a window on another folder the extension finds no such session and starts an empty one.
-      `Or, with that window in front, open: vscode://anthropic.claude-code/open?session=${worker.sessionId}`,
-      "Closing the tab ends a turn that is still running.",
+      `Or, with that window in front, open: ${vscodeLink(worker.sessionId)}`,
     ],
+
+    vscodeLink: (sessionId, window) => `${vscodeLink(sessionId)}&windowId=${window}`,
+
+    vscodeLeaveHint: "Closing the tab ends a turn that is still running.",
 
     untrusted: untrustedFolders,
 

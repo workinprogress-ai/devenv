@@ -62,7 +62,7 @@ describe("repo-commit --amend", () => {
     seedCommit("feat: unpushed work", "work.txt"); // HEAD now unpushed
     stageFile("extra.txt", "e\n");
     const before = git("rev-parse", "HEAD").trim();
-    const r = runTool(["--amend"]);
+    const r = runTool(["--amend", "--edit"]);
     expect(r.status).toBe(0);
     expect(r.out).toContain("amended.");
     expect(r.out).toContain("feat: unpushed work"); // message survived
@@ -77,7 +77,7 @@ describe("repo-commit --amend", () => {
     git("push", "-q", "origin", "HEAD:refs/heads/pr-branch"); // on a remote branch, NOT master
     stageFile("extra.txt", "e\n");
     const before = git("rev-parse", "HEAD").trim();
-    const r = runTool(["--amend"]);
+    const r = runTool(["--amend", "--edit"]);
     expect(r.status).toBe(0);
     expect(r.out).toContain("amended.");
     expect(git("rev-parse", "HEAD").trim()).not.toBe(before); // rewritten
@@ -88,7 +88,7 @@ describe("repo-commit --amend", () => {
     // (origin/master) reaches it — the fold window is closed.
     stageFile("late.txt", "l\n");
     const before = git("rev-parse", "HEAD").trim();
-    const r = runTool(["--amend"]);
+    const r = runTool(["--amend", "--edit"]);
     expect(r.status).not.toBe(0);
     expect(r.out).toContain("fold window is closed");
     expect(r.out).toContain("--fix");
@@ -99,7 +99,7 @@ describe("repo-commit --amend", () => {
     seedCommit("feat: tagged side work", "tagged.txt");
     git("tag", "v9-fold-closed");
     stageFile("extra2.txt", "e\n");
-    const r = runTool(["--amend"]);
+    const r = runTool(["--amend", "--edit"]);
     expect(r.status).not.toBe(0);
     expect(r.out).toContain("fold window is closed");
   });
@@ -107,7 +107,7 @@ describe("repo-commit --amend", () => {
   it("amends with a CLEAN index as a message-only rewrite (no content fold)", () => {
     seedCommit("feat: unpushed work", "work2.txt");
     const before = git("rev-parse", "HEAD").trim();
-    const r = runTool(["--amend"]); // nothing staged: message-only; save-mode editor keeps the preload
+    const r = runTool(["--amend", "--edit"]); // nothing staged: message-only; save-mode editor keeps the preload
     expect(r.status).toBe(0);
     expect(r.out).toContain("amended.");
     expect(r.out).toContain("rewrites HEAD's message only"); // the clean-index notice
@@ -118,7 +118,7 @@ describe("repo-commit --amend", () => {
     // A changed message produces a new commit (message-only amend rewrites):
     writeFileSync(join(h.repo, "ed2.sh"), "#!/bin/sh\nprintf 'feat: unpushed work (reworded via clean amend)\\n' > \"$1\"\n");
     chmodSync(join(h.repo, "ed2.sh"), 0o755);
-    const r2 = runRepoCommitTty(["--amend"], { cwd: h.repo, env: { GIT_EDITOR: join(h.repo, "ed2.sh") } });
+    const r2 = runRepoCommitTty(["--amend", "--edit"], { cwd: h.repo, env: { GIT_EDITOR: join(h.repo, "ed2.sh") } });
     expect(r2.status).toBe(0);
     expect(git("rev-parse", "HEAD").trim()).not.toBe(before); // rewritten
     expect(git("log", "-1", "--format=%s")).toContain("(reworded via clean amend)");
@@ -129,7 +129,7 @@ describe("repo-commit --amend", () => {
     stageFile("nope.txt", "n\n");
     const before = git("rev-parse", "HEAD").trim();
     setEditorMode("abort");
-    const r = runTool(["--amend"]);
+    const r = runTool(["--amend", "--edit"]);
     expect(r.status).not.toBe(0);
     expect(git("rev-parse", "HEAD").trim()).toBe(before);
     expect(git("status", "--porcelain")).toContain("A  nope.txt");
@@ -152,7 +152,7 @@ describe("repo-commit --amend", () => {
     stageFile("nope2.txt", "n\n");
     const before = git("rev-parse", "HEAD").trim();
     setEditorMode("empty");
-    const r = runTool(["--amend"]);
+    const r = runTool(["--amend", "--edit"]);
     expect(r.status).not.toBe(0);
     expect(git("rev-parse", "HEAD").trim()).toBe(before);
   });

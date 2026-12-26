@@ -56,7 +56,7 @@ organized by role, never by language.
 
 - `lib/core/` — runtime seams. Imports nothing internal.
 - `lib/ui/` — the only interaction surface (clack-based prompts, progress,
-  panels). Interactive calls must declare a non-TTY fallback; picker flows
+  panels, and `screen.ts` for a view that refreshes while it takes keys). Interactive calls must declare a non-TTY fallback; picker flows
   use clack (fzf is not a dependency of TS tooling). Multi-select rendering
   goes through `lib/ui`'s own frame (on `@clack/core`): the focused row is
   marked with a `❯` cursor column — never by color alone, which dies in
@@ -76,7 +76,11 @@ are rejected in review.
 
 **Dependency allowlist (npm):** the suite runs from the two published UI
 libraries plus their supported core — `@clack/prompts`, `@clack/core` (the
-multi-select frame), `picocolors` — and `zod` for config-model validation.
+multi-select frame), `picocolors` — with `fast-string-width` and
+`fast-wrap-ansi`, and `zod` for config-model validation. The two measure and wrap
+text by the width it has on a terminal, also with emoji, wide characters and
+colors, for the full-screen view in `lib/ui/screen.ts`. Node has nothing for
+that, and `@clack/core` installs both anyway.
 Adding a production dependency is a deliberate act: it ships to every tool
 invocation, so name what it replaces and why the standard library or an
 existing module cannot do the job. Everything else is `node:` builtins and
@@ -98,9 +102,12 @@ workspace modules.
 | `lib/core/args.ts` | option/argument parsing and requirement checks |
 | `lib/core/change-id.ts` | Change-Id trailer generation/parsing + O_EXCL locking |
 | `lib/core/instance-lock.ts` | single-instance pid lock for long-running tools: atomic acquire, owner-only refresh and release, dead-owner reclaim |
+| `lib/core/protected-branch.ts`, `branch-push.ts` | the one definition of a protected branch; pushing the checked-out branch under its own name, never by force |
+| `lib/core/commit-identity.ts` | whose commit it is: the user's global identity against the one git would use, and identities in a range that are nobody's |
 | `lib/core/editor.ts` | editor selection (PREF_EDITOR → FALLBACK_EDITOR → nano) |
 | `lib/core/git.ts` | git plumbing (state, branches, WIP guards, rewrite detection) + `changedFiles` changed-set enumeration (`-z` porcelain, rename pairs split) |
-| `lib/ui/` | prompts, progress, panels (clack + picocolors) |
+| `lib/core/process-start.ts` | a mark for a process that no later process with the same ID shares |
+| `lib/ui/` | prompts, progress, panels (clack + picocolors); `screen.ts`: a full-screen view that refreshes while the user types |
 | `lib/domain/events.ts` | lifecycle event signals (PR + skill events); reads the PR body through the provider facade |
 | `lib/domain/issues/` | issue type/label config model + issue graph |
 | `lib/domain/repos/` | repo-type config model (zod) |
@@ -404,7 +411,7 @@ asks the user's permission first; an empty list is schema-invalid).
 all*, and its optional `route:` names the sanctioned substitute for the
 job — "X is closed, the job is doable via Y"; the routed command may
 itself be restricted (the substitution chain: raw `git` commit forms →
-`route: repo-commit` → `restricted-to: [devenv-commit]`). No route means
+`route: repo-commit` → `restricted-to: [devenv-commit, devenv-open-pr, devenv-delegate]`). No route means
 no agent path exists: hand the job to a human.
 
 This is a **caution vocabulary carrying coarse policy, not a permission

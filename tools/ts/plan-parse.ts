@@ -26,7 +26,9 @@ Parse a Plan-*.md (or Implementation_plan-*.md) deterministically.
 Modes (exactly one per invocation; two is a usage error, exit 2):
     --structure  (default) Phases with tasks and completion state:
                  {phases:[{number,title,start_line,tasks:[{id,text,done}]}],
-                 acs:[{id,text,done}]}
+                 acs:[{id,text,done}], prerequisites:[{text,check,for,met,
+                 ticked,open}]} from the section '## Prerequisites'; one
+                 that is ticked without 'met:' is still open
     --anchors    File paths mentioned in the plan with existence check
                  relative to the plan's directory: {anchors:[{path,exists}]}
     --census     One-line completion summary per phase:
@@ -172,4 +174,4 @@ if (mode === "approval") {
 if (mode === "anchors") emit(planAnchors(file, content));
 if (mode === "summary") emit(planSummary(file, parsed, content));
 if (mode === "census") emit(planCensus(parsed));
-emit(planStructure(parsed));
+emit(planStructure(parsed, content));

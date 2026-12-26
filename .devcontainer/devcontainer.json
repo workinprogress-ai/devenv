@@ -169,6 +169,8 @@
                     "${containerWorkspaceFolder}/.debug/**": true
                 },
                 "chat.tools.terminal.autoApprove": {
+                    "/^agent-config --help$/": true,
+                    "/^agent-control-panel --help$/": true,
                     "/^agent-list --help$/": true,
                     "/^agent-model --help$/": true,
                     "/^agent-next --help$/": true,
@@ -278,6 +280,7 @@
                     "/^lint-scripts --help$/": true,
                     "/^lint-skills --help$/": true,
                     "/^lint-skills(?:\\s(?![\\s\\S]*(?:--reset-always-on))|$)/": true,
+                    "/^markdown-plan-commit-table --help$/": true,
                     "/^markdown-plan-complete-ac --help$/": true,
                     "/^markdown-plan-complete-task --help$/": true,
                     "/^metrics-count-code-lines --help$/": true,
@@ -314,6 +317,7 @@
                     "/^release-list --help$/": true,
                     "/^repo-batch-draft --help$/": true,
                     "/^repo-bisect --help$/": true,
+                    "/^repo-branch --help$/": true,
                     "/^repo-bump-version --help$/": true,
                     "/^repo-cache-deepen --help$/": true,
                     "/^repo-cache-update --help$/": true,

@@ -431,6 +431,16 @@ Summary rules:
 - Do not include narrative comparisons to prior designs in those sections.
 - If a change from an earlier design must be recorded, put it in `## Revision History` only.
 
+### No progress in the document (required)
+
+The document is about decisions: what was unclear and how it was settled, the approach, how the work is divided, and what depends on what. How far a ticket is stands on the ticket, its PR, the release and the run-sheet; in the document it would be wrong as soon as something moves.
+
+- Never write "not started", "in progress", "merged", "released", "closed" or the like for a ticket, a plan or a PR, and no section on the state of releases. A finished ticket stays in the attack plan and the wave table without a mark.
+- `Decisions: open | settled` at the top speaks about the document only. The states of decisions, questions and assumptions stay: confirmed, pending, deferred, open, resolved, verified.
+- **Something that is not released yet** is a dependency, with its ticket: "needs chassis 14.0.0 (#81)". A fact about a version that a decision rests on stands with that decision or in the assumptions, with the version it was checked against.
+- **An existing document with such statuses:** remove them when you change it, and keep a decision or fact that is mixed in with one.
+- Send someone who wants progress to `/devenv-board`.
+
 ## Escalation compatibility
 
 This skill is escalation-aware:

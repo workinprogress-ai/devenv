@@ -151,7 +151,7 @@ function body(): void {
     "--worker",
     B,
     "--commission",
-    'This is a check of the worker tools, not real work. Do not read the skill file. Run exactly this with your shell tool and then end your turn: agent-report --state done --result "started alone"',
+    'This is a check of the worker tools, not real work. Do not read the skill file. Run exactly this with your shell tool and then end your turn: agent-report --state done --summary "The check worker has started alone." --result "started alone"',
   ]);
   note(check("agent-start starts a worker that runs alone, next to the first", startB.status === 0, (startB.stdout + startB.stderr).trim().split("\n")[0] ?? ""));
   const sessionA = listRecords(agents, run).find((r) => r.worker === A)?.sessionId ?? "";

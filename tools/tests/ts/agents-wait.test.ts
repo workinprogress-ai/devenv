@@ -7,14 +7,14 @@ import { waitEvents, type WorkerView } from "../../lib/domain/agents/wait.ts";
 
 const NOW = 1_000_000_000;
 const STALL = 20 * 60_000;
-const report = (number: number): Report => ({ worker: "w1", number, at: "t", state: "handback", questions: [], decisions: [], result: "", where: [], notChecked: [], notes: [] });
+const report = (number: number): Report => ({ worker: "w1", number, at: "t", state: "handback", summary: "", questions: [], decisions: [], result: "", where: [], notChecked: [], notes: [] });
 
 function view(state: LiveState, over: Partial<WorkerRecord> = {}, rest: Partial<WorkerView> = {}): WorkerView {
   const record: WorkerRecord = {
     run: "r", worker: "w1", orchestrator: "", ticket: "t#1", skill: "devenv-plan", attended: true, changesCode: false, repo: "/r", cli: "claude", cliVersion: "1",
     model: "", effort: "", sessionId: "s", name: "n", startedAt: "t", ended: false, released: false, handledReports: 0, reportsAtSend: 0, shownReports: 0, shownSilence: "", handledSilence: "", heldSince: "", ...NO_LATER_FIELDS, ...over,
   };
-  return { record, live: { state, detail: "cli words", hasProcess: state !== "stopped" && state !== "missing" }, unhandled: [], lastReport: 0, lastActivity: NOW, userMessage: null, userSpokeLast: false, open: "open w1", ...rest };
+  return { record, live: { state, detail: "cli words", hasProcess: state !== "stopped" && state !== "missing" }, unhandled: [], answers: [], lastReport: 0, lastReportAt: null, asked: false, lastActivity: NOW, userMessage: null, userSpokeLast: false, open: "open w1", ...rest };
 }
 const kinds = (views: WorkerView[], seen: string[] = []): string[] => waitEvents(views, NOW, STALL, new Set(seen)).events.map((e) => e.event);
 
@@ -37,7 +37,7 @@ describe("waitEvents", () => {
   it("returns the unread reports of an ended worker too", () => {
     const v = waitEvents([view("idle", { ended: true }, { unhandled: [report(1)], lastReport: 1 })], NOW, STALL, new Set());
     expect(v.events.map((e) => e.event)).toEqual(["report"]);
-    expect(v).toMatchObject({ pending: 0, shown: [{ worker: "w1", report: 1, silence: "" }] });
+    expect(v).toMatchObject({ pending: 0, shown: [{ worker: "w1", report: 1, silence: "", active: "", answers: 0 }] });
   });
 
   it("keeps waiting for a working worker and for one the user holds", () => {
@@ -50,24 +50,24 @@ describe("waitEvents", () => {
   it("says when the user worked in a session and closed it without a report", () => {
     const held = { heldSince: new Date(NOW - 60 * 60_000).toISOString() };
     const at = (state: LiveState, lastActivity: number): WorkerView => view(state, held, { lastActivity });
-    expect(kinds([at("stopped", NOW - 10 * 60_000)])).toEqual(["user-left"]);
+    expect(kinds([at("stopped", NOW - 10 * 60_000)], ["w1"])).toEqual(["user-left"]);
     expect(kinds([view("missing", held)])).toEqual([]);
     expect(kinds([view("missing", held)], ["w1"])).toEqual(["user-left"]);
     // Still open, only just closed, or never used since the hand-over: keep waiting.
-    expect(kinds([at("with-user", NOW - 10 * 60_000)])).toEqual([]);
-    expect(kinds([at("stopped", NOW - 30_000)])).toEqual([]);
-    expect(kinds([at("stopped", NOW - 60 * 60_000 + 2000)])).toEqual([]);
+    expect(kinds([at("with-user", NOW - 10 * 60_000)], ["w1"])).toEqual([]);
+    expect(kinds([at("stopped", NOW - 30_000)], ["w1"])).toEqual([]);
+    expect(kinds([at("stopped", NOW - 60 * 60_000 + 2000)], ["w1"])).toEqual([]);
   });
 
-  it("says so at once when agent-next saw the user leave", () => {
+  it("says so at the second look when a tool saw the user leave", () => {
     const iso = (ms: number): string => new Date(ms).toISOString();
     const held = { heldSince: iso(NOW - 60_000), leftAt: iso(NOW - 1000) };
-    expect(kinds([view("idle", held)])).toEqual(["user-left"]);
+    expect(kinds([view("idle", held)], ["w1"])).toEqual(["user-left"]);
     // The turn they started goes on, or they came back another way.
-    expect(kinds([view("working", held)])).toEqual([]);
-    expect(kinds([view("idle", held, { userMessage: NOW - 500 })])).toEqual([]);
+    expect(kinds([view("working", held)], ["w1"])).toEqual([]);
+    expect(kinds([view("idle", held, { userMessage: NOW - 500 })], ["w1"])).toEqual([]);
     // They left before they were given the worker again.
-    expect(kinds([view("idle", { ...held, leftAt: iso(NOW - 90_000) })])).toEqual([]);
+    expect(kinds([view("idle", { ...held, leftAt: iso(NOW - 90_000) })], ["w1"])).toEqual([]);
   });
 
   it("wakes for a worker of the user that sits in a dialog or is stuck while nobody has it open", () => {
@@ -88,20 +88,62 @@ describe("waitEvents", () => {
   it("notices a user who left before the worker reported that they came", () => {
     const iso = (ms: number): string => new Date(ms).toISOString();
     const over = { heldSince: iso(NOW - 1000), heldBy: "report", leftAt: iso(NOW - 3000) };
-    expect(kinds([view("idle", over, { userMessage: NOW - 5000 })])).toEqual(["user-left"]);
+    expect(kinds([view("idle", over, { userMessage: NOW - 5000 })], ["w1"])).toEqual(["user-left"]);
     // An older visit says nothing about this one, but silence does.
-    expect(kinds([view("idle", over, { userMessage: NOW - 2000 })])).toEqual([]);
-    expect(kinds([view("idle", { ...over, heldSince: iso(NOW - 200_000) }, { userMessage: NOW - 2000, lastActivity: NOW - 195_000 })])).toEqual(["user-left"]);
+    expect(kinds([view("idle", over, { userMessage: NOW - 2000 })], ["w1"])).toEqual([]);
+    expect(kinds([view("idle", { ...over, heldSince: iso(NOW - 200_000) }, { userMessage: NOW - 2000, lastActivity: NOW - 195_000 })], ["w1"])).toEqual(["user-left"]);
   });
 
   it("notices words of the user that no report has taken up", () => {
     const spoke = (over: Partial<WorkerRecord>, lastActivity: number, state: LiveState = "idle"): WorkerView => view(state, { handledReports: 1, ...over }, { lastReport: 1, lastActivity, userMessage: NOW - 5000, userSpokeLast: true });
-    expect(kinds([spoke({ leftAt: new Date(NOW - 1000).toISOString() }, NOW)])).toEqual(["user-left"]);
-    expect(kinds([spoke({}, NOW)])).toEqual([]);
-    expect(kinds([spoke({}, NOW - 3 * 60_000)])).toEqual(["user-left"]);
-    expect(kinds([spoke({}, NOW - 3 * 60_000, "with-user")])).toEqual([]);
-    // They looked at it and left without a word: its question is still open, and nobody has to be asked.
-    expect(kinds([view("idle", { handledReports: 1, leftAt: new Date(NOW - 1000).toISOString() }, { lastReport: 1 })])).toEqual([]);
+    expect(kinds([spoke({ leftAt: new Date(NOW - 1000).toISOString() }, NOW)], ["w1"])).toEqual(["user-left"]);
+    expect(kinds([spoke({}, NOW)], ["w1"])).toEqual([]);
+    expect(kinds([spoke({}, NOW - 3 * 60_000)], ["w1"])).toEqual(["user-left"]);
+    // A VS Code window can be reloading, which ends the session for a moment.
+    expect(kinds([spoke({ leftAt: new Date(NOW - 1000).toISOString() }, NOW)])).toEqual([]);
+    expect(kinds([spoke({}, NOW - 3 * 60_000, "with-user")], ["w1"])).toEqual([]);
+  });
+
+  it("says once that the user has left a worker whose report still stands", () => {
+    const over = { handledReports: 1, leftAt: new Date(NOW - 1000).toISOString() };
+    const at = (lastReportAt: number, more: Partial<WorkerRecord> = {}): WorkerView => view("idle", { ...over, ...more }, { lastReport: 1, lastReportAt });
+    expect(kinds([at(NOW - 60_000)])).toEqual([]);
+    const [event] = waitEvents([at(NOW - 60_000)], NOW, STALL, new Set(["w1"])).events;
+    expect(event).toMatchObject({ event: "user-left", detail: expect.stringMatching(/its report 1 still says/) as string });
+    // Handled once, also when the log gets a last entry afterwards.
+    const { shown } = waitEvents([at(NOW - 60_000)], NOW, STALL, new Set(["w1"]));
+    expect(kinds([{ ...at(NOW - 60_000, { handledSilence: shown[0]!.silence }), lastActivity: NOW + 1 }], ["w1"])).toEqual([]);
+    // They were gone before it reported, so the report says it all.
+    expect(kinds([at(NOW - 500)], ["w1"])).toEqual([]);
+  });
+
+  it("says once per report that the user goes on with a worker that had asked", () => {
+    const went = (state: LiveState, over: Partial<WorkerRecord> = {}, rest: Partial<WorkerView> = {}): WorkerView => view(state, { handledReports: 1, ...over }, { lastReport: 1, lastReportAt: NOW - 9000, asked: true, userMessage: NOW - 5000, userSpokeLast: true, ...rest });
+    const turn = went("with-user");
+    expect(kinds([{ ...turn, live: { ...turn.live, inTurn: true } }])).toEqual(["user-active"]);
+    const verdict = waitEvents([went("working")], NOW, STALL, new Set());
+    expect(verdict).toMatchObject({ events: [{ event: "user-active", detail: expect.stringMatching(/since report 1/) as string }], shown: [{ active: "1" }] });
+    expect(kinds([went("working", { handledActive: "1" })])).toEqual([]);
+    expect(kinds([went("working", { handledActive: "1" }, { lastReport: 2 })])).toEqual(["user-active"]);
+    // Nothing goes on, it was no question, or the orchestrator started the turn.
+    expect(kinds([turn])).toEqual([]);
+    expect(kinds([went("working", {}, { asked: false })])).toEqual([]);
+    expect(kinds([went("working", {}, { userSpokeLast: false })])).toEqual([]);
+  });
+
+  it("says once that a session the user has open has been quiet for ten minutes", () => {
+    const open = (minutes: number, over: Partial<WorkerView["live"]> = {}, more: Partial<WorkerRecord> = {}, activity = 60): WorkerView => {
+      const v = view("with-user", { userSince: new Date(NOW - minutes * 60_000).toISOString(), ...more }, { lastActivity: NOW - activity * 60_000 });
+      return { ...v, live: { ...v.live, ...over } };
+    };
+    expect(kinds([open(9)])).toEqual([]);
+    expect(kinds([open(11)])).toEqual(["open-quiet"]);
+    expect(kinds([open(11, { inTurn: true })])).toEqual([]);
+    const seen = waitEvents([open(11)], NOW, STALL, new Set()).shown[0]!.silence;
+    expect(kinds([open(11, {}, { handledSilence: seen })])).toEqual([]);
+    // New activity starts the count again.
+    expect(kinds([open(40, {}, { handledSilence: seen }, 5)])).toEqual([]);
+    expect(kinds([open(40, {}, { handledSilence: seen }, 11)])).toEqual(["open-quiet"]);
   });
 
   it("reports a worker that ended its turn without a report, once it owes one, at the second look", () => {

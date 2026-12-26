@@ -22,6 +22,12 @@ export interface LiveWorker {
   detail: string;
   /** A process exists for the session. */
   hasProcess: boolean;
+  /** The process of the session that the user has open, where the CLI or the system shows it. */
+  userPid?: number;
+  /** The user has it open in a terminal; absent when the place is not known. */
+  inTerminal?: true;
+  /** A turn is running in a session that the user has open. */
+  inTurn?: true;
   /** Another agent-* tool is changing the worker at this moment, so nothing can be concluded from how it looks. */
   claimed?: true;
 }
@@ -105,6 +111,10 @@ export interface AgentAdapter {
   openHint(worker: { sessionId: string; name: string; repo: string }, env: Record<string, string>): string[];
   /** The same for a VS Code window that is open on the repo. */
   vscodeHint(worker: { sessionId: string; name: string }): string[];
+  /** The link that opens the session in a tab of the VS Code window with this number. */
+  vscodeLink(sessionId: string, window: number): string;
+  /** How the user leaves a session in VS Code, and what that does. */
+  readonly vscodeLeaveHint: string;
   /** The folders of the list in which the CLI starts no worker, because the user has not trusted them yet. */
   untrusted(folders: string[]): string[];
   /** Record the user's trust for folders, keeping everything else in the CLI's settings. */

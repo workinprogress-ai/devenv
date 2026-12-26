@@ -35,6 +35,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { gitCapture, gitInherit } from "../lib/core/git.ts";
+import { identityProblems } from "../lib/core/commit-identity.ts";
 import { protectedPushTarget, type ProtectedHit } from "../lib/core/protected-branch.ts";
 import { logError } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
@@ -217,6 +218,15 @@ if (currentBranch === "" || git(["rev-parse", "--verify", "--quiet", "HEAD"]).st
   if (hit !== null) {
     console.error(protectedRefusalMessage(currentBranch, hit));
     console.error("Nothing was staged, committed or pushed.");
+    process.exit(EXIT_CONFLICT);
+  }
+}
+
+// The snapshot is the user's commit, under the identity of their global git config.
+{
+  const problems = identityProblems();
+  if (problems.length > 0) {
+    for (const line of ["Error: git-wip commits only under your own identity:", ...problems, "Nothing was staged, committed or pushed."]) console.error(line);
     process.exit(EXIT_CONFLICT);
   }
 }

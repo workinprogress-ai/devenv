@@ -132,6 +132,7 @@ Rules:
 - Place it on the unit's **last** task — the point where the unit is complete and the declared gates are green. A unit that spans a phase boundary closes at its end, wherever that lands.
 - The `.100` phase-gate task may carry one for the phase-closing commit (see [phase-rules.md](./phase-rules.md) for the interaction rules).
 - Individually mergeable is not created by this bullet — it is already the law under rebase merges ([Commit Conventions](../../../../docs/Commit-Conventions.md)). The bullet declares, ahead of time, where the planner judges those mergeable units to sit. Reality may split one declared unit into multiple commits or defer a point; that is a deviation recorded at the handback, not an error.
+- Put the title in backticks and nothing after it but the span: `markdown-plan-commit-table` reads both into the plan's `## Commits` table, where the user checks them. Run it after every change to a bullet.
 - Under `commit-free`, no `commit:` bullets are written; [`/devenv-commit`](../../devenv-commit/SKILL.md) judges granularity from the diff post-hoc, as it always has.
 
 ## Numbering
@@ -161,7 +162,7 @@ If a task can't be expressed as one concise step line, it probably needs to be s
 ## Parallelism
 
 - No explicit "parallel" annotation.
-- Mark blockers as `depends on N.N`.
+- Mark blockers as `depends on N.N`. It names tasks of this plan only; what the plan needs from outside stands in [`## Prerequisites`](./plan-template.md).
 - Anything in the same phase without a `depends on` between them may be done in parallel.
 
 ## Writing additional context

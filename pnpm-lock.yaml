@@ -11,6 +11,12 @@ importers:
       '@clack/core':
         specifier: ^1.5.1
         version: 1.5.1
+      fast-string-width:
+        specifier: ^3.0.2
+        version: 3.0.2
+      fast-wrap-ansi:
+        specifier: ^0.2.2
+        version: 0.2.2
     devDependencies:
       '@clack/prompts':
         specifier: ^1.8.1

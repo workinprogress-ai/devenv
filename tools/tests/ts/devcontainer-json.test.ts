@@ -327,7 +327,7 @@ describe("devcontainer.json", () => {
       expect(c["gh"]?.route).toContain("wrappers");
       expect(c["git"]?.["read-only-forms"]).toContain("log");
       expect(c["git"]?.valueFlags).toContain("-c");
-      expect(c["repo-commit"]?.["restricted-to"]).toEqual(["devenv-commit"]);
+      expect(c["repo-commit"]?.["restricted-to"]).toEqual(["devenv-commit", "devenv-open-pr", "devenv-delegate"]);
       expect(c["curl"]?.egress).toBe(true);
       expect(c["kube-pod-scale"]?.layer).toBe("builtin");
       // Absent fields are absent, not null or empty.

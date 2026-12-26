@@ -17,7 +17,7 @@ function rec(over: Partial<WorkerRecord> = {}): WorkerRecord {
 const req = (over: Partial<LaunchRequest> = {}): LaunchRequest => ({
   run: "run-a", worker: "w2", ticket: "acme/app#2", skill: "devenv-plan", repo: "/repos/app", attended: true, changesCode: false, loweredToDocuments: false, limit: 6, ...over,
 });
-const facts = (over: Partial<LaunchFacts> = {}): LaunchFacts => ({ records: [], callerWorker: "", callerSessionId: "", approval: null, scope: null, uncommitted: [], otherSessions: [], ...over });
+const facts = (over: Partial<LaunchFacts> = {}): LaunchFacts => ({ records: [], callerWorker: "", callerSessionId: "", approval: null, scope: null, prerequisites: [], uncommitted: [], otherSessions: [], ...over });
 
 describe("checkLaunch refusals", () => {
   it("lets a first worker start", () => {
@@ -70,6 +70,17 @@ describe("checkLaunch warnings", () => {
   it("passes on what the approved plan says about the start", () => {
     const v = checkLaunch(req(), facts({ scope: { refusals: ["other repo"], warnings: ["no remote"] } }));
     expect(v).toEqual({ refusals: ["other repo"], warnings: ["no remote"], subjects: ["no remote"] });
+  });
+
+  it("holds a start back for each prerequisite that is open, and says what it is for", () => {
+    const p = (over: object): LaunchFacts["prerequisites"][number] => ({ text: "acme/lib#12 is released", check: "release-list acme/lib", for: "phase 2", met: "", ticked: false, open: true, ...over });
+    const one = checkLaunch(req(), facts({ prerequisites: [p({}), p({ text: "the cluster runs", met: "it answered", ticked: true, open: false })] }));
+    expect(one.refusals).toEqual([]);
+    expect(one.warnings).toEqual(["the plan needs something that is not marked as met: acme/lib#12 is released (for phase 2; check: release-list acme/lib)"]);
+    const ticked = checkLaunch(req(), facts({ prerequisites: [p({ check: "", for: "", ticked: true })] }));
+    expect(ticked.warnings[0]).toMatch(/is released; it is ticked, but does not say how it was checked$/);
+    // Another one that opens later needs a new yes.
+    expect(checkLaunch(req(), facts({ prerequisites: [p({}), p({ text: "access" })] })).subjects).not.toEqual(one.subjects);
   });
 
   it("keeps the subject of a warning when only its details change", () => {

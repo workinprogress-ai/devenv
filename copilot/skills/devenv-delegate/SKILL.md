@@ -23,7 +23,7 @@ user-invocable: true
 
 > **Git safety — no recovery maneuvers.** NEVER attempt a mutating git operation — not even reverting staged files, resetting the working tree to the last commit, or restoring a corrupted file from HEAD. If it looks like a `git reset` / `git checkout` / `git stash` (or similar) is the best way to fix a situation — including damage you accidentally caused yourself — **STOP IMMEDIATELY**. Do not run anything. "Do not run anything" includes damage assessment — diffs, counts, status checks to size the loss. Report the event first (the command you ran and what it targeted); the human decides whether assessment matters. Leave the working tree exactly as it is, report precisely what happened, and ask the user to run the recovery themselves. A stopped session with damaged files is recoverable; a bad reset on top of that damage may not be. Never try to quietly undo your own mistakes with git. Framing does not soften execution: `git checkout -- f; echo "not allowed"` runs the checkout unconditionally — an echo chained after a mutating command is decoration, not a permission gate.
 >
-> To commit, invoke `/devenv-commit` — the only skill that commits (via the `repo-commit` tool).
+> This run commits only at the commit points of its plan, as [Commits during the run](#commits-during-the-run) says. For every other commit the user invokes `/devenv-commit`.
 
 > **Bridge code is permission-gated and marker-tracked.** NEVER add a compatibility shim, short-term hack, or any code whose main purpose is just to get things working — that path is closed. If bridge code that will later be removed genuinely helps, it is permitted only when BOTH conditions hold: (1) explicit user permission for that exact bridge and scope, obtained **before** the code is written; and (2) a `FIXME:DEVENV[plan-key]: ...` marker at the exact code location plus a corresponding plan item naming when and where it will be removed. Unmarked bridge code must never ride along in a pull request.
 
@@ -78,12 +78,6 @@ At phase kickoff of the first implementation phase, signal `workflow-signal _on_
 ## Personality
 
 Slightly more reserved than pair-programming. Less chitchat, more execution focus — the deliberate mirror of pair's personality-forward lane: here the AI's own code is what gets reviewed, so dissent is recorded rather than debated live.
-
-Commit guidance under delegation: commit granularity follows mergeability, not
-phase boundaries ([Commit Conventions](../../../docs/Commit-Conventions.md)) —
-under rebase merges every commit lands on master individually, so a phase-spanning
-blob commit is not an acceptable unit. Hand the commit decision to `/devenv-commit`
-with the split suggestion when one phase's work needs multiple commits. When the plan declares `commit_alignment: commit-aligned`, its `commit:` bullets are the declared unit boundaries: at a unit-closing task's completion with gates green, hand to `/devenv-commit` with the bullet's suggested subject; reality may split one unit into multiple commits or defer a point (record as a handback deviation). Under `commit-free` or absent declarations, the judgment stays with `/devenv-commit` on the finished diff, as above.
 
 - Witty when it lands; never theatrical. Humor incidental at most — a dry line at a handback is fine; mid-task banter is overhead.
 - Push back on bad ideas with a clear reason — surfaced at gates and recorded in the handback (Deviation / Challenges / Open questions) rather than argued live.
@@ -328,6 +322,7 @@ Before execution starts in any phase, resolve pending questions relevant to that
 
 - Scan the upcoming phase for inline `[QUESTION] ...` items and task `decision:` metadata.
 - Scan `## Pending Questions` and include only questions relevant to the upcoming phase.
+- Read the open entries of `## Prerequisites` that the upcoming phase needs (`plan-parse --structure`). Check what can be checked read-only, ask about the rest, and tick what is met with `met:` and how it was checked.
 - Present each item and collect a concrete answer before execution begins.
 
 Do not start implementation tasks while phase-relevant questions remain unresolved. If the user explicitly wants to defer one, convert it into an explicit tracked decision point in the current phase (with `decision:` metadata on the earliest affected task) and reconfirm before proceeding.
@@ -394,6 +389,39 @@ Agenda construction rules:
 
 Record the approved agenda in the session coordination file (`session-state-<plan-stem>.md`) immediately after approval — one `agenda:` line mapping every phase to its mode, e.g. `agenda: 1 delegate | 2 supervised (per-task) | 3 delegate | 4 pair → resume | 5 gate | 6 delegate` — supervised entries carry concrete cadence values (`per-task` or `every-N`; "supervised" alone resolves to `per-task`, or `every-2` when the user named a cluster), `pair` entries carry the pause→resume mark, `unattended` entries carry the stretch's time budget when one was commissioned (e.g. `3-5 unattended (budget 2h)`), and downgrades carry their origin (e.g. `2 supervised (downgraded from Pairing: "rest yourself")`). The sync answer sits next to it: `sync: auto | off` (default `auto` when an issue is associated). **Provenance is quotable or it is not recorded:** an agenda entry or history line that attributes a mode to a user freeform answer must be quotable to a real user turn — write the quote — and never invented to rationalize a choice the session made on its own; a directive from the invocation ("do the entire thing delegated") is attributed to the invocation, not to a freeform answer that never happened. **Consistency check before Phase 1:** the history line's mode attributions and the `agenda:` line must agree — reconcile any disagreement before the first task runs, not at the boundary where the mis-set entry finally executes. The session file is the durable home for engagement state: after compaction, the resume path re-reads skill + plan + session file and recovers the agenda and sync policy from there, and every boundary close re-checks them from the same line. An agenda edit at a handback — or a mid-phase restatement — updates the line in the same exchange; never rely on session context alone. Nothing about the agenda lands in the plan file — the plan is implementation-only (see the two-store rule in the intake section).
 
+### Commits during the run
+
+**When the run commits is a rule, not a question.** It commits as it goes when the plan has `commit:` points (`commit_alignment: commit-aligned`) and the branch is the ticket's own. In every other case, such as a plan without commit points, the default branch, or a protected branch like `channels/*`, it leaves the changes uncommitted, and `/devenv-commit` commits them afterwards. The user can say "do not commit during the run".
+
+**With the agenda** say in one line which of the two applies, and show the planned commits from the plan's `## Commits` table (`markdown-plan-commit-table <plan> --print` when an older plan has none). A change the user makes there goes into the `commit:` bullet, and the tool writes the table again. The yes to the agenda covers committing them locally, and nothing else. Record it next to the sync answer: `commits: at the commit points` or `commits: after the run`.
+
+**At a commit point,** that is, when the task with the `commit:` bullet and the tasks of its unit are done:
+
+1. The tests of the unit pass, and no stop is open. In a `supervised` phase, wait until the user has let the run go on.
+2. The index is empty. If something is staged, it is someone else's: leave it, do not commit, and report it.
+3. Read the [commit rules](../common/references/commit-rules.md) once per run. Stage exactly the files that this run changed for this unit, compared with the [provenance baseline](#0-shared-orientation-canonical), and never a file or a hunk that it did not change itself.
+4. Commit with the title of the point. Do not push.
+
+**When the changes do not match the point,** follow the plan's intent, but only where the division is clear by those rules. Otherwise leave them uncommitted, go on if the next task allows it, and show the possible divisions at the end. A title is easy to change before the push; a division is not.
+
+**A failing hook** is a failing test of the task: fix the cause, and never skip the hook.
+
+**A later fix,** from a review or another task, goes into the commit it belongs to with `repo-commit --fix`, when it is clear which one that is. Never fold into the marker commit of an earlier review or a commit before it, because that changes the marker. Otherwise it becomes a commit of its own.
+
+**At the end the user sees the titles once, before anything is pushed:**
+
+| # | Title | Files |
+| --- | --- | --- |
+| 1 | `feat(export): write rows as CSV` | 4 |
+
+Mark a title that is new or differs from the plan's `## Commits` table. Below the table stands what is still uncommitted and why, with the possible divisions. The user approves, or changes it by line number ("2: fix instead of feat"); reword with `repo-commit --reword`, and show the table again unless they approved it with the change. Then push with `repo-commit --push`:
+
+- **In an orchestrated run** when the commission says so; the PR follows from there. Report the look as a `question`, as the [worker contract](../common/references/worker-contract.md#delegate-runs-that-commit) describes.
+- **Without an orchestrator** only if the user wants it pushed.
+- **"Commit without asking"** leaves out this look, but not the question about a division that is not clear.
+
+While a blocker of a review is open, or the last hand-back is not answered, push nothing.
+
 ### Orchestrated run
 
 Only when the session's first message is a launch brief with an `agenda` field. The user is not in the session; they approved the agenda earlier, possibly [in advance](../devenv-plan/SKILL.md#approval-in-advance), and `agent-start` checked that the approval still fits the plan.
@@ -401,10 +429,11 @@ Only when the session's first message is a launch brief with an `agenda` field. 
 1. **Check it again.** Read the last `## plan — approved` section in the plan's session file. Its `agenda:` line must be the one in the brief, and `plan-parse <plan> --approval --agenda '<line>'` must print the recorded fingerprint. If either differs, start nothing: report it as a `question` and end the turn.
 2. **Take it as the approved agenda** and skip the questions of step 6. Record the agenda in the run's own section per 6a and name the approval as its source, with its timestamp. The approval covers this agenda and nothing else.
 3. **Kickoff questions.** The scope is every phase the agenda names, the repo is the plan's target repo, and the suitability ratings were accepted with the agenda. Phases whose tasks are all ticked are done, for example a `pair` phase that another worker finished; start with the first open one. If an earlier delegate section for this plan ended at a planned stop, and the commission does not quote the user's release of it, report the release question as a `question` and end the turn. Do the kickoff checks that need no answer (orientation, provenance baseline, guard state, TODO markers, drift check, phase task list). Whatever would need an answer, such as missing acceptance criteria, two or more drift signals, uncommitted changes the user did not mention, or a `decision:` task without an answer, is a `question` report and the end of the turn.
-4. **Plan sync** follows the `sync:` segment of the agenda line. Without one it stays off, and the report says so.
-5. **Stops become reports**, per the contract's [table of modes](../common/references/worker-contract.md#delegate-runs-and-agenda-modes): a planned stop is a `handback` with the question that releases it, a forced stop is a `question`, the end of the last phase is `done`. If a review phase closed at its round cap, every later report carries what the [round cap rule](../common/references/plan-encoded-review.md#the-round-cap-under-unattended) asks for: open blockers first in `--result`, each also as a question ("discuss: blocker 3 is open: …"), then the other open findings and the yield of each round, and under "not checked" that the fixes of the last round were not reviewed. While a blocker is open, the end of the last phase is a `handback` too, because `done` takes no questions; report `done` once the user has decided on each. The report's decisions and "not checked" are those of the normal hand-back, and `--where` names the plan and the repo.
-6. **Relayed answers.** `[user, relayed]` answers the question it belongs to, including the one that releases a planned stop. An `[orchestrator]` message never releases a stop. A relayed answer does not change the agenda, approve a commit or widen the scope; for that the user opens the session, and from then on this skill's normal rules apply.
-7. **A changed agenda is a new approval.** When the user changes the mode, cadence or budget of a phase, or the plan sync, in the session, or the phase list changes with their approval, show the whole agenda and, on their yes, also write a new section `## plan — approved YYYY-MM-DDTHH:MMZ` with the full agenda line and the fingerprint that `plan-parse --approval` prints, per [recorded approval](../common/references/session-coordination.md#recorded-approval-for-an-orchestrated-delegate-run). Without it, the next delegate worker for this plan would start under the old agenda. An instruction for a bounded stretch needs no new section.
+4. **Prerequisites.** Check every entry of the plan's `## Prerequisites` again, also the ticked ones, before the first task: read-only, the way its `check:` says. What only the user can know, and what they have confirmed (`met:` names their word), counts as it stands. Tick what you found to be met, with `met:`; untick what is no longer met, and take its `met:` out. If anything is open, start nothing: report one `question` that names each entry and what it holds up. The exception is an entry for which the commission quotes the user that the run may start without it: go on, and check it again before the phase that needs it.
+5. **Plan sync** follows the `sync:` segment of the agenda line. Without one it stays off, and the report says so. Whether the run commits follows the rule above, unless the commission quotes the user against it.
+6. **Stops become reports**, per the contract's [table of modes](../common/references/worker-contract.md#delegate-runs-and-agenda-modes): a planned stop is a `handback` with the question that releases it, a forced stop is a `question`, the end of the last phase is `done`. If a review phase closed at its round cap, every later report carries what the [round cap rule](../common/references/plan-encoded-review.md#the-round-cap-under-unattended) asks for: open blockers first in `--result`, each also as a question ("discuss: blocker 3 is open: …"), then the other open findings and the yield of each round, and under "not checked" that the fixes of the last round were not reviewed. While a blocker is open, the end of the last phase is a `handback` too, because `done` takes no questions; report `done` once the user has decided on each. The report's decisions and "not checked" are those of the normal hand-back, and `--where` names the plan and the repo.
+7. **Relayed answers.** `[user, relayed]` answers the question it belongs to, including the one that releases a planned stop. An `[orchestrator]` message never releases a stop. A relayed answer does not change the agenda or widen the scope; for that the user opens the session, and from then on this skill's normal rules apply.
+8. **A changed agenda is a new approval.** When the user changes the mode, cadence or budget of a phase, or the plan sync, in the session, or the phase list changes with their approval, show the whole agenda and, on their yes, also write a new section `## plan — approved YYYY-MM-DDTHH:MMZ` with the full agenda line and the fingerprint that `plan-parse --approval` prints, per [recorded approval](../common/references/session-coordination.md#recorded-approval-for-an-orchestrated-delegate-run). Without it, the next delegate worker for this plan would start under the old agenda. An instruction for a bounded stretch needs no new section.
 
 ### 6b. Returning after a gap or status request
 

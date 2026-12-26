@@ -11,7 +11,7 @@
 // where a check mirrors a bash `die` path, where the failing reason is
 // returned for the caller to render.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { SPAWN_MAX_BUFFER, assertSpawnCompleted } from "./spawn.ts";
@@ -122,6 +122,17 @@ export function getDefaultBranch(repo?: string): string | null {
   return out.trim().replace("refs/remotes/origin/", "") || null;
 }
 
+/** The remote's default branch as a remote-tracking ref (origin/main), or null
+ * when it cannot be determined. */
+export function defaultRemoteRef(repo: string | null): string | null {
+  const head = getDefaultBranch(repo ?? undefined);
+  if (head !== null) return `origin/${head}`;
+  for (const candidate of ["origin/main", "origin/master"]) {
+    if (git(repo, ["rev-parse", "--verify", "--quiet", `${candidate}^{commit}`]).status === 0) return candidate;
+  }
+  return null;
+}
+
 export function branchExistsLocal(repo: string, branch: string): boolean {
   return git(repo, ["show-ref", "--verify", `refs/heads/${branch}`]).status === 0;
 }
@@ -172,6 +183,58 @@ export function deleteBranch(
   const local = deleteLocalBranch(repo, branch, force);
   const remoteOk = git(repo, ["push", remote, "--delete", branch]).status === 0;
   return { local, remote: remoteOk };
+}
+
+export type LandedState =
+  | { landed: "ancestor" | "patch" }
+  /** The commits that are not provably there, as "<hash> <subject>". */
+  | { landed: false; missing: string[] };
+
+/**
+ * Whether the work of BRANCH is on BASE: its tip is an ancestor of it, or
+ * (a rebase merge rewrites hashes) every commit is patch-equivalent to one
+ * there. `git cherry` leaves merge commits out, so a merge that holds changes
+ * of its own, such as a resolved conflict, counts as missing. Anything git
+ * cannot answer counts as missing too.
+ */
+export function branchLanded(repo: string | null, branch: string, base: string): LandedState {
+  if (git(repo, ["merge-base", "--is-ancestor", branch, base]).status === 0) return { landed: "ancestor" };
+  const cherry = git(repo, ["cherry", "-v", base, branch]);
+  const merges = git(repo, ["log", "--merges", "--format=%h %s", `${base}..${branch}`]);
+  if (cherry.status !== 0 || merges.status !== 0) return { landed: false, missing: [`${branch} (git could not compare it with ${base})`] };
+  const missing = cherry.out
+    .split("\n")
+    .filter((l) => l.startsWith("+ "))
+    .map((l) => l.slice(2).replace(/^([0-9a-f]{9})[0-9a-f]*/, "$1"));
+  for (const merge of merges.out.split("\n").filter((l) => l !== "")) {
+    const own = git(repo, ["show", "--format=", "--remerge-diff", merge.split(" ")[0]!]);
+    if (own.status !== 0 || own.out.trim() !== "") missing.push(merge);
+  }
+  return missing.length === 0 ? { landed: "patch" } : { landed: false, missing };
+}
+
+/** Fetch origin and drop remote-tracking refs of branches that are gone there. Never asks for a password. Resolves to the reason when it fails. */
+export function fetchOrigin(repo: string, timeoutMs = 120_000): Promise<string | null> {
+  return new Promise((done) => {
+    let err = "";
+    const child = spawn("git", ["-C", repo, "fetch", "--prune", "--quiet", "origin"], {
+      stdio: ["ignore", "ignore", "pipe"],
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      timeout: timeoutMs,
+    });
+    child.stderr.on("data", (d: Buffer) => {
+      err += d.toString();
+    });
+    child.on("error", (e) => done(e.message));
+    child.on("close", (code, signal) => done(code === 0 ? null : err.trim().split("\n")[0] || (signal !== null ? "it took too long" : `git fetch ended with ${code}`)));
+  });
+}
+
+/** The unfinished operation in a repo (rebase, merge, …), or null. */
+export function operationInProgress(repo: string): string | null {
+  const dir = git(repo, ["rev-parse", "--absolute-git-dir"]).out.trim();
+  const marks: [string, string][] = [["rebase-merge", "rebase"], ["rebase-apply", "rebase"], ["MERGE_HEAD", "merge"], ["CHERRY_PICK_HEAD", "cherry-pick"], ["REVERT_HEAD", "revert"], ["BISECT_LOG", "bisect"]];
+  return marks.find(([file]) => existsSync(join(dir, file)))?.[1] ?? null;
 }
 
 // ---------------------------------------------------------------------------

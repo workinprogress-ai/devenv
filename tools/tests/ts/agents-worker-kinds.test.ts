@@ -52,6 +52,11 @@ describe("parseWorkerKinds", () => {
     expect(t.kinds.has("devenv-plan")).toBe(false);
   });
 
+  it("reports a skill without a result", () => {
+    const t = parseWorkerKinds("## Worker kinds\n| `/devenv-plan` | attended | documents | yes |  |\n");
+    expect(t.errors).toEqual(["devenv-plan: the result and where it goes are missing"]);
+  });
+
   it("reports a short row and a duplicate", () => {
     const t = parseWorkerKinds(
       "## Worker kinds\n| `/devenv-plan` | attended | documents |\n| `/devenv-pair` | attended | code | yes | a |\n| `/devenv-pair` | attended | code | yes | b |\n",
@@ -80,8 +85,13 @@ describe("the committed registry", () => {
     const t = parseWorkerKinds(text);
     expect(t.found).toBe(true);
     expect(t.errors).toEqual([]);
-    expect(workerKindFor(t, "delegate")).toMatchObject({ attended: false, changesCode: true });
+    for (const s of ["delegate", "commit", "open-pr"]) expect(workerKindFor(t, s)).toMatchObject({ attended: false, changesCode: true });
     for (const s of ["groom", "plan"]) expect(workerKindFor(t, s)).toMatchObject({ attended: true, changesCode: false });
-    for (const s of ["pair", "commit", "open-pr"]) expect(workerKindFor(t, s)).toMatchObject({ attended: true, changesCode: true });
+    expect(workerKindFor(t, "pair")).toMatchObject({ attended: true, changesCode: true });
+    for (const s of ["review", "audit"]) expect(workerKindFor(t, s)).toMatchObject({ attended: false, changesCode: false });
+    // Blueprints and specifications are files tracked in a repo.
+    for (const s of ["create-blueprint", "refine-blueprint", "write-specifications", "refine-specifications"]) expect(workerKindFor(t, s)).toMatchObject({ attended: true, changesCode: true });
+    // What is not meant for bulk work never runs without the user.
+    for (const [name, kind] of t.kinds) if (!kind.bulk) expect(kind.attended, name).toBe(true);
   });
 });

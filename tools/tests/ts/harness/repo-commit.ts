@@ -98,14 +98,10 @@ export function createRepoCommitHarness(options: HarnessOptions = {}): Harness {
     // pushed/unpushed HEAD are both constructible.
     repo = join(root, "work");
     spawnSync("git", ["clone", "-q", remote!, repo], { encoding: "utf8" });
-    gitr(repo, ["config", "user.email", "t@example.com"]);
-    gitr(repo, ["config", "user.name", "T"]);
   } else {
     repo = join(root, "repo");
     mkdirSync(repo, { recursive: true });
     spawnSync("git", ["-C", repo, "init", "-q", "-b", options.branch ?? "master"], { encoding: "utf8" });
-    gitr(repo, ["config", "user.email", "t@example.com"]);
-    gitr(repo, ["config", "user.name", "T"]);
   }
 
   if (options.commitlint) {
@@ -199,6 +195,8 @@ function runToolEnv(h: Harness, opts: RunToolOptions): Record<string, string | u
     ...process.env,
     LC_ALL: "C",
     GIT_EDITOR: h.editorScript,
+    // The identity the tool commits under, also for a test with a HOME of its own.
+    GIT_CONFIG_GLOBAL: join(process.env.HOME ?? "", ".gitconfig"),
     VSCODE_IPC_HOOK_CLI: "",
     VISUAL: "",
     EDITOR: "",

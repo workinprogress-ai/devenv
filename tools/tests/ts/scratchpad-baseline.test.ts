@@ -15,10 +15,7 @@ let TMP = "";
 const GIT_ENV = (): Record<string, string> => ({
   ...process.env,
   HOME: join(TMP, "home"),
-  GIT_AUTHOR_NAME: "Test User",
-  GIT_AUTHOR_EMAIL: "test@example.test",
-  GIT_COMMITTER_NAME: "Test User",
-  GIT_COMMITTER_EMAIL: "test@example.test",
+  GIT_CONFIG_GLOBAL: join(process.env.HOME ?? "", ".gitconfig"),
 });
 
 beforeEach(() => {
@@ -30,8 +27,6 @@ beforeEach(() => {
 function createMockGitRepo(repoPath: string): void {
   mkdirSync(repoPath, { recursive: true });
   spawnSync("git", ["init", "-q"], { cwd: repoPath, env: GIT_ENV() });
-  spawnSync("git", ["config", "user.email", "test@example.com"], { cwd: repoPath, env: GIT_ENV() });
-  spawnSync("git", ["config", "user.name", "Test User"], { cwd: repoPath, env: GIT_ENV() });
   spawnSync("git", ["remote", "add", "origin", "git@github.com:test-org/dummy.git"], { cwd: repoPath, env: GIT_ENV() });
   writeFileSync(join(repoPath, "README.md"), "");
   spawnSync("git", ["add", "README.md"], { cwd: repoPath, env: GIT_ENV() });
@@ -73,7 +68,7 @@ describe("scripts/scratchpad-baseline", () => {
     expect(r.status).toBe(2);
   });
 
-  it("baseline: repo-commit editor-abort path — emptied message means no commit", () => {
+  it("baseline: repo-commit --edit abort path — emptied message means no commit", () => {
     // Pin an interactive-shaped MOCK editor (a script is honored; bare `true`
     // is treated as unset and falls through — in this dev container the chain
     // can reach `code --wait` and open a real editor tab, so tests must never
@@ -90,7 +85,7 @@ describe("scripts/scratchpad-baseline", () => {
       (spawnSync("git", ["rev-list", "--count", "HEAD"], { cwd: repo, encoding: "utf8", env: GIT_ENV() }).stdout ?? "0").trim(),
       10,
     );
-    const r = spawnSync("node", [toolScript("repo-commit"), "msg"], {
+    const r = spawnSync("node", [toolScript("repo-commit"), "--edit", "msg"], {
       cwd: repo,
       encoding: "utf8",
       env: { ...GIT_ENV(), GIT_EDITOR: mockEditor },

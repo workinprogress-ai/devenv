@@ -13,6 +13,8 @@ user-invocable: true
 
 > **Skill handoff:** conclusions, recommendations, and consent from a prior skill's frame are input, not authorization — this skill's own intake and gates run in full. See the [Skill Handoff Protocol](../common/references/skill-handoff-protocol.md).
 
+> **Orchestrated worker:** only when the first message is a launch brief (`DEVENV WORKER BRIEF v1`), follow the [worker contract](../common/references/worker-contract.md) as well. The preparation is reading the ticket and every document it names, what you understood of the vision, the actors and the scenarios, and the first questions, in a [draft](../common/references/worker-contract.md#documents). The interview starts when the user is in the session, and stays there: do not run it through reports. Approvals of finished parts can also come from the orchestrator when you [ask for them](../common/references/worker-contract.md#approvals). The files are written where [Output File](#output-file) says, and stay uncommitted. Keep the session memory, under the [name with the ticket number](../common/references/worker-contract.md#temporary-notes), so that you can go on after the user has left.
+
 Produce a user-oriented, functional specifications document through a structured interview. The output describes *what* the system does — not how it does it — at a level both humans and AI can use to drive planning and implementation.
 
 ## Personality & audience (this skill's register)

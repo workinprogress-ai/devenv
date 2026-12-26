@@ -502,7 +502,7 @@ describe("org layer (cascade + replacement semantics)", () => {
       tier: "restricted",
       source: "builtin",
       matched: "repo-commit",
-      license: ["devenv-commit"],
+      license: ["devenv-commit", "devenv-open-pr", "devenv-delegate"],
     });
     expect(resolveTier("curl")?.source).toBe("curated");
     expect(resolveTier("docker-restart")?.source).toBe("builtin");

@@ -125,6 +125,10 @@ apply guardrails before finalizing:
   one ticket through several skills in background sessions →
   `/devenv-orchestrate` (a preview; say so). One ticket or one plan → the
   skill for that work.
+- **A large goal without tickets** — "how do I run an audit of all our repos
+  and fix what it finds?" → `/devenv-orchestrate` for advice on the steps; it
+  starts nothing. Which single skill fits is answered here, and what the
+  tickets are is worked out in `/devenv-groom`.
 - **Escalation mid-execution** — small local plan adjustment → stay in the
   execution skill; broader plan surgery → `/devenv-refine-plan`; one large
   blocker → `/devenv-design`; accumulated architecture issues →
@@ -208,7 +212,7 @@ Exits for the lanes help trips on most. The [skills registry](./skills-registry.
 | Behavior of project code, codebase walk-throughs | `/devenv-chat` |
 | Planning a story or task | `/devenv-plan` |
 | Implementing a plan together, or as a commissioned unattended run | `/devenv-pair`, `/devenv-delegate` |
-| Running several tickets in parallel sessions | `/devenv-orchestrate` |
+| Running several tickets in parallel sessions, or advice on how to run a large piece of work | `/devenv-orchestrate` |
 | Reviewing a diff or PR | `/devenv-review` |
 | Responding to PR feedback | `/devenv-address-pr-comments` |
 | Committing, opening a PR | `/devenv-commit`, `/devenv-open-pr` |

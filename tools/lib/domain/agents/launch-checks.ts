@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ApprovalCheck } from "./approval.ts";
+import type { Prerequisite } from "../plan.ts";
 import type { WorkerRecord } from "./records.ts";
 
 export interface LaunchRequest {
@@ -37,6 +38,8 @@ export interface LaunchFacts {
   approval: ApprovalCheck | null;
   /** What the approved plan says about this start; null when the skill is not delegate. */
   scope: { refusals: string[]; warnings: string[] } | null;
+  /** What the plan of a delegate run needs from outside; empty for any other skill. */
+  prerequisites: Prerequisite[];
   /** Paths with uncommitted changes in the repo, or why they could not be listed. */
   uncommitted: string[] | { problem: string };
   /** Sessions that the repo's session files name as active. */
@@ -85,6 +88,11 @@ export function checkLaunch(req: LaunchRequest, facts: LaunchFacts): LaunchVerdi
     for (const w of facts.scope.warnings) warn(w, w);
   }
 
+  for (const p of facts.prerequisites.filter((e) => e.open)) {
+    const where = [p.for === "" ? "" : `for ${p.for}`, p.check === "" ? "" : `check: ${p.check}`].filter((w) => w !== "").join("; ");
+    warn(`open prerequisite: ${p.text}`, `the plan needs something that is not marked as met: ${p.text}${where === "" ? "" : ` (${where})`}${p.ticked ? "; it is ticked, but does not say how it was checked" : ""}`);
+  }
+
   const sameTicketActive = records.find((r) => r.ticket === req.ticket && !r.ended);
   if (sameTicketActive) {
     refusals.push(`ticket ${req.ticket} already has an active worker ("${sameTicketActive.worker}" in run "${sameTicketActive.run}")`);
@@ -109,7 +117,7 @@ export function checkLaunch(req: LaunchRequest, facts: LaunchFacts): LaunchVerdi
   // already holds a place (its commit worker, say) is never refused for it.
   const open = openTickets(records);
   if (!open.has(req.ticket) && open.size >= req.limit) {
-    refusals.push(`${open.size} tickets are in work and the limit is ${req.limit}; a ticket has to finish first, or the limit has to be raised in .runtime/config/agents.json`);
+    refusals.push(`${open.size} tickets are in work and the limit is ${req.limit}; a ticket has to finish first, or the user raises the limit with: agent-config set limit=N`);
   }
 
   if (!Array.isArray(facts.uncommitted)) {

@@ -80,7 +80,7 @@ Skills for implementing work from a plan.
 | --- | --- | --- | --- |
 | `/devenv-pair` | Collaborative implementation with bounded autonomy span — one task or small chunk per human touchpoint; the engineer stays in control, and the AI keeps the plan aligned to actual work while raised decision gates block all mutating actions until explicitly resolved. High-impact work goes here at any size | "pair program", "let's pair on this", "pair with me", "work on this issue with me", "implement this together", "let's tackle this plan together", "work through this plan", "just do it", plus any build work the user wants to stay close to, task by task | long autonomous runs of mechanical work → `/devenv-delegate` (explicit invocation required; its `unattended` agenda mode commissions the user's absence); pure exploration → `/devenv-research`; "do this for me" with mechanical scope → `/devenv-delegate` (delegate is the commissioned autonomous lane) |
 | `/devenv-delegate` | Commissioned autonomous run for phase-scale mechanical work — entered only by explicit `/devenv-delegate` invocation; assistant-led execution with user review, phase task-list refresh as the execution ledger, and raised decision gates blocking further mutation until explicitly resolved. Per-phase execution agenda (delegate / gate / supervised / pair / unattended — unattended commissions the user as absent for a declared stretch with reversible pre-merge decisions self-made and surfaced for veto at the hand-back). Hand-back review can park for a `/devenv-chat` walk-through whose ledger the run consumes on wake. Accepts ad-hoc task lists (viability audit + materialization into a plan file) and bare issues (issue intake gate materializes a small plan first) — never in-context lists | "delegate this to you", "you take this", "run with this", "implement this plan", "do this for me", "work through this plan", "stop and discuss", "take issue #N", "run it unattended", "I'm stepping away — run phases 2-4" | high-impact phases (public API, data shape, security, novel architecture) → `/devenv-pair`; work without a plan → create one first; granular task-by-task collaboration → `/devenv-pair` |
-| `/devenv-orchestrate` | **Preview.** One session that runs many: checks that a set of tickets is ready, agrees a run-sheet, starts one background worker per ticket up to a limit, relays questions and answers, and starts the next ticket when one finishes. Starts with a preview notice and does nothing before the user's yes; never does a ticket's work, decides for the user, commits or opens a PR | "orchestrate this", "orchestrate these tickets", "groom/plan these tickets in parallel", "run this wave", "start workers for", "resume the run-sheet", "take over the run", "what are my workers doing" | one ticket the user works on directly → that skill; executing one plan → `/devenv-delegate`; splitting work into tickets → `/devenv-groom`; board status → `/devenv-board` |
+| `/devenv-orchestrate` | **Preview.** One session that runs many: checks that a set of tickets is ready, agrees a run-sheet, starts one background worker per ticket, with any skill, up to a limit, relays questions and answers, and starts the next ticket when one finishes. For a large goal without tickets it advises on the steps, and starts nothing. A run starts with a preview notice and does nothing before the user's yes; never does a ticket's work, decides for the user, commits or opens a PR | "orchestrate this", "orchestrate these tickets", "groom/plan these tickets in parallel", "run this wave", "start workers for", "what can be done next", "how should I run this", "resume the run-sheet", "take over the run", "what are my workers doing" | one ticket the user works on directly → that skill; executing one plan → `/devenv-delegate`; splitting work into tickets → `/devenv-groom`; board status → `/devenv-board` |
 
 ---
 
@@ -104,7 +104,7 @@ Skills for reviewing code and addressing feedback.
 | --- | --- | --- | --- |
 | `/devenv-review` | Review assistance for your changes — structured feedback by severity; "review uncommitted"/"review for commit" targets staged + working-tree changes vs HEAD (the natural pre-commit review); `--plan <path>` (or auto-detected) runs plan-encoded review (approved findings fold into the plan's Review phase, cycling to convergence; executors dispatch the subagent brief per the shared protocol instead of switching skills) | "review this PR", "review my changes", "code review", "look over this branch", "review the diff", "review for commit", "review uncommitted", "plan-encoded review" | addressing comments on your own PR → `/devenv-address-pr-comments`; general codebase Q&A; editing a plan outside the fold-in → `/devenv-refine-plan` |
 | `/devenv-address-pr-comments` | Work through PR review comments — grouped by type, split between AI and user, full control over code/replies/resolution; accepts a live PR or a markdown document of captured feedback (e.g. a saved review report) | "address PR comments", "work through the review feedback", "go through the PR comments with me", "respond to reviewer comments", "let's address this PR review together", "fix the nits" | batch fix-all without review (use GitHub PR extension's `address-pr-comments`); opening a PR → `/devenv-open-pr` |
-| `/devenv-commit` | Create a commit through repo-commit — light staged-glance + marker gate, convention-aware message (docs-first repos: bump types per [Commit Conventions]), WIP lane on explicit choice (deep pre-commit review lives in /devenv-review) | "commit this", "let's commit", "craft a commit message", "wip this" (`repo-commit --wip` lane) | running quality gates without committing → checks lane ("run pre-commit checks"); opening a PR → `/devenv-open-pr`; deep review → `/devenv-review` ("review uncommitted") |
+| `/devenv-commit` | Create commits through repo-commit — a look at the changes and the marker gate, the titles shown once for approval, then all commits and the push if asked; WIP lane on explicit choice (deep pre-commit review lives in /devenv-review) | "commit this", "let's commit", "commit and push", "craft a commit message", "wip this" (`repo-commit --wip` lane) | running quality gates without committing → checks lane ("run pre-commit checks"); opening a PR → `/devenv-open-pr`; deep review → `/devenv-review` ("review uncommitted") |
 
 ---
 
@@ -114,7 +114,7 @@ Skills for closing out a session or shipping work.
 
 | Skill | One-line purpose | USE WHEN triggers | NOT FOR |
 | --- | --- | --- | --- |
-| `/devenv-open-pr` | Draft and open a GitHub PR from a finished plan phase | "open a PR", "raise a PR", "create a PR", "open a pull request", "raise a pull request", "create a pull request", "let's open a PR", "ship this phase", "wrap this branch into a PR" | responding to existing PR feedback → `/devenv-address-pr-comments`; ending a session mid-plan → the execution skill's own wrap-up (pair writes the state file) |
+| `/devenv-open-pr` | Push the branch and open a GitHub PR for finished work, with the change documented in its body; shows the draft first only when asked | "open a PR", "raise a PR", "create a PR", "open a pull request", "raise a pull request", "create a pull request", "let's open a PR", "ship this phase", "wrap this branch into a PR" | responding to existing PR feedback → `/devenv-address-pr-comments`; ending a session mid-plan → the execution skill's own wrap-up (pair writes the state file) |
 
 ---
 
@@ -133,40 +133,41 @@ How each skill runs when an orchestrating session starts it as a worker (see the
 
 - **User**: `attended` means the user works in the session; `unattended` means the worker runs alone.
 - **Changes**: `code` means the skill may change files tracked in the repo, so only one such worker runs per repo; `documents` means it writes ticket artifacts and `.local-artifacts/` files only.
-- **Bulk**: `no` marks a skill that is not meant to be commissioned for many tickets; the orchestrator starts it only when the user explicitly chooses it.
+- **Bulk**: `no` marks a skill that is not meant to be commissioned for many tickets; the orchestrator starts it only when the user explicitly chooses it, as an attended worker.
+- **Result and where it goes** is the default when the commission says nothing else. Every skill has one; `lint-skills` fails when it is empty.
 - A skill with modes is listed with the most careful of them. The user can override the kind per ticket on the run-sheet.
 
 | Skill | User | Changes | Bulk | Result and where it goes |
 | --- | --- | --- | --- | --- |
-| `/devenv-address-pr-comments` | attended | code | yes | Changes in the repo, uncommitted, and replies on the PR's review threads |
-| `/devenv-audit` | unattended | documents | yes | `TECH_DEBT_AUDIT.md` in the repo's `.local-artifacts/`; posting to an issue waits for the user |
+| `/devenv-address-pr-comments` | attended | code | yes | Changes in the repo, uncommitted, and replies on the review threads of the PR |
+| `/devenv-audit` | unattended | documents | yes | `TECH_DEBT_AUDIT-<ticket number>.md`, or `TECH_DEBT_AUDIT.md` without an issue, in the repo's `.local-artifacts/`; its summary also on the ticket when the commission says so |
 | `/devenv-board` | attended | documents | no | Answers in chat; board and issue changes only on request |
-| `/devenv-chat` | attended | documents | no | Answers in chat; a tour ledger when a tour runs |
-| `/devenv-commit` | attended | code | yes | A commit in the repo, made by the user at the editor |
-| `/devenv-create-blueprint` | attended | documents | yes | Blueprint in the planning repo |
+| `/devenv-chat` | attended | documents | no | Answers in chat; a tour ledger in `.local-artifacts/` when a tour runs |
+| `/devenv-commit` | unattended | code | yes | Commits in the repo, after the user approved their titles, pushed when the commission says so |
+| `/devenv-create-blueprint` | attended | code | yes | Blueprint in `docs/Architecture/` of the planning repo, uncommitted; in another repo at the place the commission names |
 | `/devenv-create-roadmap` | attended | documents | yes | Roadmap artifact on the parent epic |
-| `/devenv-delegate` | unattended | code | yes | Changes in the repo, uncommitted, and the plan kept current; the approved agenda decides per phase where it stops |
-| `/devenv-design` | attended | documents | yes | Solution proposal on the ticket, when one is asked for |
+| `/devenv-delegate` | unattended | code | yes | Commits at the commit points of the plan on the ticket's branch, otherwise uncommitted changes, and the plan kept current; the approved agenda decides per phase where it stops |
+| `/devenv-design` | attended | documents | yes | The decision and its reasons in the worker's report; a solution proposal in `.local-artifacts/`, or also on the ticket, when the commission says so. Changes to the engineering repo need `--changes code` |
 | `/devenv-document` | attended | code | yes | Documentation files in the repo, uncommitted |
 | `/devenv-groom` | attended | documents | yes | Grooming document on the ticket |
 | `/devenv-help` | attended | documents | no | Answers in chat |
-| `/devenv-hunt` | attended | code | yes | Findings report in `.local-artifacts/`; in fix mode, changes in the repo, uncommitted |
+| `/devenv-hunt` | attended | code | yes | Report with the verdict or the root cause in `.local-artifacts/`, also on the ticket when the commission says so; a fix, uncommitted, only when the commission includes it |
 | `/devenv-load` | attended | documents | no | Context in the session; nothing written |
-| `/devenv-open-pr` | attended | code | yes | A pull request, after the user approved its draft |
+| `/devenv-open-pr` | unattended | code | yes | A pull request; attended when the user wants to see its draft first |
 | `/devenv-operate` | attended | code | no | Changes to live environments under its own rules; run ledger |
 | `/devenv-orchestrate` | attended | code | no | Never runs as a worker: a worker cannot start workers |
 | `/devenv-pair` | attended | code | yes | Changes in the repo, uncommitted, and the plan kept current |
 | `/devenv-plan` | attended | documents | yes | Plan on the ticket; or only the recorded approval of an existing plan's agenda |
-| `/devenv-refine-blueprint` | attended | documents | yes | Revised blueprint in the planning repo |
+| `/devenv-refine-blueprint` | attended | code | yes | The revised blueprint in its file, uncommitted |
 | `/devenv-refine-plan` | attended | documents | yes | Revised plan on the ticket |
 | `/devenv-refine-roadmap` | attended | documents | yes | Revised roadmap artifact on the parent epic |
-| `/devenv-refine-specifications` | attended | documents | yes | Revised specifications document |
-| `/devenv-research` | attended | code | yes | Findings document in `.local-artifacts/`; a throwaway prototype under `tmp/` |
-| `/devenv-review` | unattended | documents | yes | Findings file in `.local-artifacts/`; posting to a PR waits for the user |
+| `/devenv-refine-specifications` | attended | code | yes | The revised specifications and acceptance cases in their files, uncommitted |
+| `/devenv-research` | attended | code | yes | Findings document in `.local-artifacts/`, also on the ticket when the commission says so; a throwaway prototype under `tmp/` |
+| `/devenv-review` | unattended | documents | yes | Findings file in `.local-artifacts/`; also on the PR when the commission says so, after the user has seen them |
 | `/devenv-skill-maintenance` | attended | code | no | Changes to skill files, uncommitted |
 | `/devenv-triage` | attended | documents | no | Routing advice; issue changes only on request |
 | `/devenv-update-roadmap` | attended | documents | yes | Synced roadmap artifact on the parent epic |
-| `/devenv-write-specifications` | attended | documents | yes | Specifications document |
+| `/devenv-write-specifications` | attended | code | yes | Specifications in `docs/Specifications/` and acceptance cases in `docs/Acceptance/` of the planning repo, uncommitted; in another repo at the place the commission names |
 
 ---
 

@@ -50,9 +50,9 @@ describe("sessions the user has attached to", () => {
 
   it("matches an ID, the start of one, and a part of the name", () => {
     const sessions = [bg({ id: "zz11", pid: 1, name: "run-a-plan-41", status: "idle" })];
-    for (const ref of [SID, SID.slice(0, 8), "zz11", "plan-41"]) expect(withAttached(sessions, ["other", ref], SID)).toMatchObject({ state: "with-user", hasProcess: true });
-    expect(withAttached(sessions, ["other"], SID).state).toBe("idle");
-    expect(withAttached([], [SID], SID).state).toBe("missing");
+    for (const ref of [SID, SID.slice(0, 8), "zz11", "plan-41"]) expect(withAttached(sessions, [{ reference: "other", pid: 6 }, { reference: ref, pid: 7 }], SID)).toMatchObject({ state: "with-user", hasProcess: true, userPid: 7 });
+    expect(withAttached(sessions, [{ reference: "other", pid: 6 }], SID).state).toBe("idle");
+    expect(withAttached([], [{ reference: SID, pid: 6 }], SID).state).toBe("missing");
   });
 });
 

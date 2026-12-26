@@ -52,7 +52,7 @@ Exit Codes:
     3 refused for at least one worker; the others were changed
 
 Examples:
-    ${TOOL_NAME} --run sprint-12 --worker plan-41 --worker plan-42 --model sonnet
+    ${TOOL_NAME} --run sprint-12 --worker plan-app-41 --worker plan-app-42 --model sonnet
     ${TOOL_NAME} --run sprint-12 --worker delegate-40 --model opus --effort high
 `);
   process.exit(0);

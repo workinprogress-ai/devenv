@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // pr-get.ts - Retrieve a pull request's details as structured JSON.
-// Version: 1.0.0
+// Version: 1.1.0
 // Requirements: Node >= 23.6 (native type-stripping execution)
 //
 // Run via the depth-1 bash stub: `exec node "<resolved-src>.ts" "$@"`
@@ -13,16 +13,17 @@ import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags, usageEnvBlock } from "../lib/core/cli.ts";
 import { checkTargetRepo } from "../lib/providers/provider-core.ts";
+import { mergeState, type MergeFacts } from "../lib/domain/pr-merge-state.ts";
 import { prsView } from "../lib/providers/facade/prs.ts";
 import { authStatusOk } from "../lib/providers/facade/urls.ts";
 
 assertNodeFloor();
 
-const SCRIPT_VERSION = "1.0.0";
+const SCRIPT_VERSION = "1.1.0";
 const SCRIPT_NAME = basename(process.argv[1] ?? "pr-get.ts", ".ts");
 
 const DEFAULT_FIELDS =
-  "number,title,body,state,isDraft,headRefName,baseRefName,author,labels,assignees,reviewRequests,milestone,mergeable,mergeStateStatus,url,createdAt,updatedAt,closedAt,mergedAt,comments,reviews";
+  "number,title,body,state,isDraft,headRefName,baseRefName,headRefOid,author,labels,assignees,reviewRequests,milestone,mergeable,mergeStateStatus,url,createdAt,updatedAt,closedAt,mergedAt,comments,reviews";
 
 function showUsage(): never {
   console.log(`Usage: ${SCRIPT_NAME} PR_NUMBER [OPTIONS]
@@ -34,6 +35,11 @@ Arguments:
 
 Options:
 ${usageCommonFlags({ noDryRun: true })}
+    --checks                    Also say whether the PR can be merged now. Adds
+                                "checks" ({name, state: passed|failed|running, url}),
+                                "changesRequestedBy" and "merge": the state (ready,
+                                wait: something still runs, or hold) and the reasons.
+                                Needs a token that may read checks
     --pretty                    Pretty-print JSON output (default: compact)
 
 ${usageEnvBlock()}
@@ -42,6 +48,7 @@ Examples:
     ${SCRIPT_NAME} 123
     ${SCRIPT_NAME} 123 --pretty
     ${SCRIPT_NAME} 123 | jq -r '.title'
+    ${SCRIPT_NAME} 123 --checks | jq '.merge'
 `);
   process.exit(0);
 }
@@ -49,6 +56,7 @@ Examples:
 async function main(argv: string[]): Promise<number> {
   let prNumber = "";
   let pretty = false;
+  let checks = false;
   let devenv = false;
   try {
     const cli = toolCli({
@@ -57,11 +65,13 @@ async function main(argv: string[]): Promise<number> {
       argv,
       noDryRun: true,
       options: {
+        checks: { type: "boolean", default: false },
         pretty: { type: "boolean", default: false },
       },
     });
     if (cli.common.help) showUsage();
     pretty = cli.values["pretty"] === true;
+    checks = cli.values["checks"] === true;
     devenv = cli.common.devenv;
     if (cli.positionals.length === 0) {
       logError("PR number is required");
@@ -89,9 +99,13 @@ async function main(argv: string[]): Promise<number> {
 
   let json: string;
   try {
-    json = (await prsView("", Number.parseInt(prNumber, 10), { json: DEFAULT_FIELDS })).stdout;
-  } catch {
-    logError(`PR #${prNumber} not found`);
+    json = (await prsView("", Number.parseInt(prNumber, 10), { json: checks ? `${DEFAULT_FIELDS},checks,changesRequestedBy` : DEFAULT_FIELDS })).stdout;
+    if (checks) {
+      const pr = JSON.parse(json) as MergeFacts;
+      json = JSON.stringify({ ...pr, merge: mergeState(pr) });
+    }
+  } catch (err) {
+    logError(checks ? `PR #${prNumber} or its checks could not be read: ${errorMessage(err)}` : `PR #${prNumber} not found`);
     return EXIT_API_FAILURE;
   }
 

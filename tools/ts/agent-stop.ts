@@ -9,10 +9,10 @@ import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { errorMessage } from "../lib/core/logging.ts";
 import { assertNodeFloor } from "../lib/core/node-floor.ts";
 import { adapterFor } from "../lib/domain/agents/adapter.ts";
-import { claimedBy } from "../lib/domain/agents/claims.ts";
+import { claimedBy, userTool } from "../lib/domain/agents/claims.ts";
 import { listAllRecords, listRecords, normalizeTicket, releaseTicket, withAgentsLock, type WorkerRecord } from "../lib/domain/agents/records.ts";
 import { readReportsAfter } from "../lib/domain/agents/reports.ts";
-import { agentContext, AgentRefusal, AgentUsageError, EXIT_REFUSED, liveStateAfterReport, liveStateOf, markHandled, parsed, refuseWorkerCaller, requireRecord, runAgentTool, text, withClaim } from "../lib/domain/agents/tool-support.ts";
+import { agentContext, AgentRefusal, AgentUsageError, EXIT_REFUSED, liveStateAfterReport, liveStateOf, markHandled, openAt, parsed, refuseWorkerCaller, requireRecord, runAgentTool, text, withClaim } from "../lib/domain/agents/tool-support.ts";
 
 assertNodeFloor();
 
@@ -114,7 +114,7 @@ await runAgentTool(() => {
     if (record.ended) return void console.log(`worker ${record.worker}: already ended`);
     const live = force ? liveStateOf(record) : liveStateAfterReport(ctx.agents, record);
     if (!force) {
-      if (live.state === "with-user") return leave(record, "the user has it open; --force ends it anyway");
+      if (live.state === "with-user") return leave(record, `the user has it open ${openAt(record, live)} (--force ends it anyway)`);
       if (record.heldSince !== "") return leave(record, "it was given to the user, who does not have it open now; when they say they are done with it, use --force");
       if (live.state === "asking" || live.state === "permission") return leave(record, `a ${live.state === "asking" ? "question dialog" : "permission prompt"} is open and would be lost; --force ends it anyway`);
       if (live.state === "working") return leave(record, live.sessionId === "" ? "it is just being started; try again in a moment" : "it is in the middle of a turn; wait for its report, or --force cuts it off");
@@ -142,12 +142,13 @@ await runAgentTool(() => {
     if (unread > 0) console.log(`worker ${record.worker}: ${unread} report(s) nobody has read yet; agent-wait returns them`);
     console.log(`worker ${record.worker}: ended${record.changesCode && !release ? " (its ticket keeps the repo until --release)" : ""}`);
   };
+  const userHas = (record: WorkerRecord): boolean => userTool(claimedBy(record) ?? "") !== null;
   for (const { worker: id } of targets) {
     try {
       // An earlier target can have taken a minute, so read the record again.
       const record = requireRecord(ctx.agents, run, id);
-      // With --force the user's own session in agent-next does not protect a worker; a tool that is replacing its session does.
-      if (cli.common.dryRun || record.ended || (force && claimedBy(record) === "agent-next")) end(record);
+      // With --force the user's own session in a terminal does not protect a worker; a tool that is replacing its session does.
+      if (cli.common.dryRun || record.ended || (force && userHas(record))) end(record);
       else withClaim(ctx.agents, record, TOOL_NAME, end);
     } catch (e) {
       if (e instanceof AgentRefusal) {
