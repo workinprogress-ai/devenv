@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // repo-create.ts - Create a new GitHub repository with standardized
 //                  configuration
-// Version: 1.2.0
+// Version: 1.3.0
 // Description: Creates a repository of a configured type (naming pattern,
 //              optional template, optional ruleset), clones it, initializes
 //              the type's main branch, runs the post-creation script, and
@@ -57,6 +57,8 @@ ${usageCommonFlags({ noDryRun: true, noDevenv: true })}
   --public                 Visibility: public (default: private)
   --private                Visibility: private
   --description <text>     Repository description
+  --restrict-merge         Do not let authors merge their own pull requests,
+                           whatever the type's allowSelfMerge says
   --no-branch-protection   Skip branch protection setup
   --no-template            Skip template initialization
   --no-clone               Skip cloning repo after creation
@@ -231,6 +233,7 @@ async function createRepo(
   skipTemplate: boolean,
   skipClone: boolean,
   skipPostCreation: boolean,
+  restrictMerge: boolean,
   config: ReturnType<typeof loadRepoTypesConfig>,
 ): Promise<void> {
   const org = providerOrgGet();
@@ -240,6 +243,10 @@ async function createRepo(
   try {
     await reposView(fullName);
     logInfo(`Repository '${fullName}' already exists. Nothing to do.`);
+    if (restrictMerge) {
+      logError("--restrict-merge was not applied; in its clone, run: repo-update-config . --restrict-merge --merge-policy-only");
+      process.exitCode = 1;
+    }
     return;
   } catch {
     // doesn't exist — proceed
@@ -280,6 +287,12 @@ async function createRepo(
 
   const reposDir = join(process.env.DEVENV_ROOT ?? "", "repos");
 
+  // An explicit request that was not carried out fails the run.
+  const reportNotRestricted = (): void => {
+    logError(`--restrict-merge may not be in force on ${repoName}; in its clone, run: repo-update-config . --restrict-merge`);
+    process.exitCode = 1;
+  };
+
   if (!skipClone) {
     logInfo("Cloning repository locally...");
     const repoGet = siblingInvocation("repo-get", [repoName]);
@@ -308,13 +321,15 @@ async function createRepo(
 
       if (!skipProtection) {
         logInfo("Applying repository configuration...");
-        const updateConfig = siblingInvocation("repo-update-config", [join(reposDir, repoName)]);
+        const updateConfig = siblingInvocation("repo-update-config", [join(reposDir, repoName), ...(restrictMerge ? ["--restrict-merge"] : [])]);
         if (spawnSync(updateConfig.command, updateConfig.args, { stdio: "inherit" }).status !== 0) {
           logWarn("Repository configuration reported failures");
+          if (restrictMerge) reportNotRestricted();
         }
       }
     } else {
       logWarn("Failed to clone repository");
+      if (restrictMerge) reportNotRestricted();
     }
   } else {
     if (!skipProtection) {
@@ -346,13 +361,14 @@ let skipProtection = false;
 let skipTemplate = false;
 let skipClone = false;
 let skipPostCreation = false;
+let restrictMerge = false;
 let interactiveMode = false;
 let repoName = "";
 
 try {
   const cli = toolCli({
     name: "repo-create",
-    version: "1.2.0",
+    version: "1.3.0",
     argv: process.argv.slice(2),
     noDryRun: true,
     options: {
@@ -361,6 +377,7 @@ try {
       public: { type: "boolean", default: false },
       private: { type: "boolean", default: false },
       description: { type: "string" },
+      "restrict-merge": { type: "boolean", default: false },
       "no-branch-protection": { type: "boolean", default: false },
       "no-template": { type: "boolean", default: false },
       "no-clone": { type: "boolean", default: false },
@@ -380,6 +397,11 @@ try {
   skipTemplate = cli.values["no-template"] === true;
   skipClone = cli.values["no-clone"] === true;
   skipPostCreation = cli.values["no-post-creation"] === true;
+  restrictMerge = cli.values["restrict-merge"] === true;
+  if (restrictMerge && (skipProtection || skipClone)) {
+    logError("--restrict-merge needs branch protection, which --no-branch-protection and --no-clone skip");
+    usage();
+  }
   repoName = cli.positionals[0] ?? "";
   if (cli.positionals.length > 1) {
     logError(`Unexpected argument '${cli.positionals[1] ?? ""}'`);
@@ -462,6 +484,6 @@ if (!(await authStatusOk())) {
   logError("Provider CLI is not authenticated. Run 'devenv-update-provider-token' first.");
   process.exit(EXIT_GENERAL_ERROR);
 }
-await createRepo(repoName, visibility, description, repoType, skipProtection, skipTemplate, skipClone, skipPostCreation, config);
+await createRepo(repoName, visibility, description, repoType, skipProtection, skipTemplate, skipClone, skipPostCreation, restrictMerge, config);
 
 logInfo(`Repository '${repoName}' creation process completed.  🍻`);

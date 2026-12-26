@@ -53,6 +53,13 @@ export async function pipelinesQueuedRunStrategy(): Promise<QueuedRunStrategy> {
       };
 }
 
+/** Names of the checks a merge can be made to wait for: pull-request jobs on
+ * GitHub, pipelines on Azure. Throws when they cannot be read. */
+export async function pipelinesCheckNames(repo: string): Promise<string[]> {
+  const m = await load();
+  return m.provider === "azure" ? m.az!.pipelinesCheckNames(repo) : m.gh!.pipelinesCheckNames(repo);
+}
+
 /** List pipeline runs (JSON text). */
 export async function pipelinesRunList(
   spec: string | undefined,

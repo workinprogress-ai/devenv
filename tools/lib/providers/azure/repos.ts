@@ -408,6 +408,20 @@ export async function listPolicyConfigurations(
   );
 }
 
+/** The repository's pipelines that can run now. A paused or disabled one
+ * cannot finish a check, so it is left out. */
+export async function repoPipelines(repo: string): Promise<Array<{ id: number; name: string }>> {
+  const guid = await repoGuidShared(repo);
+  if (guid === "") throw new ProviderError(`repository '${repo}' not found`);
+  const { org, project } = azureRepoParts(repo);
+  const all = await azureHttpPaginate<{ id?: number; name?: string; queueStatus?: string }>(
+    `https://dev.azure.com/${uri(org)}/${uri(project)}/_apis/build/definitions?repositoryId=${uri(guid)}&repositoryType=TfsGit`,
+  );
+  return all
+    .filter((d) => (d.queueStatus ?? "enabled") === "enabled")
+    .map((d) => ({ id: Number(d.id), name: d.name ?? "" }));
+}
+
 /** Protect a branch: the seam-shaped protection payload translates to a
  * minimum-reviewers policy on the branch ref. Idempotent: an existing policy
  * for the same repo+branch is updated in place. */

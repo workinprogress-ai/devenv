@@ -643,6 +643,13 @@ If you use `tools/repo-create`, configure `tools/config/repo-types.yaml`:
   - Set to `null` or blank to disable rulesets for a type
   - JSON file is a provider ruleset export (GitHub ruleset export today) with token placeholders: `{{repo_name}}`, `{{owner}}`, `{{type_name}}`, `{{type_description}}`
   - Ruleset can also specify `allowed_merge_methods` for protected branches (more restrictive than repo-level setting)
+- **Self-merge**: `allowSelfMerge` (boolean, default: unset) - May an author merge their own pull request? See [Merging your own pull requests](#merging-your-own-pull-requests)
+- **Required checks**: `requiredChecks` (list, default: unset) - Checks that must pass before a merge
+  - GitHub: names of pull request jobs (the job's `name`, else its id). List every job, not only the last one: GitHub lets a merge through when a required job was skipped because an earlier job failed
+  - Azure: names of pipelines
+  - A check that a repository does not report on every pull request is left out with a warning. On GitHub that includes jobs of a disabled workflow or of one with a path or branch filter
+  - The list is complete: a check that is required now but not listed stops being required, with a warning. On Azure, build policies made in the portal stay. `[]` requires none
+  - Quote a name that contains a colon
 - **Access**: `access` - List of teams or users with their permission levels (optional)
   - If not specified, no default permissions are applied (repository uses organization defaults)
   - Each entry contains:
@@ -655,6 +662,24 @@ If you use `tools/repo-create`, configure `tools/config/repo-types.yaml`:
       - `maintain` (Maintain) - Push + manage releases and some settings
       - `admin` (Admin) - Full access including settings, webhooks, and team management
   - Applied automatically during repository creation and when running `repo-update-config`
+
+#### Merging your own pull requests
+
+`ruleset-default.json` contains the `update` rule ("Restrict updates"). GitHub counts a merge as an update, so with this rule only bypass actors can merge, by ticking the bypass box; everyone else sees "Cannot update this protected ref". `allowSelfMerge` decides this per type, for both hosts:
+
+| `allowSelfMerge` | GitHub | Azure DevOps |
+|---|---|---|
+| `true` (every shipped type with a ruleset) | The `update` rule is left out. An author merges once the required checks pass | One approval is needed and the author's own vote counts |
+| `false` | The `update` rule is added. Only admins merge, by bypass | One approval is needed and the author's own vote does not count |
+| unset | The ruleset file's rules apply as written | As the ruleset file translates. The author's vote does not count, but the shipped file asks for 0 approvals, so nothing holds an author back |
+
+- **Set the required checks too.** Without the `update` rule, nothing but `requiredChecks` stops someone with write access from merging a failing build. The shipped `tool` type requires only `lint`, because test job names differ per tool.
+- **Other rules still apply.** If your ruleset file asks for approvals, an author still needs them; on GitHub nobody can approve their own pull request. An organization ruleset that restricts updates cannot be lifted from a repository.
+- **Bypass is unchanged.** Admins can still bypass. On GitHub a bypass skips every rule, required checks included.
+- **The type's value applies once**, when a repository is first protected. Later runs of `repo-update-config` keep the setting the repository has, so a repository you restricted stays restricted. `requiredChecks` is applied on every run.
+- **One repository** is restricted with `repo-create --restrict-merge`, or later with `repo-update-config <path> --restrict-merge --merge-policy-only` (`--allow-self-merge` opens it).
+
+Upgrading a fork: `repo-types.yaml` is yours, so an existing copy without the two keys keeps protecting new repositories as before. Add the keys to opt in, then run `repo-update-config <path> --allow-self-merge --merge-policy-only` for each existing repository that should change (add `--dry-run` to look first).
 
 #### Ruleset JSON tokens
 
@@ -754,6 +779,9 @@ service:
   allowedMergeTypes:
     - rebase
   rulesetConfigFile: ruleset-default.json
+  allowSelfMerge: true
+  requiredChecks:
+    - build
   post_creation_script: ".repo/post-create.sh"
   access:
     - name: Engineering
@@ -766,7 +794,7 @@ service:
 
 ### Example ruleset JSON (ruleset-default.json)
 
-The full shipped default — `tools/config/ruleset-default.json`, exactly as `repo-create` applies it (plus `source_type: "Repository"` near the top of the file, omitted here for brevity):
+The full shipped default — `tools/config/ruleset-default.json`, before `allowSelfMerge` and `requiredChecks` are worked in (plus `source_type: "Repository"` near the top of the file, omitted here for brevity):
 
 ```json
 {

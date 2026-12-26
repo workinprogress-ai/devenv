@@ -883,6 +883,7 @@ async function pipelinesDispatch(): Promise<void> {
   exercised.add("provider_pipelines_workflow_list");
   if (listed !== true) throw new SkipError("the workflow was not registered within 60 seconds");
   probe("pipelines_workflow_list shows the workflow", true);
+  await check("pipelines_check_names offers no job of a workflow pull requests do not run", "provider_pipelines_check_names", () => fPipelines.pipelinesCheckNames(spec), (names) => (names.includes("noop") ? names.join(",") : true));
   await check("pipelines_workflow_run dispatches the workflow", "provider_pipelines_workflow_run", () => fPipelines.pipelinesWorkflowRun(spec, "smoke.yml", ["--ref", state.defaultBranch]), (r) => (r.status === 0 ? true : r.stderr.slice(0, 160)));
   const runId = await poll(async () => {
     const t = await fPipelines.pipelinesRunList(spec, { json: "id,status,workflowName", limit: 5 });
@@ -947,6 +948,15 @@ async function orgRulesets(): Promise<void> {
   writeFileSync(payloadFile, payload(`${name}-edited`));
   await check("org_ruleset_update renames it", "provider_org_ruleset_update", () => fOrg.orgRulesetUpdate(spec, id, payloadFile), (r) => (r.ok ? true : r.stderr.slice(0, 160)));
   await check("the update reads back", null, () => fOrg.orgRulesetGet(spec, id), (t) => (parse<{ name: string }>(t).name === `${name}-edited` ? true : t.slice(0, 120)));
+
+  // Only an active ruleset is in force, so the merge-policy probes switch it on.
+  writeFileSync(payloadFile, payload(name).replace('"disabled"', '"active"'));
+  const on = await fOrg.orgRulesetUpdate(spec, id, payloadFile, { selfMerge: "restricted" });
+  const reads = async (wanted: string): Promise<string> =>
+    (await poll(async () => ((await fOrg.orgMergePolicyGet(spec)).selfMerge === wanted ? wanted : undefined), 10, 1000)) ?? `not ${wanted}`;
+  await check("org_merge_policy_get reads a restricted repository", "provider_org_merge_policy_get", () => reads("restricted"), (v) => (on.ok && v === "restricted" ? true : `${v} ${on.stderr}`.slice(0, 160)));
+  await check("org_merge_policy_set allows self-merge", "provider_org_merge_policy_set", () => fOrg.orgMergePolicySet(spec, { selfMerge: "allowed" }), (r) => (r.ok ? true : r.stderr.slice(0, 160)));
+  await check("the merge policy reads back", null, () => reads("allowed"), (v) => (v === "allowed" ? true : v));
 }
 
 async function orgReleasesAndPackages(): Promise<void> {
@@ -1008,9 +1018,9 @@ const SCENARIOS: Scenario[] = [
   { id: "open a pull request", family: "prs", run: prsOpen, verbs: ["provider_prs_create", "provider_prs_list", "provider_prs_view", "provider_prs_diff"] },
   { id: "review threads", family: "prs", run: prsThreads, verbs: ["provider_prs_comment", "provider_prs_thread_create", "provider_prs_threads_page", "provider_prs_thread_reply", "provider_prs_thread_resolve"] },
   { id: "merge and state filters", family: "prs", run: prsMergeAndStates, verbs: ["provider_prs_merge"] },
-  { id: "dispatch and observe a run", family: "pipelines", run: pipelinesDispatch, verbs: ["provider_pipelines_workflow_list", "provider_pipelines_workflow_run", "provider_pipelines_run_list", "provider_pipelines_run_view", "provider_pipelines_run_watch", "provider_pipelines_run_artifacts", "provider_pipelines_run_logs", "provider_pipelines_run_download"] },
+  { id: "dispatch and observe a run", family: "pipelines", run: pipelinesDispatch, verbs: ["provider_pipelines_workflow_list", "provider_pipelines_check_names", "provider_pipelines_workflow_run", "provider_pipelines_run_list", "provider_pipelines_run_view", "provider_pipelines_run_watch", "provider_pipelines_run_artifacts", "provider_pipelines_run_logs", "provider_pipelines_run_download"] },
   { id: "rerun and cancel", family: "pipelines", run: pipelinesRerunCancel, verbs: ["provider_pipelines_run_rerun", "provider_pipelines_run_cancel"] },
-  { id: "rulesets", family: "org", run: orgRulesets, verbs: ["provider_org_ruleset_create", "provider_org_rulesets_list", "provider_org_ruleset_get", "provider_org_ruleset_update"] },
+  { id: "rulesets", family: "org", run: orgRulesets, verbs: ["provider_org_ruleset_create", "provider_org_rulesets_list", "provider_org_ruleset_get", "provider_org_ruleset_update", "provider_org_merge_policy_get", "provider_org_merge_policy_set"] },
   { id: "releases and packages", family: "org", run: orgReleasesAndPackages, verbs: ["provider_org_releases_list", "provider_org_packages_query", "provider_org_package_versions_query"] },
   { id: "URL helpers and auth", family: "urls", run: urlHelpers, verbs: ["provider_web_host", "provider_web_url", "provider_pr_web_url", "provider_extract_url", "provider_remote_to_spec", "provider_repo_spec_for", "provider_remote_to_web", "provider_remote_is_org_owned", "provider_git_transport_url", "provider_auth_status_ok"] },
 ];

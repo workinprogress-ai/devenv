@@ -126,6 +126,7 @@ provider_pipelines_run_cancel | - | pipelines.pipelinesRunCancel | pipelines.pip
 provider_pipelines_run_artifacts | pipelines.pipelinesRunArtifacts | pipelines.pipelinesRunArtifacts | pipelines.pipelinesRunArtifacts |
 provider_pipelines_run_logs | pipelines.pipelinesRunLogs | pipelines.pipelinesRunLogs | pipelines.pipelinesRunLogs |
 provider_pipelines_run_download | pipelines.pipelinesRunDownload | pipelines.pipelinesRunDownload | pipelines.pipelinesRunDownload |
+provider_pipelines_check_names | pipelines.pipelinesCheckNames | pipelines.pipelinesCheckNames | pipelines.pipelinesCheckNames |
 provider_projects_list | - | projects.projectsList | projects.projectsList | provider-level only: no tool lists boards through the facade
 provider_projects_field_list | ops:fieldList | projects.projectsFieldList | projects.projectsFieldList |
 provider_projects_item_add | ops:itemAdd | projects.projectsItemAdd | projects.projectsItemAdd |
@@ -140,6 +141,8 @@ provider_org_rulesets_list | org.orgRulesetsList | org.orgRulesetsList | policie
 provider_org_ruleset_get | org.orgRulesetGet | org.orgRulesetGet | policies.orgRulesetGet |
 provider_org_ruleset_create | org.orgRulesetCreate | org.orgRulesetCreate | policies.orgRulesetCreate |
 provider_org_ruleset_update | org.orgRulesetUpdate | org.orgRulesetUpdate | policies.orgRulesetUpdate |
+provider_org_merge_policy_get | org.orgMergePolicyGet | org.orgMergePolicyGet | policies.orgMergePolicyGet |
+provider_org_merge_policy_set | org.orgMergePolicySet | org.orgMergePolicySet | policies.orgMergePolicySet |
 provider_org_releases_list | org.orgReleasesList | org.orgReleasesList | org.orgReleasesList |
 provider_org_packages_query | org.orgPackagesQuery | org.orgPackagesQuery | org.orgPackagesQuery | GitHub: GitHub Packages REST. Azure: the Artifacts feeds API over the project's and the organization's feeds
 provider_org_package_versions_query | org.orgPackageVersionsQuery | org.orgPackageVersionsQuery | org.orgPackageVersionsQuery | as above
@@ -303,6 +306,35 @@ type RulesetMutationResult =
 Provider code performs any host-specific error parsing and writes the
 provider-specific hint. Domain code renders the message and hint; it does not
 match strings such as `403` or `upgrade to github pro`.
+
+### Merge policy
+
+The merge policy of a repository's default branch is host-neutral; the types are
+in `merge-policy.ts`:
+
+```ts
+type SelfMerge = "allowed" | "restricted";
+interface MergePolicy {
+  protected: boolean;            // the repository itself carries the self-merge setting
+  selfMerge: SelfMerge;          // its own setting: does it let an author merge alone?
+  inheritedRestriction: boolean; // an organization or project stops the author anyway
+  requiredChecks: string[];      // checks that must pass before a merge
+}
+interface MergePolicyChange { selfMerge?: SelfMerge; requiredChecks?: string[] }
+```
+
+- `protected` and `selfMerge` describe the repository's own protection. A restriction it
+  inherits is in `inheritedRestriction`; opening such a repository fails.
+- `selfMerge` covers the author restriction only. Other rules, such as two approvals,
+  stay as they are; a provider warns when they still need somebody else.
+- In a change, an absent field is left as it is, and `requiredChecks` is the complete list.
+- A policy that cannot be read throws. It is never reported as unprotected or open.
+- `orgRulesetCreate` and `orgRulesetUpdate` take a change and apply it in the same write.
+  `orgMergePolicySet` changes protection that exists and creates none. Protection that
+  also covers other branches or repositories is not rewritten: that is an error naming it.
+- Required checks are in force before self-merge is opened.
+- Check names are what `pipelinesCheckNames` returns. Requiring any other name can leave
+  pull requests waiting forever, so callers leave it out.
 
 ### Queued-run attribution
 
@@ -510,6 +542,7 @@ raw flag-array verbs); anything not listed is not accepted.
 | `provider_pipelines_workflow_list` | `pipelinesWorkflowList` | `[repo]`; flags (`--json F`, `--jq P`/`-q P`) | `[Workflow]` as JSON text (always one JSON array, `[]` when empty). Azure rejects any other flag by name. |
 | `provider_pipelines_workflow_run` | `pipelinesWorkflowRun` | `[repo] WORKFLOW`; flags (`--ref REF`, `-f`/`--field K=V`, repeatable) | `{ stdout, stderr, status }`. Azure: the new run's id in `stdout`. GitHub: `gh`'s confirmation text; it does not return the id. Azure's default ref is the repository's default branch. Azure rejects any other flag by name. |
 | `provider_pipelines_run_rerun` | `pipelinesRunRerun` | `[repo] RUN_ID`; flags | `{ stdout, stderr, status }`. Azure retries the whole build and rejects any flag by name; GitHub also accepts `--failed` and `--debug`. |
+| `provider_pipelines_check_names` | `pipelinesCheckNames` | `repo` | `string[]`: the names a merge can be made to wait for. GitHub: the jobs of the default branch's workflows that run on every pull request (a `pull_request` trigger without filters; no matrix, reusable-workflow or run-time names). Azure: the repository's enabled pipelines. Throws when they cannot be read. |
 | `provider_pipelines_run_cancel` | none in the facade | `repo RUN_ID` | Provider-level only. |
 | `provider_pipelines_run_artifacts` | `pipelinesRunArtifacts` | `repo RUN_ID` | `[{id, name, size_in_bytes, created_at, url}]` as JSON text: always one JSON array, `[]` for a run with no artifacts. |
 | `provider_pipelines_run_logs` | `pipelinesRunLogs` | `repo RUN_ID`; `step` | The run's logs as plain text (a run in progress returns what it has written). The format depends on the provider and is text for a person to read, not to parse: Azure reads the build timeline and fetches each step's log (job-level logs included), headed `===== STEP =====`; GitHub returns `gh run view --log` lines. With `step`, only the step with that name (case-insensitive exact match); a name that matches nothing is an error listing the steps that have logs. |
@@ -540,8 +573,10 @@ so call sites await uniformly.
 |---|---|---|---|
 | `provider_org_rulesets_list` | `orgRulesetsList` | `repo` | `[Ruleset]` as JSON text |
 | `provider_org_ruleset_get` | `orgRulesetGet` | `repo ID` | The ruleset, host-shaped, as JSON text |
-| `provider_org_ruleset_create` | `orgRulesetCreate` | `repo PAYLOAD_FILE` | `{ ok, stderr }`. A rejected write is `{ ok: false, stderr }` on both providers (the facade converts Azure's thrown provider error), so callers classify failures the same way; any other error is a defect and propagates. The payload is a GitHub ruleset; Azure translates the pull-request rule to a reviewers policy. |
-| `provider_org_ruleset_update` | `orgRulesetUpdate` | `repo ID PAYLOAD_FILE` | `{ ok, stderr }` as for create. Azure writes the payload's protection for every branch it names (updating in place where a policy exists), then retires only the policy `ID` it was given, when no write reused it, and logs which one; protection on other branches is never touched, and none is removed before the new one exists. A ruleset that names no branch a policy can hold (a wildcard, a tag ref, a bare name) is an error; on Azure `~ALL` protects the default branch only, with a warning. |
+| `provider_org_ruleset_create` | `orgRulesetCreate` | `repo PAYLOAD_FILE`; a [merge policy](#merge-policy) change | `{ ok, stderr }`. A rejected write is `{ ok: false, stderr }` on both providers (the facade converts Azure's thrown provider error), so callers classify failures the same way; any other error is a defect and propagates. The payload is a GitHub ruleset; Azure translates the pull-request rule to a reviewers policy. |
+| `provider_org_ruleset_update` | `orgRulesetUpdate` | `repo ID PAYLOAD_FILE`; a [merge policy](#merge-policy) change | `{ ok, stderr }` as for create. Azure writes the payload's protection for every branch it names (updating in place where a policy exists), then retires only the policy `ID` it was given, when no write reused it, and logs which one; protection on other branches is never touched, and none is removed before the new one exists. A ruleset that names no branch a policy can hold (a wildcard, a tag ref, a bare name) is an error; on Azure `~ALL` protects the default branch only, with a warning. |
+| `provider_org_merge_policy_get` | `orgMergePolicyGet` | `repo` | The default branch's [`MergePolicy`](#merge-policy). Throws when it cannot be read. |
+| `provider_org_merge_policy_set` | `orgMergePolicySet` | `repo CHANGE [{ dryRun }]` | `{ ok, stderr }` as for create. Finds the protection by the branch it covers, not by name. Fails without a write when the repository has no protection of its own, when what has to change is inherited or also covers other branches or repositories, or (GitHub) when the caller cannot see a ruleset's bypass list or a restriction would stop admins too because no ruleset has one. |
 | `provider_org_releases_list` | `orgReleasesList` | `repo`; flags (`--limit N`, `--json F`, `-q P`) | `[Release]` as JSON text, newest first. Azure reads git tags and takes no flags: any flag is an error. |
 | `provider_org_packages_query` | `orgPackagesQuery` | `OWNER`; `type`, `repo`, `paginate`, `name` | `{ stdout, stderr, status }`. GitHub: gh's own result for the GitHub Packages REST list (an owner's, or one repository's; `paginate` follows every page and slurps them into one array of pages), failure included so the caller can tell an empty answer from an error. Azure: one JSON array on `stdout` of the packages in the project's and the organization's Artifacts feeds, each once (or only the feed named by the optional `[provider] azure_artifacts_feed`, a name or id; a configured feed that does not exist is an error listing the feeds available), as GitHub-shaped records `{name, package_type, url, version, updated_at}` (`version` is the latest). `type` uses the GitHub package-type vocabulary on both providers; Azure serves `nuget`, `npm` and `maven` and rejects any other by name. `name` is an optional hint some providers pass to the server as a name query; a provider may ignore it and the caller always filters. Azure ignores `OWNER` (the configured org and project are used), and `repo` is refused by `orgPackageScope`. A feed call refused with 401/403 is an error naming the Packaging (Read) scope, never an empty list. |
 | `provider_org_package_versions_query` | `orgPackageVersionsQuery` | `OWNER TYPE NAME`; `repo`, `paginate` | The versions of one package, as above and newest first. Azure: matched on the exact package name (case-insensitive) in every searched feed, as `{version, created_at, updated_at}`; a package no feed holds is an error listing the feeds searched. |

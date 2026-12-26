@@ -479,6 +479,9 @@ JSON
     fi
     # The ruleset list is an array (empty: no ruleset yet); every other api call answers an object.
     case "$sub $*" in
+      *.default_branch*) echo master ;;
+      *rules/branches*) echo '[[]]' ;;
+      *graphql*) echo '{"data":{"repository":{"object":null}}}' ;;
       *rulesets*) echo '[]' ;;
       *) echo '{}' ;;
     esac ;;

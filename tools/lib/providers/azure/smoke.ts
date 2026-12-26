@@ -67,6 +67,7 @@ import {
   prsView,
   prsDiff,
   prsCreate,
+  prsApproveAsCreator,
   prsMerge,
   prsComment,
   prsThreadsPage,
@@ -75,10 +76,14 @@ import {
   prsThreadResolve,
 } from "./prs.ts";
 import {
+  AZURE_POLICY_MIN_REVIEWERS_TYPE,
+  orgMergePolicyGet,
+  orgMergePolicySet,
   orgRulesetsList,
   orgRulesetCreate,
   orgRulesetUpdate,
 } from "./policies.ts";
+import type { MergePolicyChange } from "../merge-policy.ts";
 import { orgReleasesList, orgFeedsList } from "./org.ts";
 import {
   projectsFieldList,
@@ -86,7 +91,7 @@ import {
   projectsFieldSet,
   projectsForIssue,
 } from "./projects.ts";
-import { pipelinesWorkflowList } from "./pipelines.ts";
+import { pipelinesCheckNames, pipelinesWorkflowList } from "./pipelines.ts";
 import { EXIT_MISUSE } from "../../core/exit-codes.ts";
 import { createTeardown, installSignalHandlers } from "../smoke-teardown.ts";
 import { ignoreNotFound, settleDeleteAttempts } from "./live-guards.ts";
@@ -577,7 +582,10 @@ if (tier === "write") {
     git(["config", "user.email", "smoke@invalid"]);
     git(["config", "user.name", "azure-smoke"]);
     writeFileSync(join(tmpClone, "README.md"), "seed\n");
-    git(["add", "README.md"]);
+    // The pipeline of the merge-policy probes: its one step fails, so a check
+    // that requires it never passes.
+    writeFileSync(join(tmpClone, "azure-pipelines.yml"), "trigger: none\npool:\n  vmImage: ubuntu-latest\nsteps:\n  - script: exit 1\n");
+    git(["add", "README.md", "azure-pipelines.yml"]);
     git(["commit", "-q", "-m", "chore: smoke seed commit"]);
     git(["remote", "add", "origin", remoteUrl]);
     const push = git(["push", "-q", "origin", defaultBranch]);
@@ -948,7 +956,7 @@ if (tier === "write") {
   } catch (e) {
     probe("pipelines_workflow_list (project-scoped)", false, String(e).slice(0, 120));
   }
-  console.error("note: pipelines write/cancel/download cases need a pipeline definition — add azure-pipelines.yml to the disposable repo seed to enable");
+  console.error("note: pipelines write/cancel/download cases are not exercised");
 
   // Policies: ruleset create → update → list. protect_branch already put a
   // minimum-reviewers policy on main: a 403 'rejected by policy' counts as
@@ -998,6 +1006,24 @@ if (tier === "write") {
   } catch {
     probe("org_rulesets_list (post-write)", false);
   }
+
+  if (seedOk) {
+    const src3 = `smoke3-${process.pid}`;
+    const git = (args: string[]) =>
+      spawnSync("git", args, { cwd: tmpClone, env: gitEnv, encoding: "utf8", timeout: 60000 });
+    git(["fetch", "-q", "origin"]);
+    git(["checkout", "-q", "-b", src3, `origin/${defaultBranch}`]);
+    writeFileSync(join(tmpClone, "SMOKE3.md"), `smoke3 ${process.pid}\n`);
+    git(["add", "SMOKE3.md"]);
+    git(["commit", "-q", "-m", "chore: smoke merge policy PR"]);
+    if (git(["push", "-q", "origin", src3]).status === 0) {
+      try {
+        await checkMergePolicy(smokeRepo, src3, defaultBranch);
+      } catch (e) {
+        probe("merge policy", false, `stopped: ${String(e).slice(0, 200)}`);
+      }
+    } else probe("merge policy", false, "skipped: the head branch was not pushed");
+  } else probe("merge policy", false, "skipped: the default branch was not seeded");
 }
 
 // ---------------------------------------------------------------------------
@@ -1019,6 +1045,86 @@ function issueEditComment(): never {
   throw new Error("internal: replaced by issuesEdit path");
 }
 void issueEditComment;
+
+/** The merge policy against live Azure: what is written reads back, the
+ * author's vote counts only when self-merge is allowed, and a required check
+ * that has not passed stops the merge. */
+async function checkMergePolicy(repo: string, src: string, baseBranch: string): Promise<void> {
+  const projectUrl = `https://dev.azure.com/${azureUri(org)}/${azureUri(project)}`;
+  const guid = await repoGuidShared(repo);
+  const queues = await azureHttp<{ value?: Array<{ id: number; name: string }> }>("GET", `${projectUrl}/_apis/distributedtask/queues`);
+  const queue = (queues.value ?? []).find((q) => q.name === "Azure Pipelines") ?? queues.value?.[0];
+  const check = `smoke-pipeline-${process.pid}`;
+  const definition = await azureHttp<{ id: number }>("POST", `${projectUrl}/_apis/build/definitions`, {
+    body: JSON.stringify({
+      name: check,
+      type: "build",
+      repository: { id: guid, name: repo, type: "TfsGit", defaultBranch: `refs/heads/${baseBranch}` },
+      process: { type: 2, yamlFilename: "azure-pipelines.yml" },
+      ...(queue !== undefined ? { queue: { id: queue.id } } : {}),
+    }),
+  });
+  td.record("pipeline definition", String(definition.id), `az pipelines delete --id ${definition.id} --project ${project} --yes`, () =>
+    ignoreNotFound(azureHttp("DELETE", `${projectUrl}/_apis/build/definitions/${definition.id}`)),
+  );
+  probe("pipelines_check_names lists the new pipeline", (await pipelinesCheckNames(repo)).includes(check));
+
+  const apply = async (name: string, change: MergePolicyChange, expected: { selfMerge: string; requiredChecks: string[] }): Promise<void> => {
+    await orgMergePolicySet(repo, change);
+    probeOutcome(`merge policy: ${name} reads back`, await orgMergePolicyGet(repo), (v) => JSON.stringify(v) === JSON.stringify({ protected: true, selfMerge: expected.selfMerge, inheritedRestriction: false, requiredChecks: expected.requiredChecks }));
+  };
+  await apply("restricted with a required check", { selfMerge: "restricted", requiredChecks: [check] }, { selfMerge: "restricted", requiredChecks: [check] });
+
+  const pr = await prsCreate(repo, { title: "chore: smoke merge policy", body: "smoke", head: src, base: baseBranch });
+  const prUrl = `${gitBase}/repositories/${azureUri(repo)}/pullrequests/${pr}`;
+  const projectId = (await azureHttp<{ id: string }>("GET", `https://dev.azure.com/${azureUri(org)}/_apis/projects/${azureUri(project)}`)).id;
+  /** The state of the reviewers policy on the pull request, once it is `wanted` or the wait is over. */
+  const reviewersState = async (wanted: string): Promise<string> => {
+    let state = "";
+    for (let i = 0; i < 10; i++) {
+      const r = await azureHttp<{ value?: Array<{ status?: string; configuration?: { type?: { id?: string } } }> }>(
+        "GET",
+        `${projectUrl}/_apis/policy/evaluations?artifactId=${encodeURIComponent(`vstfs:///CodeReview/CodeReviewId/${projectId}/${pr}`)}&api-version=7.1-preview.1`,
+      );
+      state = (r.value ?? []).find((e) => e.configuration?.type?.id === AZURE_POLICY_MIN_REVIEWERS_TYPE)?.status ?? "none";
+      if (state === wanted) break;
+      await sleep(2000);
+    }
+    return state;
+  };
+  const refused = async (attempt: Promise<unknown>): Promise<string> => {
+    try {
+      await attempt;
+      return "";
+    } catch (e) {
+      return String(e).slice(0, 160);
+    }
+  };
+
+  const selfApproval = await refused(prsApproveAsCreator(repo, pr));
+  probe("restricted: self-approval is refused", selfApproval !== "", selfApproval);
+  const creator = (await azureHttp<{ createdBy: { id: string } }>("GET", prUrl)).createdBy.id;
+  await azureHttp("PUT", `${prUrl}/reviewers/${azureUri(creator)}`, { body: JSON.stringify({ vote: 10 }) });
+  const restricted = await reviewersState("approved");
+  probe("restricted: the author's vote does not satisfy the policy", restricted !== "approved" && restricted !== "none", restricted);
+
+  await apply("self-merge allowed", { selfMerge: "allowed" }, { selfMerge: "allowed", requiredChecks: [check] });
+  probe("allowed: self-approval is accepted", (await prsApproveAsCreator(repo, pr)) === "approved");
+  const allowed = await reviewersState("approved");
+  probe("allowed: the author's vote satisfies the policy", allowed === "approved", allowed);
+  const blocked = await refused(prsMerge(repo, pr, { method: "rebase", deleteBranch: true }));
+  probe("a required check that has not passed stops the merge", blocked !== "", blocked);
+
+  await apply("no required checks", { requiredChecks: [] }, { selfMerge: "allowed", requiredChecks: [] });
+  const merged = await refused(prsMerge(repo, pr, { method: "rebase", deleteBranch: true }));
+  probe("the author merges alone once nothing is required", merged === "", merged);
+
+  // Not a pass or a fail: a ruleset file with 0 approvals and no merge policy is sent as it is.
+  const zero = await refused(
+    orgRulesetCreate(repo, { rules: [{ type: "pull_request", parameters: { required_approving_review_count: 0 } }] }),
+  );
+  console.log(`INFO  Azure ${zero === "" ? "accepts" : "rejects"} a minimum of 0 reviewers${zero === "" ? "" : ` — ${zero}`}`);
+}
 
 /** Merged PR outcome: completed, rebase strategy, source branch gone, linear
  * history. Completion is asynchronous — poll before judging. */

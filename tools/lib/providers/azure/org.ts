@@ -15,6 +15,8 @@ export {
   orgRulesetGet,
   orgRulesetCreate,
   orgRulesetUpdate,
+  orgMergePolicyGet,
+  orgMergePolicySet,
 } from "./policies.ts";
 
 // ---------------------------------------------------------------------------

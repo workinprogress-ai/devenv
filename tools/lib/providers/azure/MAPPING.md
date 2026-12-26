@@ -375,7 +375,7 @@ behaviors below were verified against live Azure DevOps (research R3):
 |---|---|---|
 | Org ruleset | Repo branch policy **configuration set** | Azure policies are repo-scoped, not org-scoped |
 | Ruleset conditions (target branches) | Policy `matchKind`/`pattern` on ref | — |
-| Require PR / reviews / status checks | Minimum reviewers, build validation policies | Policy ids differ per repo — the policy tools name a default set |
+| Require PR / reviews / status checks | Minimum reviewers, build validation policies (through the merge policy below) | Policy ids differ per repo — the policy tools name a default set |
 
 Translation: only the `pull_request` rule becomes a policy (minimum
 reviewers, with `dismiss_stale_reviews_on_push` as `resetOnSourcePush`). Every
@@ -387,6 +387,20 @@ result; the repository and policy-type filters are sent and applied again on
 our side. An existing policy is found through any of its scope entries, but a
 policy that covers several scopes is never rewritten or retired (the portal is
 the place to edit it), and neither is one that names no branch.
+
+The [merge policy](../CONTRACT.md#merge-policy) maps like this:
+
+| Merge policy | Azure |
+|---|---|
+| `selfMerge: allowed` | The minimum-reviewers policy needs at least one approval and counts the author's vote (`creatorVoteCounts: true`). The author approves and completes; `pr-merge --self-approve` does both |
+| `selfMerge: restricted` | The same policy without the author's vote: someone else has to approve |
+| `requiredChecks` | One blocking build validation policy per pipeline name, titled `Required check: <name>`. A result stays valid until the source branch changes |
+
+A policy that someone made in the portal counts when it already requires the
+pipeline, and is never removed; only policies with the title above are. When a
+ruleset is written without a `selfMerge` value, an existing policy keeps its
+`creatorVoteCounts`. Who may bypass policies is an Azure permission ("Bypass
+policies when completing pull requests"); the tools never change it.
 
 Constraint: there is no org-level ruleset API surface; parity means the
 **the repo-create flow and the policy tools apply the standard policy set per repo**.

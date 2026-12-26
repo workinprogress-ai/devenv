@@ -17,6 +17,18 @@
 #   - naming_example: Examples of valid repo names
 #   - isTemplate: Mark this repository as a provider template (GitHub only; Azure skips)
 #   - rulesetConfigFile: Path to JSON ruleset file in config/ (null = no ruleset)
+#   - allowSelfMerge: May an author merge their own pull request? (needs a ruleset; default: unset)
+#       true: yes, once the required checks pass
+#       false: no. GitHub leaves merging to admins; Azure asks for someone else's approval
+#       unset: the ruleset file decides
+#       Applies when a repository is first protected. Later runs keep the
+#       repository's setting; change one with repo-update-config
+#       --allow-self-merge or --restrict-merge.
+#   - requiredChecks: Checks that must pass before a merge (needs a ruleset; default: unset)
+#       GitHub: pull request job names (the job's `name`, else its id). List
+#       every job: a job skipped because another failed does not block.
+#       Azure: pipeline names.
+#       A check the repository does not have is left out with a warning.
 #   - post_creation_script: Script within repo to run after creation (relative path from repo root)
 #   - delete_post_creation_script: Whether to delete the script after running (default: true)
 #   - post_creation_commit_handling: How to handle changes after post-creation (none|amend|new)
@@ -97,6 +109,9 @@ types:
     delete_post_creation_script: true
     post_creation_commit_handling: amend
     rulesetConfigFile: ruleset-default.json
+    allowSelfMerge: true
+    requiredChecks:
+      - lint
     access:
       - name: Engineering
         type: team
@@ -126,6 +141,9 @@ types:
     delete_post_creation_script: true
     post_creation_commit_handling: amend
     rulesetConfigFile: ruleset-default.json
+    allowSelfMerge: true
+    requiredChecks:
+      - lint
     access:
       - name: Engineering
         type: team
@@ -154,6 +172,12 @@ types:
     delete_post_creation_script: true
     post_creation_commit_handling: amend
     rulesetConfigFile: ruleset-default.json
+    allowSelfMerge: true
+    requiredChecks:
+      - lint-markdown
+      - check-todos
+      - check-ai-progress-doc
+      - check-wip-commits
     access:
       - name: Engineering
         type: team
@@ -182,6 +206,9 @@ types:
     delete_post_creation_script: true
     post_creation_commit_handling: amend
     rulesetConfigFile: ruleset-default.json
+    allowSelfMerge: true
+    requiredChecks:
+      - lint
     access:
       - name: Engineering
         type: team
@@ -212,6 +239,7 @@ types:
     delete_post_creation_script: true
     post_creation_commit_handling: amend
     rulesetConfigFile: ruleset-default.json
+    allowSelfMerge: true
     access:
       - name: Engineering
         type: team
@@ -244,6 +272,9 @@ types:
     delete_post_creation_script: true
     post_creation_commit_handling: amend
     rulesetConfigFile: ruleset-default.json
+    allowSelfMerge: true
+    requiredChecks:
+      - lint
     access:
       - name: Engineering
         type: team
@@ -273,6 +304,9 @@ types:
     delete_post_creation_script: true
     post_creation_commit_handling: amend
     rulesetConfigFile: ruleset-default.json
+    allowSelfMerge: true
+    requiredChecks:
+      - lint
     access:
       - name: Engineering
         type: team
@@ -327,6 +361,7 @@ types:
     delete_post_creation_script: true
     post_creation_commit_handling: none
     rulesetConfigFile: ruleset-default.json
+    allowSelfMerge: true
     access:
       - name: Engineering
         type: team
@@ -355,6 +390,14 @@ types:
     delete_post_creation_script: true  # Remove script after execution
     post_creation_commit_handling: amend  # Clean up initial commit
     rulesetConfigFile: ruleset-default.json
+    allowSelfMerge: true
+    requiredChecks:
+      - lint-markdown
+      - check-todos
+      - check-ai-progress-doc
+      - check-wip-commits
+      - build
+      - docker-build
     access:
       - name: Engineering
         type: team
@@ -383,6 +426,9 @@ types:
     delete_post_creation_script: true
     post_creation_commit_handling: amend
     rulesetConfigFile: ruleset-default.json
+    allowSelfMerge: true
+    requiredChecks:
+      - ci
     access:
       - name: Engineering
         type: team
@@ -411,6 +457,9 @@ types:
     delete_post_creation_script: true
     post_creation_commit_handling: amend
     rulesetConfigFile: ruleset-default.json
+    allowSelfMerge: true
+    requiredChecks:
+      - ci
     access:
       - name: Engineering
         type: team
@@ -439,6 +488,13 @@ types:
     delete_post_creation_script: true
     post_creation_commit_handling: amend
     rulesetConfigFile: ruleset-default.json
+    allowSelfMerge: true
+    requiredChecks:
+      - lint-markdown
+      - check-todos
+      - check-ai-progress-doc
+      - check-wip-commits
+      - build
     access:
       - name: Engineering
         type: team
@@ -467,6 +523,9 @@ types:
     delete_post_creation_script: true
     post_creation_commit_handling: amend
     rulesetConfigFile: ruleset-default.json
+    allowSelfMerge: true
+    requiredChecks:
+      - ci
     access:
       - name: Engineering
         type: team

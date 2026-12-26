@@ -6,7 +6,7 @@
 import { ProviderError, providerDeclareCapability } from "../provider-core.ts";
 import { azureHttp, azureHttpPaginate, azureHttpDownload } from "./http.ts";
 import { azureBranchRef, azureRepoParts, azureUri } from "./urls.ts";
-import { repoGuidShared, reposDefaultBranch } from "./repos.ts";
+import { repoGuidShared, repoPipelines, reposDefaultBranch } from "./repos.ts";
 
 // Azure implements the whole pipelines verb family (builds = runs).
 providerDeclareCapability("pipelines");
@@ -603,4 +603,10 @@ export async function pipelinesRunLogs(
     parts.push(`===== ${rec.name ?? ""} =====\n${text.replace(/\s+$/, "")}\n`);
   }
   return parts.join("\n");
+}
+
+/** Names of the checks a pull request can be made to wait for: the
+ * repository's pipelines. */
+export async function pipelinesCheckNames(repo: string): Promise<string[]> {
+  return [...new Set((await repoPipelines(repo)).map((d) => d.name))];
 }

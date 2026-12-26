@@ -102,14 +102,14 @@ things at teardown) go through the same `gh` transport, `ghApi` in `github/trans
 
 | Scenario | Creates, edits, deletes |
 |---|---|
-| dispatch and observe a run | pushes `.github/workflows/smoke.yml` (a `workflow_dispatch` job that sleeps 25 seconds and uploads one artifact) to the default branch, waits for the workflow to register, dispatches it (`pipelines_workflow_list`, `pipelines_workflow_run`), finds the run (`pipelines_run_list`), reads and watches it to success (`pipelines_run_view`, `pipelines_run_watch`), lists and downloads the artifact (`pipelines_run_artifacts`, `pipelines_run_download`) |
+| dispatch and observe a run | pushes `.github/workflows/smoke.yml` (a `workflow_dispatch` job that sleeps 25 seconds and uploads one artifact) to the default branch, waits for the workflow to register, checks that its job is not offered as a pull request check, dispatches it (`pipelines_workflow_list`, `pipelines_check_names`, `pipelines_workflow_run`), finds the run (`pipelines_run_list`), reads and watches it to success (`pipelines_run_view`, `pipelines_run_watch`), lists and downloads the artifact (`pipelines_run_artifacts`, `pipelines_run_download`) |
 | rerun and cancel | reruns the run and cancels the new attempt (`pipelines_run_rerun`, `pipelines_run_cancel`) |
 
 ### Organization
 
 | Scenario | Creates, edits, deletes |
 |---|---|
-| rulesets | creates a repository ruleset in disabled enforcement, finds it in the list, reads it, renames it (`org_ruleset_create`, `org_rulesets_list`, `org_ruleset_get`, `org_ruleset_update`) |
+| rulesets | creates a repository ruleset in disabled enforcement, finds it in the list, reads it, renames it (`org_ruleset_create`, `org_rulesets_list`, `org_ruleset_get`, `org_ruleset_update`); then activates it with self-merge restricted, reads that, and allows self-merge again (`org_merge_policy_get`, `org_merge_policy_set`) |
 | releases and packages | lists releases (`org_releases_list`, expected empty); queries the owner's npm packages and, when one exists, its versions (`org_packages_query`, `org_package_versions_query`); nothing is published |
 
 ### URL helpers and authentication

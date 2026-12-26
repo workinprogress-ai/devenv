@@ -81,6 +81,16 @@ describe("repo type appliers on azure", () => {
     expect(stubCalls(stubDir, "gh")).toEqual([]);
   });
 
+  it("a type's allowSelfMerge becomes the weight of the author's vote", async () => {
+    const { m, config } = await load();
+    config.types["service"]!.allowSelfMerge = true;
+    const res = await m.configureRulesetsForType("test-project/repo", "service", config, join(root, "tools"));
+    expect(res).toEqual({ applied: true, failures: [] });
+    const post = requests.find((r) => r.method === "POST" && r.url.includes("/policy/configurations"));
+    expect(JSON.parse(post?.body ?? "{}")).toMatchObject({ settings: { creatorVoteCounts: true, minimumApproverCount: 1 } });
+    expect(stubCalls(stubDir, "gh")).toEqual([]);
+  });
+
   it("unsupported settings skip explicitly and never run gh", async () => {
     const { m, config } = await load();
     expect(await m.configureMergeTypesForType("test-project/repo", "service", config)).toBe(true);

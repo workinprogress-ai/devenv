@@ -381,6 +381,18 @@ describe("ruleset error contract (facade)", () => {
     expect(updated.ok).toBe(false);
   });
 
+  it("a merge policy that cannot be read throws, and one that cannot be set is {ok:false}, on azure", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pip-pol-"));
+    cleanups.push(root);
+    writeFileSync(join(root, "devenv.config"), "[provider]\nname=azure\nazure_org=test-org\nazure_project=test-project\n");
+    process.env["DEVENV_ROOT"] = root;
+    stubFetch((r) => (r.url.includes("/_apis/policy/") ? json({ message: "denied" }, 403) : json({ id: "g", defaultBranch: "refs/heads/main" })));
+    vi.resetModules();
+    const org = await import("../../lib/providers/facade/org.ts");
+    await expect(org.orgMergePolicyGet("test-project/repo")).rejects.toThrow();
+    expect(await org.orgMergePolicySet("test-project/repo", { selfMerge: "allowed" })).toMatchObject({ ok: false, kind: "other" });
+  });
+
   it("azure facade edit rejects a label containing ';' instead of splitting it into two tags", async () => {
     const root = mkdtempSync(join(tmpdir(), "pip-fac-"));
     cleanups.push(root);

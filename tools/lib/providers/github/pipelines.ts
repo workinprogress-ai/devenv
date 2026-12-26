@@ -6,7 +6,8 @@
 // argument that is not an option/numeric rides as the repository (gh's -R);
 // flags forward verbatim — the facade adds nothing.
 
-import { providerDeclareCapability, type GhOptions } from "../provider-core.ts";
+import { load } from "js-yaml";
+import { ProviderError, providerDeclareCapability, type GhOptions } from "../provider-core.ts";
 import { ghApi, ghApiSync } from "./transport.ts";
 import { applyJq } from "./repos.ts";
 
@@ -215,4 +216,66 @@ export async function pipelinesRunLogs(
     throw new Error(`step '${opts.step}' not found on run ${runId} (steps with logs: ${names})`);
   }
   return kept.join("\n") + "\n";
+}
+
+interface WorkflowJob {
+  name?: unknown;
+  uses?: unknown;
+  strategy?: { matrix?: unknown };
+}
+
+/** The check names a workflow reports on every pull request. A trigger with a
+ * filter (paths, branches, types) does not qualify: when it filters a pull
+ * request out, a required check would wait forever. Neither do jobs whose check
+ * name is only known at run time (matrix, reusable workflow, expression). */
+export function workflowCheckNames(text: string): string[] {
+  const doc = load(text) as { on?: unknown; jobs?: Record<string, WorkflowJob | null> } | null;
+  const on = doc?.on;
+  const unfiltered =
+    on === "pull_request" ||
+    (Array.isArray(on) && on.includes("pull_request")) ||
+    (typeof on === "object" &&
+      on !== null &&
+      "pull_request" in on &&
+      Object.keys((on as { pull_request: object | null }).pull_request ?? {}).length === 0);
+  if (!unfiltered) return [];
+  return Object.entries(doc?.jobs ?? {})
+    .filter(([, job]) => job?.uses === undefined && job?.strategy?.matrix === undefined)
+    .map(([id, job]) => String(job?.name ?? id))
+    .filter((name) => !name.includes("${{"));
+}
+
+/** Names of the checks every pull request of the repository reports, read from
+ * the workflow files on its default branch. A disabled workflow reports
+ * nothing, so it is left out. No workflow folder is an empty list; anything
+ * unreadable is an error. */
+export async function pipelinesCheckNames(repo: string): Promise<string[]> {
+  const [owner = "", name = ""] = repo.split("/");
+  const query =
+    'query($o:String!,$r:String!){repository(owner:$o,name:$r){object(expression:"HEAD:.github/workflows"){... on Tree{entries{name object{... on Blob{text isTruncated}}}}}}}';
+  const r = await ghApi(["api", "graphql", "-f", `query=${query}`, "-f", `o=${owner}`, "-f", `r=${name}`]);
+  interface Entry {
+    name: string;
+    object: { text?: string | null; isTruncated?: boolean } | null;
+  }
+  const data = JSON.parse(r.stdout) as { data?: { repository?: { object?: { entries?: Entry[] } | null } | null } };
+  const repository = data.data?.repository;
+  if (repository === undefined || repository === null) throw new ProviderError(`could not read the workflows of '${repo}'`);
+  const listed = (repository.object?.entries ?? []).filter((e) => /\.ya?ml$/.test(e.name));
+  if (listed.length === 0) return [];
+  // GitHub registers a pushed file with a delay, so one it does not list yet counts as enabled.
+  const off = await ghApi(["api", `repos/${repo}/actions/workflows`, "--paginate", "--jq", '.workflows[] | select(.state != "active") | .path']);
+  const disabled = new Set(off.stdout.split("\n"));
+  const files = listed.filter((f) => !disabled.has(`.github/workflows/${f.name}`));
+  const names = files.flatMap((f) => {
+    if (typeof f.object?.text !== "string" || f.object.isTruncated === true) {
+      throw new ProviderError(`could not read workflow '${f.name}' of '${repo}'`);
+    }
+    try {
+      return workflowCheckNames(f.object.text);
+    } catch (err) {
+      throw new ProviderError(`could not parse workflow '${f.name}' of '${repo}': ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+  return [...new Set(names)];
 }

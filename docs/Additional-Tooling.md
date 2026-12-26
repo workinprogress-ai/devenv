@@ -184,6 +184,7 @@ repo-create --interactive                  # prompts for type and name
 - `--public` | `--private`: Visibility (default: private)
 - `--description <text>`: Repository description
 - `--no-template`: Skip the type’s template repo
+- `--restrict-merge`: Do not let authors merge their own pull requests, whatever the type says ([Merging your own pull requests](./Forking.md#merging-your-own-pull-requests)). Cannot be combined with `--no-branch-protection` or `--no-clone`
 - `--no-branch-protection`: Skip ruleset setup
 - `--no-clone`: Do not clone after creation
 - `--no-post-creation`: Skip running the post-creation script (if defined)
@@ -3327,7 +3328,8 @@ Applies or updates GitHub repository configuration to an existing cloned reposit
 **Usage:**
 
 ```bash
-repo-update-config <repo-path> [--type <type>]
+repo-update-config <repo-path> [--type <type>] [--dry-run]
+                   [--allow-self-merge | --restrict-merge] [--merge-policy-only]
 ```
 
 On Azure the template-repository setting is skipped with a warning (the provider has no repository template flag, so the repository is left unchanged); the other steps still run.
@@ -3339,6 +3341,9 @@ On Azure the template-repository setting is skipped with a warning (the provider
 **Options:**
 
 - `--type <type>`: Repository type (optional; will be auto-detected from GitHub if not specified)
+- `--dry-run`: Report what would change and change nothing
+- `--allow-self-merge` / `--restrict-merge`: Let the author of a pull request merge it, or not ([Merging your own pull requests](./Forking.md#merging-your-own-pull-requests)). Without either flag, a protected repository keeps its present setting
+- `--merge-policy-only`: Change only the merge setting (when a flag above is given) and the type's required checks, in the protection that exists, whatever its rulesets are named. A repository without protection is reported and left alone. Works without a detected type; required checks then stay as they are
 
 **Description:**
 This script reads the repository type from either the command-line argument or by querying the provider for repository topics. It then applies the standardized configuration for that type, including:
@@ -3365,6 +3370,9 @@ repo-update-config ~/repos/my-service
 
 # Explicitly specify repository type
 repo-update-config ~/repos/my-docs --type documentation
+
+# Stop authors from merging their own pull requests in one repository
+repo-update-config ~/repos/my-service --restrict-merge --merge-policy-only
 ```
 
 **Configuration per type:**
@@ -3372,6 +3380,8 @@ Each repository type defines its configuration in `tools/config/repo-types.yaml`
 
 - `allowedMergeTypes` - Which merge strategies are permitted
 - `rulesetConfigFile` - Path to GitHub ruleset JSON (null = skip)
+- `allowSelfMerge` - Whether authors may merge their own pull requests; applied when a repository is first protected
+- `requiredChecks` - Checks that must pass before a merge
 - `isTemplate` - Whether to mark as a template repository
 - `docs_first` - Content-is-the-product repository: commits use the explicit bump types `major`/`minor`/`patch` to drive releases there (plain `docs:` triggers no release). Read via `get_type_docs_first` (default: false); classification guidelines in [Commit Conventions](Commit-Conventions.md#docs-first-repos)
 - `deletePRBranchOnMerge` - Whether to delete PR branches after merge (true/false)

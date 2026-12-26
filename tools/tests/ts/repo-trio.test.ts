@@ -502,6 +502,19 @@ describe("repo-create", () => {
     }
   });
 
+  it("repo-types.yaml: self-merge is on for exactly the types that have a ruleset", () => {
+    for (const type of yamlKeysOfTypes()) {
+      const block = yamlTypeBlock(type).join("\n");
+      expect(/allowSelfMerge: true/.test(block), type).toBe(/rulesetConfigFile: ruleset/.test(block));
+    }
+  });
+
+  it.each([["--no-branch-protection"], ["--no-clone"]])("repo-create refuses --restrict-merge with %s, which would drop it", (flag) => {
+    const r = run(REPO_CREATE, ["tool.x", "--type", "tool", "--restrict-merge", flag]);
+    expect(r.status).toBe(2);
+    expect(r.out).toContain("--restrict-merge needs branch protection");
+  });
+
   it("repo-create reads the domain types module", () => {
     expect(readFileSync(REPO_CREATE_TS, "utf8")).toContain("domain/repos/types.ts");
   });

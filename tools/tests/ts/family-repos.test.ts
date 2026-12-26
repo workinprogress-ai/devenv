@@ -289,10 +289,14 @@ describe("org.ts ruleset verbs", () => {
       console.log(m.orgRulesetsList("org/repo").trim());
       const pf = "__STUB__/payload.json";
       m.orgRulesetCreate("org/repo", pf);
-      m.orgRulesetUpdate("org/repo", "7", pf);
-      console.log("done");
     `);
     expect(r.status).toBe(0);
+    installGh('{"id":7,"name":"Require PR","rules":[]}');
+    const updated = runTs(ORG_TS, `
+      const m = await import("__FILE__");
+      m.orgRulesetUpdate("org/repo", "7", "__STUB__/payload.json");
+    `);
+    expect(updated.status).toBe(0);
     const calls = ghCalls().join("\n");
     expect(calls).toContain("gh api repos/org/repo/rulesets --paginate");
     expect(calls).toContain("gh api --input ");
@@ -419,6 +423,15 @@ describe("domain/repos/types.ts", () => {
     expect(v.docs).toBe(true);
     expect(v.merges).toEqual(["rebase"]);
     expect(v.access).toEqual([{ name: "Engineering", type: "team", permission: "push" }]);
+  });
+
+  it("parseYamlSubset reads a quoted list item with a colon as text, and an empty list", async () => {
+    const r = runTs(TYPES_TS, `
+      const m = await import("__FILE__");
+      const yaml = ["a:", '  - "Build: linux"', "  - 'Test: all'", "b: []", "c:", "  - name: x"].join("\\n");
+      console.log(JSON.stringify(m.parseYamlSubset(yaml)));
+    `);
+    expect(JSON.parse(r.stdout.trim())).toEqual({ a: ["Build: linux", "Test: all"], b: [], c: [{ name: "x" }] });
   });
 
   it("loads the real repo-types.yaml from this checkout", async () => {

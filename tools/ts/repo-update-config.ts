@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // repo-update-config.ts - Apply or update configuration (rulesets) to an
 //                         existing cloned repository
-// Version: 1.1.0
+// Version: 1.2.0
 // Description: Takes a path to an existing cloned repository and applies
 //              configuration settings (particularly GitHub rulesets) based
 //              on the repository type. If the type is not specified, it is
@@ -18,10 +18,12 @@ import { logError, logInfo } from "../lib/core/logging.ts";
 import { toolCli, usageCommonFlags } from "../lib/core/cli.ts";
 import { providerOrgGet } from "../lib/providers/provider-core.ts";
 import { reposNameWithOwner } from "../lib/providers/facade/repos.ts";
+import type { SelfMerge } from "../lib/providers/merge-policy.ts";
 import {
   loadRepoTypesConfig,
   validateRepoType,
   detectRepoType,
+  configureMergePolicyOnly,
   configureRulesetsForType,
   configureTemplateSettingForType,
   configureMergeTypesForType,
@@ -34,9 +36,10 @@ import {
 assertNodeFloor();
 
 const toolsDir = resolveToolsRoot(import.meta.url);
-const SCRIPT_VERSION = "1.1.0";
+const SCRIPT_VERSION = "1.2.0";
 
 const USAGE_TEXT = `Usage: repo-update-config <repo-path> [--type <type>] [--dry-run]
+                          [--allow-self-merge | --restrict-merge] [--merge-policy-only]
 
 Changes the repository's REMOTE settings (rulesets, merge types, features,
 branch deletion, team and user permissions) to match its type. Refuses a
@@ -49,10 +52,20 @@ Arguments:
 Options:
 ${usageCommonFlags({ noDevenv: true })}
   --type <type>            Repository type (optional; auto-detected if not provided)
+  --allow-self-merge       Let authors merge their own pull requests
+  --restrict-merge         Do not: GitHub leaves merging to admins, Azure asks
+                           for someone else's approval
+  --merge-policy-only      Change only the merge setting (when one of the two
+                           flags above is given) and the type's required checks.
+                           A repository without protection is left alone.
+
+Without a merge flag a protected repository keeps its present merge setting; a
+new one gets its type's allowSelfMerge.
 
 Examples:
   repo-update-config ~/repos/my-service
-  repo-update-config ~/repos/my-docs --type documentation`;
+  repo-update-config ~/repos/my-docs --type documentation
+  repo-update-config ~/repos/my-service --restrict-merge --merge-policy-only`;
 
 function usage(status: number = EXIT_MISUSE): never {
   // Requested help is stdout / exit 0; a misuse hint is stderr / exit 2.
@@ -63,6 +76,8 @@ function usage(status: number = EXIT_MISUSE): never {
 let repoPath = "";
 let repoType = "";
 let dryRun = false;
+let selfMerge: SelfMerge | undefined;
+let mergePolicyOnly = false;
 try {
   const cli = toolCli({
     name: "repo-update-config",
@@ -70,6 +85,9 @@ try {
     argv: process.argv.slice(2),
     options: {
       type: { type: "string" },
+      "allow-self-merge": { type: "boolean", default: false },
+      "restrict-merge": { type: "boolean", default: false },
+      "merge-policy-only": { type: "boolean", default: false },
     },
   });
   if (cli.common.help) usage(0);
@@ -80,6 +98,13 @@ try {
   }
   repoType = typeof cli.values.type === "string" ? cli.values.type : "";
   dryRun = cli.common.dryRun;
+  if (cli.values["allow-self-merge"] === true && cli.values["restrict-merge"] === true) {
+    logError("Use either --allow-self-merge or --restrict-merge, not both");
+    usage();
+  }
+  if (cli.values["allow-self-merge"] === true) selfMerge = "allowed";
+  if (cli.values["restrict-merge"] === true) selfMerge = "restricted";
+  mergePolicyOnly = cli.values["merge-policy-only"] === true;
 } catch (err) {
   logError(errorMessage(err));
   usage();
@@ -124,6 +149,20 @@ if (owner.toLowerCase() !== configuredOrg.toLowerCase()) {
   process.exit(EXIT_GENERAL_ERROR);
 }
 
+if (mergePolicyOnly) {
+  if (repoType === "") repoType = detectRepoType(fullName, config) ?? "";
+  if (repoType !== "" && config.types[repoType] === undefined) {
+    logError(`Unknown repository type '${repoType}'. Valid types: ${Object.keys(config.types).join(", ")}`);
+    process.exit(EXIT_GENERAL_ERROR);
+  }
+  // Without a type only the merge flag applies; required checks stay as they are.
+  logInfo(`Repository type: ${repoType === "" ? "not detected (required checks stay as they are)" : repoType}`);
+  const result = await configureMergePolicyOnly(fullName, config.types[repoType], { dryRun, ...(selfMerge !== undefined ? { selfMerge } : {}) });
+  for (const failure of result.failures) logError(`${fullName}: ${failure}`);
+  if (result.applied) logInfo("✓ Merge policy applied");
+  process.exit(result.failures.length > 0 ? EXIT_GENERAL_ERROR : 0);
+}
+
 // Detect repo type if not specified. No-match is a named failure listing the
 // valid types (bash prompted on /dev/tty; that interactive flow is deferred —
 // the non-interactive path must not validate the empty string).
@@ -149,7 +188,7 @@ try {
 // Apply configuration — every step reports its real outcome; any failure makes
 // the run exit non-zero.
 logInfo(dryRun ? `[dry-run] Nothing will be changed; reporting what would be applied for type '${repoType}'...` : `Applying configuration for type '${repoType}'...`);
-const stepOptions = { dryRun };
+const stepOptions = { dryRun, ...(selfMerge !== undefined ? { selfMerge } : {}) };
 const failedSteps: string[] = [];
 
 const rulesets = await configureRulesetsForType(fullName, repoType, config, toolsDir, stepOptions);

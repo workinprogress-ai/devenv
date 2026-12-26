@@ -12,6 +12,7 @@
 
 import { ProviderError, type ProviderName } from "../provider-core.ts";
 import type { GhResult } from "../github/transport.ts";
+import type { MergePolicy, MergePolicyChange } from "../merge-policy.ts";
 import { loadProviderModules } from "./provider-loader.ts";
 import type * as ghTypes from "../github/org.ts";
 import type * as azTypes from "../azure/org.ts";
@@ -112,34 +113,75 @@ export async function orgRulesetGet(repo: string, id: string): Promise<string> {
   return m.gh!.orgRulesetGet(repo, id);
 }
 
-/** Create a ruleset from a payload file. Azure's policies seam takes the
+/** Create a ruleset from a payload file, with the merge policy (when given)
+ * applied in the same write. Azure's policies seam takes the
  * PARSED payload (it translates the github dialect per its mapping) and
  * returns void — the facade bridges both to github's {ok, stderr} shape. */
-export async function orgRulesetCreate(repo: string, payloadFile: string): Promise<RulesetMutationResult> {
+export async function orgRulesetCreate(
+  repo: string,
+  payloadFile: string,
+  policy: MergePolicyChange = {},
+): Promise<RulesetMutationResult> {
   const m = await load();
   if (m.provider === "azure") {
     const { readFileSync } = await import("node:fs");
     const payload = JSON.parse(readFileSync(payloadFile, "utf8"));
-    return azureMutation(() => m.azPolicies!.orgRulesetCreate(repo, payload));
+    return azureMutation(() => m.azPolicies!.orgRulesetCreate(repo, payload, policy));
   }
-  const result = m.gh!.orgRulesetCreate(repo, payloadFile);
+  const result = m.gh!.orgRulesetCreate(repo, payloadFile, policy);
   return result.ok
     ? { ok: true, stderr: "" }
     : classifyRulesetMutationFailure("github", result.stderr);
 }
 
 /** Update a ruleset from a payload file (same payload bridge as create). */
-export async function orgRulesetUpdate(repo: string, id: string, payloadFile: string): Promise<RulesetMutationResult> {
+export async function orgRulesetUpdate(
+  repo: string,
+  id: string,
+  payloadFile: string,
+  policy: MergePolicyChange = {},
+): Promise<RulesetMutationResult> {
   const m = await load();
   if (m.provider === "azure") {
     const { readFileSync } = await import("node:fs");
     const payload = JSON.parse(readFileSync(payloadFile, "utf8"));
-    return azureMutation(() => m.azPolicies!.orgRulesetUpdate(repo, id, payload));
+    return azureMutation(() => m.azPolicies!.orgRulesetUpdate(repo, id, payload, policy));
   }
-  const result = m.gh!.orgRulesetUpdate(repo, id, payloadFile);
+  const result = m.gh!.orgRulesetUpdate(repo, id, payloadFile, policy);
   return result.ok
     ? { ok: true, stderr: "" }
     : classifyRulesetMutationFailure("github", result.stderr);
+}
+
+/** The merge policy in force on the repository's default branch. Throws when
+ * it cannot be read; a failed read never looks like an open repository. */
+export async function orgMergePolicyGet(repo: string): Promise<MergePolicy> {
+  const m = await load();
+  return m.provider === "azure" ? m.azPolicies!.orgMergePolicyGet(repo) : m.gh!.orgMergePolicyGet(repo);
+}
+
+/** Change the merge policy of a repository that is already protected. With
+ * `dryRun` nothing is written, but a change that would be refused still fails.
+ * The message says what was refused or already written, so it is passed on
+ * without a guess at the kind of failure. */
+export async function orgMergePolicySet(
+  repo: string,
+  change: MergePolicyChange,
+  opts: { dryRun?: boolean } = {},
+): Promise<RulesetMutationResult> {
+  const m = await load();
+  const failed = (message: string): RulesetMutationResult => ({ ok: false, kind: "other", message, stderr: message });
+  if (m.provider === "azure") {
+    try {
+      await m.azPolicies!.orgMergePolicySet(repo, change, opts);
+      return { ok: true, stderr: "" };
+    } catch (err) {
+      if (err instanceof ProviderError) return failed(err.message);
+      throw err;
+    }
+  }
+  const result = m.gh!.orgMergePolicySet(repo, change, opts);
+  return result.ok ? { ok: true, stderr: "" } : failed(result.stderr);
 }
 
 /** List the org's releases (JSON text; flags are github's gh-release arg

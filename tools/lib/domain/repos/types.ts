@@ -11,7 +11,15 @@ import { join } from "node:path";
 import { z } from "zod";
 import { logError, logInfo, logWarn } from "../../core/logging.ts";
 import { configGetRaw } from "../../core/config.ts";
-import { orgRulesetsList, orgRulesetCreate, orgRulesetUpdate } from "../../providers/facade/org.ts";
+import {
+  orgMergePolicyGet,
+  orgMergePolicySet,
+  orgRulesetsList,
+  orgRulesetCreate,
+  orgRulesetUpdate,
+} from "../../providers/facade/org.ts";
+import { pipelinesCheckNames } from "../../providers/facade/pipelines.ts";
+import type { MergePolicyChange, SelfMerge } from "../../providers/merge-policy.ts";
 import {
   reposApplySettings,
   reposTeamPut,
@@ -74,6 +82,9 @@ export const RepoTypeSchema = z.object({
   docs_first: z.boolean().default(false),
   mainBranch: z.string().default("master"),
   rulesetConfigFile: z.string().nullish(),
+  // Unset is not `false`: it leaves the ruleset file's own rules alone.
+  allowSelfMerge: z.boolean().nullish(),
+  requiredChecks: z.array(z.string().min(1)).nullish(),
   post_creation_script: z.string().nullish().default(""),
   delete_post_creation_script: z.boolean().default(true),
   post_creation_commit_handling: z.enum(["none", "amend", "new"]).default("none"),
@@ -142,6 +153,7 @@ function parseScalar(text: string): YamlValue {
   if (text === "" || text === "null" || text === "~") return null;
   if (text === "true") return true;
   if (text === "false") return false;
+  if (text === "[]") return [];
   if (/^-?\d+$/.test(text)) return Number(text);
   if (/^-?\d+\.\d+$/.test(text)) return Number(text);
   const q = text[0];
@@ -164,7 +176,7 @@ function parseBlock(lines: Line[], pos: { i: number }, indent: number): YamlValu
         pos.i++;
         const next = lines[pos.i];
         arr.push(next !== undefined && next.indent > line.indent ? parseBlock(lines, pos, next.indent) : null);
-      } else if (/^[^:\s]+:\s/.test(rest) || /^[^:\s]+:$/.test(rest)) {
+      } else if (/^[^:\s"']+:(\s|$)/.test(rest)) {
         // Inline first key of a map item; subsequent keys sit at indent+2.
         const itemIndent = line.indent + 2;
         const map: { [k: string]: YamlValue } = {};
@@ -459,9 +471,12 @@ export interface RulesetsResult {
 }
 
 /** Options shared by the configure appliers. `dryRun` reports every setting
- * that would be applied and writes nothing (read-only lookups still run). */
+ * that would be applied and writes nothing (read-only lookups still run).
+ * `selfMerge` is an explicit merge setting, which wins over the repository's
+ * present one and the type's. */
 export interface ConfigureOptions {
   dryRun?: boolean;
+  selfMerge?: SelfMerge;
 }
 
 /** Split `gh api --paginate` output into its records. A paginated list prints
@@ -509,10 +524,75 @@ export function parsePaginatedArrays(text: string): unknown[] {
   return records;
 }
 
+/** The type's required checks that the repository really has. Requiring a
+ * check nothing reports would leave every pull request waiting, so a missing
+ * one is left out with a warning. `present` names the checks required now; one
+ * the type does not list is named too. Undefined when the type sets no list. */
+async function requiredChecksFor(fullName: string, type: RepoType | undefined, present: string[]): Promise<string[] | undefined> {
+  const wanted = type?.requiredChecks ?? undefined;
+  const unlisted = wanted === undefined ? [] : present.filter((name) => !wanted.includes(name));
+  if (unlisted.length > 0) {
+    logWarn(`${fullName} requires checks its type does not list, so they may stop being required: ${unlisted.join(", ")}`);
+  }
+  if (wanted === undefined || wanted.length === 0) return wanted;
+  const available = await pipelinesCheckNames(fullName);
+  const missing = wanted.filter((name) => !available.includes(name));
+  if (missing.length > 0) {
+    logWarn(`${fullName} does not report these checks on every pull request, so they are not required: ${missing.join(", ")}`);
+  }
+  return wanted.filter((name) => available.includes(name));
+}
+
+function logMergePolicy(fullName: string, change: MergePolicyChange, present: string[], dryRun: boolean): void {
+  const checks = change.requiredChecks;
+  logInfo(
+    `${dryRun ? "[dry-run] would set" : "Setting"} merge policy on ${fullName}: self-merge ${change.selfMerge ?? "unchanged"}, required checks ${checks === undefined ? "unchanged" : checks.join(", ") || "none"}`,
+  );
+  if (change.selfMerge === "allowed" && (checks ?? present).length === 0) {
+    logWarn(`${fullName} requires no checks: an author can merge a failing build`);
+  }
+}
+
+/** Change only the merge policy of a repository that is already protected:
+ * self-merge when `opts.selfMerge` is given, and the type's required checks.
+ * An unprotected repository is reported and left alone. */
+export async function configureMergePolicyOnly(
+  fullName: string,
+  type: RepoType | undefined,
+  opts: ConfigureOptions = {},
+): Promise<RulesetsResult> {
+  try {
+    const current = await orgMergePolicyGet(fullName);
+    if (!current.protected) {
+      logWarn(`${fullName} has no protection of its own on its default branch; nothing was changed`);
+      return { applied: false, failures: [] };
+    }
+    const requiredChecks = await requiredChecksFor(fullName, type, current.requiredChecks);
+    const change: MergePolicyChange = {
+      ...(opts.selfMerge !== undefined ? { selfMerge: opts.selfMerge } : {}),
+      ...(requiredChecks !== undefined ? { requiredChecks } : {}),
+    };
+    if (Object.keys(change).length === 0) {
+      logWarn(`${fullName}: no merge flag and no required checks for its type; nothing to change`);
+      return { applied: false, failures: [] };
+    }
+    logMergePolicy(fullName, change, current.requiredChecks, opts.dryRun === true);
+    const set = await orgMergePolicySet(fullName, change, { dryRun: opts.dryRun === true });
+    if (set.ok) return { applied: opts.dryRun !== true, failures: [] };
+    return { applied: false, failures: [`merge policy not fully applied: ${set.message.trim()}`] };
+  } catch (err) {
+    return { applied: false, failures: [`merge policy not fully applied: ${errorMessage(err)}`] };
+  }
+}
+
 /** Apply the type's ruleset to the repo: build the payload, update the
  * existing ruleset via PUT when one of the same name exists, else create. A
  * failed lookup of the existing rulesets is an error, never "absent" (a
- * create would then collide with the ruleset that is really there). */
+ * create would then collide with the ruleset that is really there).
+ *
+ * Self-merge comes from `opts.selfMerge`, else from the repository's present
+ * setting, else (nothing protects it yet) from the type; required checks come
+ * from the type. */
 export async function configureRulesetsForType(
   fullName: string,
   repoType: string,
@@ -529,6 +609,9 @@ export async function configureRulesetsForType(
   if (type === undefined) return fail(`unknown repository type '${repoType}'`);
   const rulesetFile = getTypeRulesetConfigFile(type);
   if (rulesetFile === null || rulesetFile === "") {
+    if (opts.selfMerge !== undefined) {
+      return fail(`type '${repoType}' has no ruleset to change the merge setting in`);
+    }
     logInfo("No ruleset configured for this type");
     return { applied: false, failures };
   }
@@ -570,6 +653,28 @@ export async function configureRulesetsForType(
     return fail(`could not list existing rulesets: ${errorMessage(err)}`);
   }
 
+  let wasProtected: boolean;
+  let present: string[] = [];
+  const policy: MergePolicyChange = {};
+  try {
+    const current = await orgMergePolicyGet(fullName);
+    wasProtected = current.protected;
+    const fromType = type.allowSelfMerge == null ? undefined : type.allowSelfMerge ? "allowed" : "restricted";
+    const selfMerge = opts.selfMerge ?? (wasProtected ? current.selfMerge : fromType);
+    if (selfMerge === "allowed" && current.inheritedRestriction) {
+      const inherited = `protection inherited by ${fullName} keeps authors from merging; it cannot be changed from the repository`;
+      if (opts.selfMerge !== undefined) return fail(inherited);
+      logWarn(inherited);
+    }
+    const requiredChecks = await requiredChecksFor(fullName, type, current.requiredChecks);
+    present = current.requiredChecks;
+    if (selfMerge !== undefined) policy.selfMerge = selfMerge;
+    if (requiredChecks !== undefined) policy.requiredChecks = requiredChecks;
+  } catch (err) {
+    return fail(`could not work out the merge policy: ${errorMessage(err)}`);
+  }
+  if (Object.keys(policy).length > 0) logMergePolicy(fullName, policy, present, opts.dryRun === true);
+
   if (opts.dryRun === true) {
     logInfo(
       existingId !== ""
@@ -579,6 +684,25 @@ export async function configureRulesetsForType(
     return { applied: false, failures };
   }
 
+  // The policy has to hold for the branch as a whole: a ruleset under another
+  // name can still restrict it or require a check that is gone.
+  const settlePolicy = async (): Promise<RulesetsResult> => {
+    const change: MergePolicyChange = {
+      ...(opts.selfMerge !== undefined ? { selfMerge: opts.selfMerge } : {}),
+      ...(policy.requiredChecks !== undefined ? { requiredChecks: policy.requiredChecks } : {}),
+    };
+    if ((!wasProtected && present.length === 0) || Object.keys(change).length === 0) return { applied: true, failures };
+    let problem: string;
+    try {
+      const set = await orgMergePolicySet(fullName, change);
+      if (set.ok) return { applied: true, failures };
+      problem = set.message.trim();
+    } catch (err) {
+      problem = errorMessage(err);
+    }
+    return fail(`ruleset '${rulesetName}' was written, but the merge policy is not applied to every ruleset: ${problem}`);
+  };
+
   // The payload lives in a private, freshly created directory (never a fixed
   // path another process or a planted symlink could redirect) and is removed
   // whatever the outcome.
@@ -587,10 +711,10 @@ export async function configureRulesetsForType(
     const tmp = join(payloadDir, "payload.json");
     writeFileSync(tmp, payloadJson);
     if (existingId !== "") {
-      const updated = await orgRulesetUpdate(fullName, existingId, tmp);
+      const updated = await orgRulesetUpdate(fullName, existingId, tmp, policy);
       if (updated.ok) {
         logInfo(`✓ Ruleset '${rulesetName}' updated`);
-        return { applied: true, failures };
+        return await settlePolicy();
       }
       if (updated.hint !== undefined) {
         logWarn(`${updated.hint}; the ruleset was NOT applied`);
@@ -600,10 +724,10 @@ export async function configureRulesetsForType(
       if (updated.message.trim() !== "") logWarn(`API Response: ${updated.message.trim()}`);
       return fail(`ruleset '${rulesetName}' update failed: ${updated.message.trim()}`);
     }
-    const created = await orgRulesetCreate(fullName, tmp);
+    const created = await orgRulesetCreate(fullName, tmp, policy);
     if (created.ok) {
       logInfo(`✓ Ruleset '${rulesetName}' configured`);
-      return { applied: true, failures };
+      return await settlePolicy();
     }
     if (created.hint !== undefined) {
       logWarn(`${created.hint}; the ruleset was NOT applied`);

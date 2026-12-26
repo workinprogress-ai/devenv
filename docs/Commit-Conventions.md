@@ -183,7 +183,10 @@ AI session that did not come through `repo-commit` (see the commit backstop in
 Merges to `master` are **rebase merges**. On protected branches the ruleset
 offers rebase only — squash and merge-commit are withdrawn there. The wrapper
 retains `--method squash|merge` flags for provider-level support on unprotected
-targets, but org policy and the wrappers default to rebase. Rationale and
+targets, but org policy and the wrappers default to rebase. Whether an author may
+merge their own pull request is set per repository type: see
+[Merging your own pull requests](Forking.md#merging-your-own-pull-requests).
+Rationale and
 recovery guidance live in [Workflow.md](Workflow.md#merge-policy); day-to-day
 guidance, worked scenarios, and cost mitigations live in the
 [Rebase Commit Guide](Rebase-Commit-Guide.md).

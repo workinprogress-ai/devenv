@@ -65,8 +65,9 @@ first repository the list returns for the repository reads (`prs_list`, `repos_v
 | projects | sets a Status through `projects_field_set` on the work item, reads `projects_for_issue`, and, when `AZURE_SMOKE_STATUS_WORKFLOW` is set, writes and reads back every listed Kanban column for the Issue, User Story and Bug items |
 | repos | seeds `main` with a README by pushing from a temporary clone, creates a branch, patches the repository description (`repos_patch`), applies a minimum-reviewers branch policy (`repos_protect_branch`), and grants the project's team pull access (`repos_team_put`) |
 | pull requests | pushes `smoke-<pid>` and opens a pull request, rebase-merges it with branch deletion and checks it completed with the rebase strategy, the source branch is gone and history is linear; pushes `smoke2-<pid>` and opens a second pull request for the thread verbs (`prs_thread_create` twice, `prs_thread_reply`, `prs_thread_resolve`, plain `prs_comment`, `prs_view`, `prs_diff`), then abandons it with a raw PATCH; checks the `merged` and `closed` list filters |
-| pipelines | lists pipeline definitions (expected empty); dispatch, cancel and download are not exercised because the disposable repository has no pipeline definition |
+| pipelines | lists pipeline definitions; dispatch, cancel and download are not exercised |
 | org | creates a ruleset (a minimum-reviewers policy), updates it, and lists rulesets; a rejected duplicate counts as success only when an equivalent policy is verifiably present |
+| merge policy | creates a pipeline definition `smoke-pipeline-<pid>` whose only step fails, pushes `smoke3-<pid>` and opens a third pull request. Restricted: the author's vote must not satisfy the reviewers policy. Allowed: it must, and the merge is still refused because the required pipeline has not passed. With no required checks the author merges alone. An `INFO` line reports whether Azure accepts a minimum of 0 reviewers |
 
 The regular test suite covers provider-explain output/routing, provider feed
 host rejection, URL helpers, and provider facade contracts with offline
@@ -79,7 +80,8 @@ not require an Azure write to establish their mapped behavior.
   outside it is not touched. The suite refuses to start unless the project exists.
 - **Naming.** Work items created as fixtures carry `[SMOKE-DELETEME]` in the title; some
   work items made by probes are titled `smoke destructive item` and `smoke child item` instead.
-  The repository is `smoke-repo-<pid>-<timestamp>`, branches are `smoke-<pid>` and `smoke2-<pid>`.
+  The repository is `smoke-repo-<pid>-<timestamp>`, branches are `smoke-<pid>`, `smoke2-<pid>`
+  and `smoke3-<pid>`, and the pipeline definition is `smoke-pipeline-<pid>`.
 - **Recording.** Each item that needs teardown is recorded, through the module shared with the
   GitHub suite (`../smoke-teardown.ts`): work items by id at the moment they exist, a policy
   sweep for the repository, and the temporary directory holding the clone and the credential
@@ -127,8 +129,8 @@ not require an Azure write to establish their mapped behavior.
 
 ### Permissions and token scopes
 
-The token needs Code, Pull Request, Work Items, Boards, Build and Packaging access, plus Policy
-management read and write, and the identity must be able to create repositories in the test
+The token needs Code, Pull Request, Work Items, Boards, Build (read and execute) and Packaging
+access, plus Policy management read and write, and the identity must be able to create repositories in the test
 project. A token without Code write fails the seed push, and every pull request probe then fails.
 The seed and branch pushes use `git` over HTTPS with `GIT_ASKPASS` pointing at a small script
 in a temporary directory; the script only prints `AZURE_PAT` from the environment, so the token
@@ -165,12 +167,11 @@ was still in flight when a signal arrived.
 | pull request cases | the head branch was not pushed, so the PR probes fail rather than skip |
 | status round-trip | `AZURE_SMOKE_STATUS_WORKFLOW` is not set |
 | PR list state filters | the repository has no pull requests |
-| pipeline write cases | the disposable repository has no pipeline definition |
 
 ### Manual cleanup if teardown fails
 
 Leftovers are found by name. Repositories start with `smoke-repo-`; work items are titled with
-`[SMOKE-DELETEME]` or start with `smoke`. In the portal, open Project settings, then
+`[SMOKE-DELETEME]` or start with `smoke`; pipelines start with `smoke-pipeline-`. In the portal, open Project settings, then
 Repositories, and delete the matching repository (and purge it from the deleted list); in
 Boards, query work items whose title contains `smoke` and delete them permanently; in Project
 settings, Repositories, Policies, remove policies on the deleted repository. With the Azure CLI,
