@@ -30,7 +30,8 @@ function runContainerStart(env: Record<string, string | undefined> = {}): { stat
   mkdirSync(join(TOOLBOX, ".runtime"), { recursive: true });
   mkdirSync(join(TOOLBOX, "repos/x"), { recursive: true });
   const r = spawnSync("bash", [join(TOOLBOX, ".devcontainer/container-start.sh")], {
-    env: { ...process.env, HOME, MOCK_TOOLBOX: TOOLBOX, PATH: stubbedPath(), ...env },
+    // An empty mount table: the stale /dev sweep must not see, or unmount, what the machine running the tests has mounted.
+    env: { ...process.env, HOME, MOCK_TOOLBOX: TOOLBOX, PATH: stubbedPath(), DEVENV_MOUNTINFO_OVERRIDE: "/dev/null", ...env },
     encoding: "utf8",
   });
   return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
