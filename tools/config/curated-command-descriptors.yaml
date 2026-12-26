@@ -30,6 +30,7 @@
 #   literal words   the leading subcommand words        "stash list", "issue view"
 #   -x              a required flag                     "config --get ..."
 #   [-x]            an optional flag                    "remote [-v]"
+#   [-<n>]          an optional count flag              "-6", "-20"
 #   <arg>           exactly one further positional      "symbolic-ref [--short] <arg>"
 #   ...             any number of further positionals (last word)
 # A form that is only a flag ("--version") matches a call with that flag and
@@ -126,7 +127,7 @@ commands:
       - "remote [-v]"
       - "remote show [-n]"
       - "remote show [-n] <arg>"
-      - "reflog [--all] [--date] [--format] [--oneline] [--abbrev-commit] [--no-abbrev-commit] [--date-order] [--decorate] [--no-decorate]"
+      - "reflog [--all] [--date] [--format] [--oneline] [--abbrev-commit] [--no-abbrev-commit] [--date-order] [--decorate] [--no-decorate] [-<n>]"
       - "branch --show-current"
       - "branch [-a] [-r] [-l] [-v] [-vv] [--verbose] [--color] [--no-color] [--column] [--no-column] [--abbrev] [--no-abbrev] [--sort] [--format] [--merged] [--no-merged] [--contains] [--no-contains] [--points-at] [--ignore-case] [-i] [--omit-empty] [--list]"
       - "branch --list [-a] [-r] [-v] [--sort] [--format] [--contains] [--merged] [--no-merged] ..."

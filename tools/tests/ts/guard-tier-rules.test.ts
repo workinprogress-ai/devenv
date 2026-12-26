@@ -215,6 +215,7 @@ describe("guard/rules-tiers: raw git mutations are prohibited, and the deny name
       "git bundle list-heads repo.bundle",
       "git reflog",
       "git reflog --date=iso",
+      "git reflog -6 --date=iso",
       "git reflog show -n 20 master",
       "git remote show origin",
       "git remote show -n origin",
@@ -303,6 +304,8 @@ describe("guard/rules-tiers: raw git mutations are prohibited, and the deny name
     const mutations = [
       "git reflog expire --all",
       "git reflog delete HEAD@{1}",
+      "git reflog -6 expire --all",
+      "git reflog -6 delete HEAD@{1}",
       "git branch -D feat",
       "git branch -m old new",
       "git branch --set-upstream-to=origin/x",

@@ -426,7 +426,7 @@ manifest declares per-subcommand.
 tier is `prohibited` keeps the command closed and opens its reads through
 `read-only-forms`, matched against the arguments after the command name. A
 form is a sequence of words: literal subcommand words (`stash list`,
-`issue view`), required flags (`--get`), optional flags in brackets (`[-v]`),
+`issue view`), required flags (`--get`), optional flags in brackets (`[-v]`, or `[-<n>]` for a count such as `-6`),
 `<arg>` for exactly one further positional, and a final `...` for any number
 of them. A form made only of literal words is **open**: those words demote
 whatever follows. Any other form is **closed**: every flag after the

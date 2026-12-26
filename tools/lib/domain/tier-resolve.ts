@@ -75,6 +75,7 @@ export interface ResolvedTier {
  *    literal words      the leading positionals (`stash list`, `issue view`)
  *    `-x`               a REQUIRED flag: it must be present
  *    `[-x]`             an OPTIONAL flag: it may be present
+ *    `[-<n>]`           an OPTIONAL count flag: `-` followed by digits
  *    `<arg>`            exactly one further positional
  *    `...`              any number of further positionals (must be last)
  *  A form with no flag, `<arg>` or `...` is OPEN: the literal words alone
@@ -237,7 +238,8 @@ function formMatches({ parsed: form, tier }: Candidate, args: readonly string[],
   if (positionals.slice(0, form.literals.length).join(" ") !== form.literals.join(" ")) return false;
   if (!form.closed) return true;
   const allowed = [...form.required, ...form.optional];
-  if (!flags.every((x) => allowed.includes(x))) return false;
+  const count = allowed.includes("-<n>");
+  if (!flags.every((x) => allowed.includes(x) || (count && /^-\d+$/.test(x)))) return false;
   if (!form.required.every((x) => flags.includes(x))) return false;
   const extra = positionals.length - form.literals.length;
   return form.rest ? true : extra === form.slots;
